@@ -4,7 +4,7 @@ import streamlit.components.v1 as components
 import yfinance as yf
 import pandas as pd
 import numpy as np
-import math, os, re, ssl, html, json, time, sqlite3, datetime, email.utils, urllib.request, urllib.parse
+import math, os, re, ssl, html, json, time, copy, hashlib, threading, sqlite3, datetime, email.utils, urllib.request, urllib.parse
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
@@ -49,6 +49,7 @@ DEFAULT_WEIGHTS_EVOLUTION = {
 # 1. DEEP DIVE v22.0 専用CSS（スマホ横並び最適化・高密度プロ端末デザイン）
 # =========================================================================
 def _inject_dd_css():
+    font_links = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&family=JetBrains+Mono:wght@500;700;800&display=swap" media="print" onload="this.media=\'all\'">'
     css = (
         'html,body,.stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"]{background-color:#050811!important;color:#e2e8f0!important;}'
         '[data-stale="true"],[data-stale="false"]{opacity:1!important;transition:none!important;}'
@@ -169,12 +170,28 @@ def _inject_dd_css():
         '.dd-fusion-grid,.dd-pos-grid,.dd-ev-pulse-grid,.dd-winrate-bar,.dd-legend-grid,.dd-prob-legend{grid-template-columns:repeat(2,1fr);}.dd-val-grid{grid-template-columns:1fr;}'
         '}'
     )
-    st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+    st.markdown(f"{font_links}<style>{css}</style>", unsafe_allow_html=True)
 
 
 # =========================================================================
-# 2. SQLite ＆ Supabase 予測スナップショット台帳 ＆ 市場現地時刻ヘルパー
+# 2. SQLite ＆ Supabase 予測スナップショット台帳 ＆ 市場現地時刻ヘルパー（高速化済）
 # =========================================================================
+_DD_DB_LOCK = threading.RLock()
+_DD_MEM_CACHE = {}
+_DD_MEM_HASH_CACHE = {}
+_DD_CONN_LOCAL = threading.local()
+
+
+def _dd_get_conn():
+    conn = getattr(_DD_CONN_LOCAL, "conn", None)
+    if conn is None:
+        conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=8.0)
+        for q in ("PRAGMA journal_mode=WAL;", "PRAGMA synchronous=NORMAL;", "PRAGMA busy_timeout=8000;", "PRAGMA temp_store=MEMORY;"):
+            conn.execute(q)
+        _DD_CONN_LOCAL.conn = conn
+    return conn
+
+
 def _dd_safe_secret(k: str) -> str:
     for src in (os.environ, getattr(st, "secrets", {})):
         try:
@@ -196,7 +213,7 @@ def _dd_sb_get(key: str):
         return None
     try:
         req = urllib.request.Request(f"{sb_url}/rest/v1/kv_store?key=eq.{urllib.parse.quote(key)}&select=val", headers=_dd_sb_headers(sb_key), method="GET")
-        with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=4.0) as r:
+        with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=3.5) as r:
             rows = json.loads(r.read().decode("utf-8"))
             if isinstance(rows, list) and rows and rows[0].get("val") is not None:
                 raw_val = rows[0]["val"]
@@ -213,41 +230,82 @@ def _dd_sb_set(key: str, val) -> None:
     try:
         payload = json.dumps({"key": key, "val": json.dumps(val, ensure_ascii=False), "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(f"{sb_url}/rest/v1/kv_store?on_conflict=key", data=payload, headers=_dd_sb_headers(sb_key), method="POST")
-        with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=4.0) as r:
+        with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=3.5) as r:
             r.read()
     except Exception:
         pass
 
 
-def _dd_db_get(key: str, default_val):
-    sb_val = _dd_sb_get(key)
-    if sb_val is not None:
-        return sb_val
-    try:
-        conn = sqlite3.connect(DB_PATH, timeout=8.0)
-        cur = conn.cursor()
-        cur.execute("CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, val TEXT, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);")
-        cur.execute("SELECT val FROM kv_store WHERE key = ?", (key,))
-        row = cur.fetchone()
-        conn.close()
-        if row:
-            return json.loads(row[0])
-    except Exception:
-        pass
-    return default_val
+def _dd_db_get(key: str, default_val, deepcopy_result: bool = False):
+    with _DD_DB_LOCK:
+        if key in _DD_MEM_CACHE:
+            v_c = _DD_MEM_CACHE[key]
+            return copy.deepcopy(v_c) if deepcopy_result else v_c
+        sb_val = _dd_sb_get(key)
+        if sb_val is not None:
+            _DD_MEM_CACHE[key] = sb_val
+            try:
+                ser_sb = json.dumps(sb_val, ensure_ascii=False)
+                _DD_MEM_HASH_CACHE[key] = hashlib.md5(ser_sb.encode("utf-8")).hexdigest()
+                conn = _dd_get_conn()
+                cur = conn.cursor()
+                cur.execute("CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, val TEXT, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);")
+                cur.execute("INSERT INTO kv_store (key, val, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET val=excluded.val, updated_at=CURRENT_TIMESTAMP;", (key, ser_sb))
+                conn.commit()
+            except Exception:
+                pass
+            return copy.deepcopy(sb_val) if deepcopy_result else sb_val
+        try:
+            conn = _dd_get_conn()
+            cur = conn.cursor()
+            cur.execute("CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, val TEXT, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);")
+            cur.execute("SELECT val FROM kv_store WHERE key = ?", (key,))
+            row = cur.fetchone()
+            if row:
+                val = json.loads(row[0])
+                _DD_MEM_CACHE[key] = val
+                _DD_MEM_HASH_CACHE[key] = hashlib.md5(str(row[0]).encode("utf-8")).hexdigest()
+                if _dd_safe_secret("SUPABASE_URL") and _dd_safe_secret("SUPABASE_KEY"):
+                    threading.Thread(target=_dd_sb_set, args=(key, copy.deepcopy(val)), daemon=True).start()
+                return copy.deepcopy(val) if deepcopy_result else val
+        except Exception:
+            try:
+                _DD_CONN_LOCAL.conn = None
+            except Exception:
+                pass
+        _DD_MEM_CACHE[key] = copy.deepcopy(default_val)
+        return copy.deepcopy(default_val)
 
 
 def _dd_db_set(key: str, val):
-    try:
-        conn = sqlite3.connect(DB_PATH, timeout=8.0)
-        cur = conn.cursor()
-        cur.execute("CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, val TEXT, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);")
-        cur.execute("INSERT INTO kv_store (key, val, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET val=excluded.val, updated_at=CURRENT_TIMESTAMP;", (key, json.dumps(val, ensure_ascii=False)))
-        conn.commit()
-        conn.close()
-    except Exception:
-        pass
-    _dd_sb_set(key, val)
+    with _DD_DB_LOCK:
+        try:
+            ser = json.dumps(val, ensure_ascii=False)
+            new_h = hashlib.md5(ser.encode("utf-8")).hexdigest()
+        except Exception:
+            ser = None
+            new_h = ""
+        if new_h and _DD_MEM_HASH_CACHE.get(key) == new_h:
+            _DD_MEM_CACHE[key] = copy.deepcopy(val)
+            return
+        val_copy = copy.deepcopy(val)
+        _DD_MEM_CACHE[key] = val_copy
+        if new_h:
+            _DD_MEM_HASH_CACHE[key] = new_h
+        try:
+            payload_s = ser if ser is not None else json.dumps(val_copy, ensure_ascii=False)
+            conn = _dd_get_conn()
+            cur = conn.cursor()
+            cur.execute("CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, val TEXT, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);")
+            cur.execute("INSERT INTO kv_store (key, val, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET val=excluded.val, updated_at=CURRENT_TIMESTAMP;", (key, payload_s))
+            conn.commit()
+        except Exception:
+            try:
+                _DD_CONN_LOCAL.conn = None
+            except Exception:
+                pass
+        if _dd_safe_secret("SUPABASE_URL") and _dd_safe_secret("SUPABASE_KEY"):
+            threading.Thread(target=_dd_sb_set, args=(key, copy.deepcopy(val_copy)), daemon=True).start()
 
 
 def _get_market_now(is_jp: bool) -> datetime.datetime:
@@ -338,9 +396,12 @@ def _merge_default_weights(raw: dict) -> dict:
 
 
 def _load_weights_evolution() -> dict:
+    if WEIGHTS_KV_KEY in _DD_MEM_CACHE and isinstance(_DD_MEM_CACHE[WEIGHTS_KV_KEY], dict):
+        return _merge_default_weights(_DD_MEM_CACHE[WEIGHTS_KV_KEY])
     sb_val = _dd_sb_get(WEIGHTS_KV_KEY)
     if isinstance(sb_val, dict) and sb_val:
         merged = _merge_default_weights(sb_val)
+        _DD_MEM_CACHE[WEIGHTS_KV_KEY] = merged
         try:
             with open(WEIGHTS_EVOLUTION_PATH, "w", encoding="utf-8") as f:
                 json.dump(merged, f, ensure_ascii=False, indent=2)
@@ -352,7 +413,9 @@ def _load_weights_evolution() -> dict:
             with open(WEIGHTS_EVOLUTION_PATH, "r", encoding="utf-8") as f:
                 disk_val = json.load(f)
             if isinstance(disk_val, dict) and disk_val:
-                return _merge_default_weights(disk_val)
+                merged_d = _merge_default_weights(disk_val)
+                _DD_MEM_CACHE[WEIGHTS_KV_KEY] = merged_d
+                return merged_d
         except Exception:
             pass
     db_val = _dd_db_get(WEIGHTS_KV_KEY, None)
@@ -1862,7 +1925,7 @@ def _render_chart_legend_panel(traj: dict, chart_mode: str, opt_lines: list, sho
         st.markdown('<div style="font-size:10.5px;line-height:1.6;color:#cbd5e1;">・<b>非破壊リアルタイム同期：</b> 15s自動ON時はチャートフレームを破棄せず最新データのみを注入するため、横向き大画面でも画面戻りや点滅が起きません。<br>・<b>音声＆電子音トリガー監視官：</b> チャート右上「🔇 音声OFF」をONにすると、Entry到達・+1.0R到達・TP到達・SL接近・速報重要ニュース検知を電子音と音声で即時通知します。<br>・<b>LVN真空帯（流動性真空地帯）：</b> 28分割出来高プロファイルで商いが極端に薄い価格帯。レジスタンス抜けやサポート割れ時に価格が一気に走りやすいエアポケットです。<br>・<b>二壁FPT到達確率：</b> 大引けまでに「損切りライン(SL)へ先に触れずに利確目標(TP)へ到達する」500本モンテカルロ確率モデルに基づく物理確率です。</div>', unsafe_allow_html=True)
 # === PART 3 / 5 ===
 # =========================================================================
-# 4. マーケット・ニュース・株主・1分足データ取得（Static層 / Live層分離）
+# 4. マーケット・ニュース・株主・1分足データ取得（Static層並列化 / Live層分離）
 # =========================================================================
 MACRO_TICKERS = {
     "SOX": ("^SOX", "米SOX"), "SP500": ("^GSPC", "S&P500"), "NQ_FUT": ("NQ=F", "NASDAQ先物"),
@@ -2029,62 +2092,87 @@ def _fetch_jp_holders(code4: str) -> list:
 
 @st.cache_data(ttl=1800)
 def _load_stock_static(code: str) -> dict:
-    tkr = yf.Ticker(code)
-    df_1d = tkr.history(period="1y", interval="1d", auto_adjust=True)
-    if df_1d is not None and not df_1d.empty:
-        df_1d.index = pd.to_datetime(df_1d.index).tz_localize(None).normalize()
-        df_1d = df_1d[~df_1d.index.duplicated(keep="last")]
-    try:
-        info = tkr.info or {}
-    except Exception:
-        info = {}
+    def _get_1d():
+        try:
+            d = yf.Ticker(code).history(period="1y", interval="1d", auto_adjust=True)
+            if d is not None and not d.empty:
+                d.index = pd.to_datetime(d.index).tz_localize(None).normalize()
+                d = d[~d.index.duplicated(keep="last")]
+            return d
+        except Exception:
+            return pd.DataFrame()
 
-    earnings_hist, next_earnings_days = [], None
-    try:
-        ed = tkr.earnings_dates
-        if ed is not None and not ed.empty:
-            today_d, future_days = datetime.date.today(), []
-            for idx_dt, row in ed.head(12).iterrows():
-                dt_obj = idx_dt.date() if hasattr(idx_dt, "date") else None
-                if dt_obj and dt_obj >= today_d:
-                    future_days.append((dt_obj - today_d).days)
-                if (pd.notna(row.get("EPS Estimate")) or pd.notna(row.get("Reported EPS"))) and len(earnings_hist) < 6:
-                    earnings_hist.append({
-                        "date": idx_dt.strftime("%Y-%m-%d") if hasattr(idx_dt, "strftime") else str(idx_dt)[:10],
-                        "est": float(row["EPS Estimate"]) if pd.notna(row.get("EPS Estimate")) else None,
-                        "rep": float(row["Reported EPS"]) if pd.notna(row.get("Reported EPS")) else None,
-                        "surp": float(row["Surprise(%)"]) if pd.notna(row.get("Surprise(%)")) else None,
-                    })
-            if future_days:
-                next_earnings_days = min(future_days)
-    except Exception:
-        pass
+    def _get_info():
+        try:
+            return yf.Ticker(code).info or {}
+        except Exception:
+            return {}
 
-    inst_holders = []
-    try:
-        ih = tkr.institutional_holders
-        if ih is not None and not ih.empty:
-            inst_holders = [{"holder": str(r.get("Holder", "-")), "pct": float(r.get("pctHeld", 0.0)) * 100.0 if pd.notna(r.get("pctHeld")) else 0.0, "shares": int(r.get("Shares", 0)) if pd.notna(r.get("Shares")) else 0} for _, r in ih.head(10).iterrows()]
-    except Exception:
-        pass
-    if not inst_holders and code.endswith(".T"):
-        inst_holders = _fetch_jp_holders(code.replace(".T", ""))
+    def _get_earnings():
+        eh, ned = [], None
+        try:
+            ed = yf.Ticker(code).earnings_dates
+            if ed is not None and not ed.empty:
+                today_d, future_days = datetime.date.today(), []
+                for idx_dt, row in ed.head(12).iterrows():
+                    dt_obj = idx_dt.date() if hasattr(idx_dt, "date") else None
+                    if dt_obj and dt_obj >= today_d:
+                        future_days.append((dt_obj - today_d).days)
+                    if (pd.notna(row.get("EPS Estimate")) or pd.notna(row.get("Reported EPS"))) and len(eh) < 6:
+                        eh.append({
+                            "date": idx_dt.strftime("%Y-%m-%d") if hasattr(idx_dt, "strftime") else str(idx_dt)[:10],
+                            "est": float(row["EPS Estimate"]) if pd.notna(row.get("EPS Estimate")) else None,
+                            "rep": float(row["Reported EPS"]) if pd.notna(row.get("Reported EPS")) else None,
+                            "surp": float(row["Surprise(%)"]) if pd.notna(row.get("Surprise(%)")) else None,
+                        })
+                if future_days:
+                    ned = min(future_days)
+        except Exception:
+            pass
+        return eh, ned
 
-    insider_tx = []
-    try:
-        itx = tkr.insider_transactions
-        if itx is not None and not itx.empty:
-            for idx_itx, row in itx.head(15).iterrows():
-                tx_d = ""
-                try:
-                    dt_p = pd.to_datetime(row.get("Start Date") or row.get("Date") or row.get("Transaction Date") or idx_itx)
-                    if pd.notna(dt_p):
-                        tx_d = dt_p.strftime("%Y-%m-%d")
-                except Exception:
-                    pass
-                insider_tx.append({"insider": str(row.get("Insider", "-")), "text": str(row.get("Text", row.get("Transaction", "-"))), "shares": int(row.get("Shares", 0)) if pd.notna(row.get("Shares")) else 0, "date": tx_d})
-    except Exception:
-        pass
+    def _get_holders():
+        ih_list = []
+        try:
+            ih = yf.Ticker(code).institutional_holders
+            if ih is not None and not ih.empty:
+                ih_list = [{"holder": str(r.get("Holder", "-")), "pct": float(r.get("pctHeld", 0.0)) * 100.0 if pd.notna(r.get("pctHeld")) else 0.0, "shares": int(r.get("Shares", 0)) if pd.notna(r.get("Shares")) else 0} for _, r in ih.head(10).iterrows()]
+        except Exception:
+            pass
+        if not ih_list and code.endswith(".T"):
+            ih_list = _fetch_jp_holders(code.replace(".T", ""))
+        return ih_list
+
+    def _get_insider():
+        itx_list = []
+        try:
+            itx = yf.Ticker(code).insider_transactions
+            if itx is not None and not itx.empty:
+                for idx_itx, row in itx.head(15).iterrows():
+                    tx_d = ""
+                    try:
+                        dt_p = pd.to_datetime(row.get("Start Date") or row.get("Date") or row.get("Transaction Date") or idx_itx)
+                        if pd.notna(dt_p):
+                            tx_d = dt_p.strftime("%Y-%m-%d")
+                    except Exception:
+                        pass
+                    itx_list.append({"insider": str(row.get("Insider", "-")), "text": str(row.get("Text", row.get("Transaction", "-"))), "shares": int(row.get("Shares", 0)) if pd.notna(row.get("Shares")) else 0, "date": tx_d})
+        except Exception:
+            pass
+        return itx_list
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        f_1d = ex.submit(_get_1d)
+        f_inf = ex.submit(_get_info)
+        f_earn = ex.submit(_get_earnings)
+        f_hold = ex.submit(_get_holders)
+        f_ins = ex.submit(_get_insider)
+        df_1d = f_1d.result()
+        info = f_inf.result()
+        earnings_hist, next_earnings_days = f_earn.result()
+        inst_holders = f_hold.result()
+        insider_tx = f_ins.result()
+
     return {"df_1d": df_1d, "info": info, "earnings_hist": earnings_hist, "next_earnings_days": next_earnings_days, "inst_holders": inst_holders, "insider_tx": insider_tx}
 
 
@@ -2355,7 +2443,6 @@ def _build_1m_zoom_payload(df_1m: pd.DataFrame, is_jp: bool, market_today_str: s
         vw_gap = (anchor_px - float(vw_w[-1])) / max(float(vw_w[-1]), 1e-4)
         e_gap = (float(e9_w[-1]) - float(e20_w[-1])) / max(float(e20_w[-1]), 1e-4)
 
-        # 直近10本の1分足出来高比(RVOL_1m)とCVD傾きを組み込み
         rvol_1m = float(np.mean(v_w[-10:])) / max(float(np.mean(v_w)), 1e-4) if len(v_w) >= 1 else 1.0
         cvd_delta_10 = float(cvd_w[-1] - cvd_w[max(0, len(cvd_w) - 11)]) if len(cvd_w) >= 2 else 0.0
         cvd_slope = float(np.clip(cvd_delta_10 / max(float(np.sum(v_w[-10:])) * 0.35, 1.0), -1.0, 1.0))
@@ -3315,7 +3402,7 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
     if is_patch_tick and isinstance(cached_ledger, dict):
         ledger = cached_ledger
     else:
-        ledger = _dd_db_get("dd_forecast_ledger_v9", {})
+        ledger = _dd_db_get("dd_forecast_ledger_v9", {}, deepcopy_result=True)
         if not isinstance(ledger, dict): ledger = {}
         ledger, _ = _backfill_unverified_locks(ledger, fc_code, df_5m, is_jp, market_today_str)
     stock_hist = ledger.get(fc_code, {})
@@ -3424,7 +3511,6 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                         bench_day_rmaps[dsb] = rmb
             has_bench_5m = len(bench_day_rmaps) >= 5
 
-        # 日足から各日付の前営業日CLV（高値引け/安値引け）と前営業日リターン（%）を辞書化
         prev_day_clv_map, prev_day_ret_map = {}, {}
         today_prev_clv, today_prev_ret = 0.5, 0.0
         if df_1d_closed is not None and len(df_1d_closed) >= 2:
@@ -3600,7 +3686,6 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
         pos_vols = [v for v in slot_vols if v > 0]
         avg_5m_vol = float(np.mean(pos_vols)) if pos_vols else (float(df_1d_closed["Volume"].tail(20).mean()) / max(n_slots, 1))
 
-        # Top-K（上位3〜5日）ロバスト加重中央値合成 ＋ 振幅保存スケーリング
         max_r_cap_pre = (target_atr * 1.45) / 100.0
         premarket_medoid = None
         pre_consensus_rel = np.zeros(n_slots)
@@ -3628,7 +3713,6 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                 scored.append((dist_i, i))
             scored.sort(key=lambda x: x[0])
 
-            # Top-1（参考表示用）
             bi = scored[0][1]
             brm1, bds, bgap, brng = rmaps[bi], rdates[bi], (round(float(day_gaps_hist[bi]), 2) if bi < len(day_gaps_hist) else 0.0), (float(day_ranges_hist[bi]) if bi < len(day_ranges_hist) else target_atr)
             amp_s1 = float(np.clip(target_atr / max(brng, 0.5), 0.45, 1.35))
@@ -3639,7 +3723,6 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                 med_path.append(round(float(est_open * (1.0 + rs1)), 2) if (sl in brm1 or med_path) else None)
             premarket_medoid = {"date": bds, "gap_pct": bgap, "amp_scale": round(amp_s1, 2), "data": med_path, "mode": "PREMARKET"}
 
-            # Top-K（最大5日）加重中央値コンセンサス波形
             top_k_pre = scored[:min(5, len(scored))]
             topk_paths, topk_wts = [], []
             for d_k, idx_k in top_k_pre:
@@ -3660,7 +3743,6 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                     pre_consensus_rel[s_i] = _weighted_median_1d([p[s_i] for p in topk_paths], topk_wts)
                 has_pre_consensus = True
 
-        # 条件付き指数再合成波形(65%) + Top-Kロバスト中央値波形(35%) + 振幅保存スケーリング
         wrel_raw = (0.65 * slot_means_for_open + 0.35 * pre_consensus_rel) if has_pre_consensus else slot_means_for_open.copy()
         raw_ptp = float(np.ptp(wrel_raw)) if len(wrel_raw) > 1 else 0.0
         target_wave_ptp = (target_atr / 100.0) * 0.42
@@ -4039,7 +4121,7 @@ def _generate_detailed_memo_cached(fc: str, corp_name: str, px_s: str, traj_open
                 body = json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 1500, "temperature": 0.6}}).encode("utf-8")
                 req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent", data=body, headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST")
                 with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=12.0) as r:
-                    txt = "".join(p.get("text", "") for p in json.loads(r.read().decode("utf-8"))["candidates"][0]["content"]["parts"] if "text" in p).strip()
+                    txt = "".join(p.get("text", "") for p in json.loads(r.read().decode("utf-8"))["candidates"][0]["content"].parts if "text" in p).strip()
                     if txt: return txt, f"AUTO GLOBAL AI ANALYST ({mod} / {trade_style} / 一次報道{t1}件)"
             except Exception:
                 continue
@@ -4082,7 +4164,7 @@ def _format_lab_deep_context(lab_full: dict, lab_council: dict) -> str:
 
 
 def _render_unified_guide():
-    st.markdown('<div class="dd-guide-box"><b>v22.0 クオンツ＆プロ端末 操作ガイド</b><br>1. <b>非破壊15秒完全同期:</b> 「15s自動」ON時は重い過去計算とDB通信を完全分離・キャッシュ化し、チャートフレーム・マクロ帯・シナリオ配分・HUD・速報ティッカーを点滅ゼロで同期します。<br>2. <b>紫線（朝ロック）の始値アンカー補正:</b> チャート設定内の「紫線を始値に合わせる」ON（初期値OFF・生ロック基準）で、寄付Gap誤差を切り離し日中波形の精度を直感的に比較できます。<br>3. <b>音声＆電子音トリガー監視官:</b> チャート右上の「🔇 音声OFF」をONにすると、Entry到達・+1.0R到達・TP到達・SL接近・速報重要ニュース検知を電子音と日本語音声で即時通知します。<br>4. <b>リアルタイムEV＆二壁FPT脈拍ゲージ:</b> 現在価格（成行基準）での「物理的二壁FPT勝率 vs 損益分岐勝率」とRR比を500本モンテカルロで常時算出し、好機・待機・飛びつき禁止を即断できます。<br>5. <b>1行コマンドドック（執行 / レーダー / シナリオ / 計算）:</b> チャート直下（PC表示時は右カラム）の4切替バーで執行管理と市場解析を瞬時に切り替えられます。</div>', unsafe_allow_html=True)
+    st.markdown('<div class="dd-guide-box"><b>v22.0 クオンツ＆プロ端末 操作ガイド</b><br>1. <b>非破壊15秒完全同期:</b> 「15s自動」ON時は重い過去計算とDB通信を完全分離・キャッシュ化し、チャートフレーム・マクロ帯・シナリオ配分・HUD・速報ティッカーを点滅ゼロで同期します。<br>2. <b>紫線（朝ロック）の始値アンカー補正:</b> チャート設定内の「紫線を始値に合わせる」ON（初期値OFF・生ロック基準）で、寄付Gap誤差を切り離し日中波形の精度を直感的に比較できます。<br>3. <b>音声＆電子音トリガー監視官:</b> チャート右上の「🔇 音声OFF」をONにすると、Entry到達・+1.0R到達・TP到達・SL接近・速報重要ニュース検知を電子音と音声で即時通知します。<br>4. <b>リアルタイムEV＆二壁FPT脈拍ゲージ:</b> 現在価格（成行基準）での「物理的二壁FPT勝率 vs 損益分岐勝率」とRR比を500本モンテカルロで常時算出し、好機・待機・飛びつき禁止を即断できます。<br>5. <b>1行コマンドドック（執行 / レーダー / シナリオ / 計算）:</b> チャート直下（PC表示時は右カラム）の4切替バーで執行管理と市場解析を瞬時に切り替えられます。</div>', unsafe_allow_html=True)
 
 
 # =========================================================================
@@ -4211,11 +4293,11 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
     gov_risks, whale_news = cached_st["gov_risks"], cached_st["whale_news"]
     whale_anom = _detect_whale_anomaly(data_st["insider_tx"], whale_news, market_today_str)
 
-    # 非破壊フラグメント＆DBキャッシュ＆過去計算ベースキャッシュ状態管理
     frag_run_key = f"dd_frag_runs_{fc}"
     st.session_state[frag_run_key] = 0
     db_cache_key = f"dd_db_cache_{fc}"
     hist_base_cache_key = f"dd_hist_base_{fc}_{market_today_str}"
+    snap_cache_key = f"dd_snap_cache_{fc}_{in_style}"
 
     def _build_news_alert_meta(nr_dict: dict) -> tuple:
         if not isinstance(nr_dict, dict):
@@ -4231,7 +4313,19 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         return "", "", ""
 
     def _compute_live_snapshot(is_patch_tick: bool = False) -> dict:
-        # 最新重要ニュース120秒間引きポーリング
+        wi_idx_k, wi_fx_k = f"dd_whatif_idx_{fc}", f"dd_whatif_fx_{fc}"
+        wi_sig = f"{round(float(st.session_state.get(wi_idx_k, 0.0) or 0.0), 3)}:{round(float(st.session_state.get(wi_fx_k, 0.0) or 0.0), 3)}"
+        anc_sig = str(bool(st.session_state.get("dd_anchor_locked_open", False)))
+        ps_sig = str(st.session_state.get("dd_preset_sel", "📈 今の予測"))
+        cm_sig = str(st.session_state.get("dd_chart_mode", "⚡ 両方重ね"))
+        full_sig = f"{wi_sig}|{anc_sig}|{ps_sig}|{cm_sig}"
+        bkt_now = int(time.time() // 13)
+
+        if not is_patch_tick:
+            c_sn = st.session_state.get(snap_cache_key)
+            if isinstance(c_sn, dict) and c_sn.get("bkt") == bkt_now and c_sn.get("sig") == full_sig and isinstance(c_sn.get("snap"), dict):
+                return c_sn["snap"]
+
         if is_patch_tick and (time.time() - float(st.session_state.get(news_ts_key, 0) or 0) >= 120):
             try:
                 fresh_news = _fetch_global_intel(corp_name, short_code, fc)
@@ -4304,7 +4398,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         cur_cm = modes[2 if sel_p_now == "📈 今の予測" else (1 if sel_p_now == "🔍 朝の答え合わせ" else 0)] if st.session_state.get("dd_last_preset") != sel_p_now else st.session_state.get("dd_chart_mode", "⚡ 両方重ね")
         use_live_basis = bool(traj["has_actual"] and cur_cm in ("🔴 ライブ修正", "⚡ 両方重ね"))
 
-        wi_idx_key, wi_fx_key = f"dd_whatif_idx_{fc}", f"dd_whatif_fx_{fc}"
+        wi_idx_key, wi_fx_key = wi_idx_k, wi_fx_k
         f_map = traj["factors"]
         mkt_beta_eff, fx_beta_eff = float(f_map.get("mkt_beta", 0.5)), float(f_map.get("fx_beta", 0.0))
         shock_ext_pct = round(float(st.session_state.get(wi_idx_key, 0.0)) * mkt_beta_eff + (float(st.session_state.get(wi_fx_key, 0.0)) / max(float(macro_data.get("USDJPY", {}).get("last", 150.0) or 150.0), 1.0) * 100.0) * fx_beta_eff, 3)
@@ -4316,7 +4410,6 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             den = max(n_sl_tot - 1 - la_idx, 1)
             return [None if v is None else (round(float(v), 2) if i <= la_idx else round(float(v) * (1.0 + (shock_ext_pct / 100.0) * ((i - la_idx) / den)), 2)) for i, v in enumerate(arr)]
 
-        # 紫線（朝ロック）の実測始値アンカー補正（デフォルトOFF・事前ロック有効時のみ平行移動）
         anchor_toggle_on = bool(st.session_state.get("dd_anchor_locked_open", False))
         open_anchor_info = {"applied": False, "gap_err_pct": 0.0, "scale": 1.0}
         disp_locked_p50, disp_locked_p85, disp_locked_p15, disp_locked_bdiff, disp_locked_p32, disp_locked_bdiff_in = (list(traj[k]) for k in ("locked_p50", "locked_p85", "locked_p15", "locked_bdiff", "locked_p32", "locked_bdiff_in"))
@@ -4390,7 +4483,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         ev_pulse = _compute_ev_pulse_metrics(curr_px, ev_tp_ref, ev_sl_ref, ev_is_long, traj["rem_sigma_pct"], active_rem_drift, traj["rem_frac_now"], traj["has_actual"], mc_res=mc_res)
         z1_pay = _build_1m_zoom_payload(df_1m, is_jp, market_today_str, exp_dir, f_map.get("hvn_wall_px", 0.0), f_map.get("ob_sup_px", 0.0), vp)
 
-        return {
+        snap_built = {
             "df_5m": df_5m, "df_1m": df_1m, "macro_data": macro_data, "macro_sens": macro_sens, "vp": vp, "vp28": vp28, "lvn_zones": lvn_zones,
             "news_res": news_res_cur,
             "traj": traj, "curr_px": curr_px, "prev_px": prev_px, "chg_pct": chg_pct, "round_level": round_level, "ref_levels": ref_levels,
@@ -4407,6 +4500,9 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             "short_3way": short_3way, "cur_vwap_now": cur_vwap_now, "scen_probs": scen_probs, "fusion": fusion,
             "ev_is_long": ev_is_long, "ev_tp_ref": ev_tp_ref, "ev_sl_ref": ev_sl_ref, "ev_pulse": ev_pulse, "z1_pay": z1_pay,
         }
+        if not is_patch_tick:
+            st.session_state[snap_cache_key] = {"bkt": bkt_now, "sig": full_sig, "snap": snap_built}
+        return snap_built
 
     def _render_full_ui(snap: dict):
         macro_data, macro_sens, vp, vp28, lvn_zones = snap["macro_data"], snap["macro_sens"], snap["vp"], snap["vp28"], snap["lvn_zones"]
@@ -4545,555 +4641,575 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
 
         st.markdown(f"""<div class="dd-hero-card" id="dd-hero-card" style="border-left-color:{aura_col};"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;"><div style="min-width:0;flex:1;"><div><span class="pill-badge">{html.escape(fc)}</span><span class="pill-badge"><span class="dd-led-dot" style="background:#38bdf8;"></span>{html.escape(in_style)}</span><span class="pill-badge"><span class="dd-led-dot" style="background:{mkt_regime['color']};"></span>{mkt_regime['label']}・{traj['weights_evolution']['active_cluster']}</span>{earn_badge}</div><div style="font-size:14.5px;font-weight:800;color:#f8fafc;margin-top:2px;word-break:break-word;">{html.escape(corp_name)}</div><div style="font-size:9.3px;color:#64748b;">{html.escape(sector)} / {html.escape(industry)}</div></div><div style="text-align:right;flex-shrink:0;"><div id="dd-live-px" style="font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;font-size:17px;font-weight:800;color:#fff;line-height:1.15;">{_fmt_cur(curr_px, is_jp)}</div><div id="dd-live-chg" style="font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;font-size:10.5px;font-weight:700;color:{chg_col};margin-bottom:2px;">{chg_pct:+.2f}%</div>{_build_spark_svg(df_1d_closed["Close"].tail(20).values)}</div></div><div style="margin-top:3px;"><div style="display:flex;justify-content:space-between;font-size:8.6px;color:#64748b;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;"><span>52W安 {_fmt_cur(lo_52, is_jp)}</span><span style="color:#94a3b8;">52W位置 {pos_52:.0f}%</span><span>52W高 {_fmt_cur(hi_52, is_jp)}</span></div><div class="dd-range-track"><div class="dd-range-dot" style="left:{pos_52:.1f}%;"></div></div></div><div class="dd-winrate-bar"><div><div class="dd-metric-lbl">{top_close_lbl}</div><div class="dd-metric-val" id="dd-live-close" style="color:{aura_col};">{_fmt_cur(active_close_px, is_jp)} ({active_close_chg:+.2f}%)</div></div><div><div class="dd-metric-lbl">アナリスト乖離</div><div class="dd-metric-val" style="color:#fde047;">{upside_str}</div></div><div><div class="dd-metric-lbl">上値しこり玉</div><div class="dd-metric-val" style="color:#cbd5e1;">{vp['overhead_pct']}%</div></div><div><div class="dd-metric-lbl">72h報道リスク</div><div class="dd-metric-val" style="color:{r_col};">{r_stat}</div></div></div></div>""", unsafe_allow_html=True)
 
-        t1, t2, t3, t4 = st.tabs(["翌営業日 1日軌道", "マクロβ・曜日", "財務・大口株主", "リスク・AIメモ"])
+        def _render_tabs_body(cur_snap: dict):
+            cur_news_r = cur_snap.get("news_res") or news_res
+            t1, t2, t3, t4 = st.tabs(["翌営業日 1日軌道", "マクロβ・曜日", "財務・大口株主", "リスク・AIメモ"])
 
-        with t1:
-            if st.session_state.get("dd_last_style_tf") != in_style:
-                st.session_state["dd_last_style_tf"] = in_style
-                st.session_state["dd_tf_mode"] = "1分足(直近90分ズーム)" if (in_style == "スキャルピング" and z1_pay.get("valid")) else "5分足(1日全体)"
+            with t1:
+                if st.session_state.get("dd_last_style_tf") != in_style:
+                    st.session_state["dd_last_style_tf"] = in_style
+                    st.session_state["dd_tf_mode"] = "1分足(直近90分ズーム)" if (in_style == "スキャルピング" and cur_snap["z1_pay"].get("valid")) else "5分足(1日全体)"
 
-            nid_init, nkw_init, ndir_init = _build_news_alert_meta(news_res)
-            alert_payload = {
-                "symbol": short_code, "curr_px": float(curr_px), "is_long": ev_is_long,
-                "entry_lo": fusion["entry_zone_lo"] if fusion.get("has_lab") else round(active_dip_px * 0.998, 2),
-                "entry_hi": fusion["entry_zone_hi"] if fusion.get("has_lab") else round(active_dip_px * 1.002, 2),
-                "half_r": fusion["fusion_half_r_px"] if fusion.get("has_lab") else round((curr_px + ev_tp_ref) * 0.5, 2),
-                "tp": ev_tp_ref, "sl": ev_sl_ref, "cvd_state": cvd_div.get("state", "NEUTRAL"), "exp_dir": exp_dir,
-                "news_id": nid_init, "news_kw": nkw_init, "news_dir": ndir_init,
-            }
+                nid_init, nkw_init, ndir_init = _build_news_alert_meta(cur_news_r)
+                alert_payload = {
+                    "symbol": short_code, "curr_px": float(cur_snap["curr_px"]), "is_long": cur_snap["ev_is_long"],
+                    "entry_lo": cur_snap["fusion"]["entry_zone_lo"] if cur_snap["fusion"].get("has_lab") else round(cur_snap["active_dip_px"] * 0.998, 2),
+                    "entry_hi": cur_snap["fusion"]["entry_zone_hi"] if cur_snap["fusion"].get("has_lab") else round(cur_snap["active_dip_px"] * 1.002, 2),
+                    "half_r": cur_snap["fusion"]["fusion_half_r_px"] if cur_snap["fusion"].get("has_lab") else round((cur_snap["curr_px"] + cur_snap["ev_tp_ref"]) * 0.5, 2),
+                    "tp": cur_snap["ev_tp_ref"], "sl": cur_snap["ev_sl_ref"], "cvd_state": cur_snap["traj"]["cvd_div"].get("state", "NEUTRAL"), "exp_dir": cur_snap["exp_dir"],
+                    "news_id": nid_init, "news_kw": nkw_init, "news_dir": ndir_init,
+                }
 
-            def_pos_side = fusion["side"] if fusion.get("has_lab") else (_extract_lab_side(active_lab) if active_lab else "LONG")
-            def_pos_sl = fusion["fusion_sl_px"] if fusion.get("has_lab") else active_bear_trig
-            z1_ema9_now = z1_pay.get("last_ema9") if z1_pay.get("valid") else None
+                def_pos_side = cur_snap["fusion"]["side"] if cur_snap["fusion"].get("has_lab") else (_extract_lab_side(active_lab) if active_lab else "LONG")
+                def_pos_sl = cur_snap["fusion"]["fusion_sl_px"] if cur_snap["fusion"].get("has_lab") else cur_snap["active_bear_trig"]
+                z1_ema9_now = cur_snap["z1_pay"].get("last_ema9") if cur_snap["z1_pay"].get("valid") else None
 
-            def _get_current_pos_ctx() -> dict:
-                if not st.session_state.get(f"dd_pos_active_{fc}", False):
-                    return {"active": False}
-                ep = float(st.session_state.get(f"dd_pos_entry_{fc}", curr_px) or curr_px)
-                sh = int(st.session_state.get(f"dd_pos_shares_{fc}", 100 if is_jp else 10) or (100 if is_jp else 10))
-                sl = float(st.session_state.get(f"dd_pos_sl_{fc}", def_pos_sl) or def_pos_sl)
-                sd = str(st.session_state.get(f"dd_pos_side_{fc}", def_pos_side) or def_pos_side)
-                pm_now = _compute_position_metrics(curr_px, ep, sh, sl, sd, cur_vwap_now, z1_ema9_now)
-                return {"active": True, "side": pm_now["side"], "entry": pm_now["entry"], "shares": pm_now["shares"], "sl": pm_now["init_sl"], "trail_sl": pm_now["trail_sl"]}
+                def _get_current_pos_ctx() -> dict:
+                    if not st.session_state.get(f"dd_pos_active_{fc}", False):
+                        return {"active": False}
+                    ep = float(st.session_state.get(f"dd_pos_entry_{fc}", cur_snap["curr_px"]) or cur_snap["curr_px"])
+                    sh = int(st.session_state.get(f"dd_pos_shares_{fc}", 100 if is_jp else 10) or (100 if is_jp else 10))
+                    sl = float(st.session_state.get(f"dd_pos_sl_{fc}", def_pos_sl) or def_pos_sl)
+                    sd = str(st.session_state.get(f"dd_pos_side_{fc}", def_pos_side) or def_pos_side)
+                    pm_now = _compute_position_metrics(cur_snap["curr_px"], ep, sh, sl, sd, cur_snap["cur_vwap_now"], z1_ema9_now)
+                    return {"active": True, "side": pm_now["side"], "entry": pm_now["entry"], "shares": pm_now["shares"], "sl": pm_now["init_sl"], "trail_sl": pm_now["trail_sl"]}
 
-            def _render_canary_banner():
-                if canary_res.get("active"):
-                    b_cls = "dd-canary-banner bear" if canary_res["dir"] == "BEAR_LAG" else "dd-canary-banner"
-                    st.markdown(f'<div class="{b_cls}"><b>{html.escape(canary_res["label"])}：</b>{html.escape(canary_res["detail"])}</div>', unsafe_allow_html=True)
+                def _render_canary_banner():
+                    if cur_snap["canary_res"].get("active"):
+                        b_cls = "dd-canary-banner bear" if cur_snap["canary_res"]["dir"] == "BEAR_LAG" else "dd-canary-banner"
+                        st.markdown(f'<div class="{b_cls}"><b>{html.escape(cur_snap["canary_res"]["label"])}：</b>{html.escape(cur_snap["canary_res"]["detail"])}</div>', unsafe_allow_html=True)
 
-            def _render_ev_pulse_bar():
-                e_col = ev_pulse["color"]
-                ed_sgn = "+" if ev_pulse["edge_pct"] >= 0 else ""
-                b_note = html.escape(ev_pulse.get("basis_note", "現在値・成行基準"))
-                st.markdown(
-                    f'<div class="dd-ev-pulse" id="dd-ev-card" style="border-left-color:{e_col};">'
-                    f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">'
-                    f'<span style="font-size:9.8px;font-weight:900;color:#cbd5e1;">EV PULSE // {b_note}（{"LONG" if ev_is_long else "SHORT"}）</span>'
-                    f'<span id="dd-ev-st" style="font-family:JetBrains Mono,monospace;font-size:9.8px;font-weight:800;color:{e_col};">{html.escape(ev_pulse["status"])}</span>'
-                    f'</div>'
-                    f'<div class="dd-ev-pulse-grid">'
-                    f'<div class="dd-ev-cell"><div class="dd-metric-lbl">二壁FPT勝率</div><div id="dd-ev-fpt" style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:{e_col};">{ev_pulse["tb_fpt"]:.1f}%</div></div>'
-                    f'<div class="dd-ev-cell"><div class="dd-metric-lbl">損益分岐勝率</div><div id="dd-ev-bewr" style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#cbd5e1;">{ev_pulse["be_wr"]:.1f}%</div></div>'
-                    f'<div class="dd-ev-cell"><div class="dd-metric-lbl">成行 RR比</div><div id="dd-ev-rr" style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#fde047;">1:{ev_pulse["rr"]:.2f}</div></div>'
-                    f'<div class="dd-ev-cell"><div class="dd-metric-lbl">物理期待値エッジ</div><div id="dd-ev-edge" style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:{e_col};">{ed_sgn}{ev_pulse["edge_pct"]:.1f}%</div></div>'
-                    f'</div></div>',
-                    unsafe_allow_html=True,
-                )
-
-            def _render_fusion_and_copy_block():
-                if fusion.get("has_lab"):
-                    st.markdown(f'<div class="dd-fusion-cmd-card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;"><span style="font-size:10.5px;font-weight:900;color:#7dd3fc;">LAB × DEEP DIVE 統合執行コマンド（{html.escape(fusion["exec_grade"])}）</span><span style="font-family:JetBrains Mono,monospace;font-size:10px;font-weight:800;color:{fusion["sync_col"]};">統合期待度 {fusion["fusion_score"]:.1f}% ｜ {html.escape(fusion["sync_state"])}</span></div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">推奨売買: <b style="color:{"#10b981" if fusion["is_long"] else "#ef4444"};">{"買い(LONG)" if fusion["is_long"] else "空売り(SHORT)"} {fusion["shares"]:,}株</b> ｜ 戦術: <b>{html.escape(fusion["entry_mode"])}</b> ｜ 狙い時: <b style="color:#fde047;">{html.escape(fusion["target_time_hint"])}</b></div><div class="dd-fusion-grid"><div class="dd-fusion-cell"><div class="dd-metric-lbl">① 統合エントリー目安</div><div style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#38bdf8;">{_fmt_cur(fusion["fusion_entry_px"], is_jp)}</div></div><div class="dd-fusion-cell"><div class="dd-metric-lbl">② +1.0R 半分利確</div><div style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#fde047;">{_fmt_cur(fusion["fusion_half_r_px"], is_jp)}</div></div><div class="dd-fusion-cell"><div class="dd-metric-lbl">③ 統合最終TP目標</div><div style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#10b981;">{_fmt_cur(fusion["fusion_tp_px"], is_jp)}</div></div><div class="dd-fusion-cell"><div class="dd-metric-lbl">④ 厳格逆指値SL</div><div style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#ef4444;">{_fmt_cur(fusion["fusion_sl_px"], is_jp)}</div></div></div></div>', unsafe_allow_html=True)
-                    _render_copy_toolbar([
-                        {"label": "Entry", "val": _fmt_raw_num(fusion["fusion_entry_px"], is_jp), "disp": _fmt_cur(fusion["fusion_entry_px"], is_jp), "color": "#38bdf8"},
-                        {"label": "+1.0R", "val": _fmt_raw_num(fusion["fusion_half_r_px"], is_jp), "disp": _fmt_cur(fusion["fusion_half_r_px"], is_jp), "color": "#fde047"},
-                        {"label": "TP", "val": _fmt_raw_num(fusion["fusion_tp_px"], is_jp), "disp": _fmt_cur(fusion["fusion_tp_px"], is_jp), "color": "#10b981"},
-                        {"label": "SL", "val": _fmt_raw_num(fusion["fusion_sl_px"], is_jp), "disp": _fmt_cur(fusion["fusion_sl_px"], is_jp), "color": "#ef4444"},
-                        {"label": "推奨株数", "val": str(fusion["shares"]), "disp": f"{fusion['shares']:,}株", "color": "#c084fc"},
-                    ], height=32)
-                else:
-                    _render_copy_toolbar([
-                        {"label": "押目Entry", "val": _fmt_raw_num(active_dip_px, is_jp), "disp": _fmt_cur(active_dip_px, is_jp), "color": "#38bdf8"},
-                        {"label": "上振れTP", "val": _fmt_raw_num(active_bull_tgt, is_jp), "disp": _fmt_cur(active_bull_tgt, is_jp), "color": "#10b981"},
-                        {"label": "下振れSL", "val": _fmt_raw_num(active_bear_trig, is_jp), "disp": _fmt_cur(active_bear_trig, is_jp), "color": "#ef4444"},
-                    ], height=32)
-
-            def _render_inst_ribbon():
-                rv = traj["rvol"]
-                rv_t, rv_c = (f"{rv:.2f}x (機関)", "#10b981") if (rv and rv >= 1.8) else ((f"{rv:.2f}x (閑散)", "#f59e0b") if (rv and rv < 0.75) else ((f"{rv:.2f}x (通常)", "#38bdf8") if rv else ("場前待機", "#94a3b8")))
-                gf = traj["gap_fill"]
-                if gf["prob"] is not None:
-                    ngf = int(gf.get("n_samples", 0))
-                    am_s = f"{gf['avg_min']}分/" if gf["avg_min"] else ""
-                    gf_t = f"{'参考 ' if ngf<5 else ''}{int(gf['prob'])}% ({am_s}N={ngf})"
-                    gf_c = "#94a3b8" if ngf < 5 else ("#10b981" if gf["prob"] >= 60 else ("#f59e0b" if gf["prob"] >= 35 else "#38bdf8"))
-                else:
-                    gf_t, gf_c = "データ不足", "#94a3b8"
-                nsp = len(traj["vol_spikes"])
-                rib = "".join(f'<div class="dd-inst-pill-card"><div class="dd-metric-lbl">{l}</div><div style="font-family:JetBrains Mono,monospace;font-variant-numeric:tabular-nums;font-size:10.5px;font-weight:800;color:{c};margin-top:1px;">{v}</div></div>' for l, v, c in (("RVOL 相対出来高", rv_t, rv_c), ("窓埋め率 (60D標本)", gf_t, gf_c), ("心理的キリ番節目", _fmt_cur(round_level, is_jp), "#fde047"), ("出来高急増 (2.5x+)", f"{nsp}回検知 ◆" if nsp else "なし", "#c084fc" if nsp else "#94a3b8"), ("OHLCV疑似CVD", html.escape(cvd_div["label"]), cvd_div["color"]), ("寄り15分 Gap判定", html.escape(g15["label"]), g15["color"])))
-                st.markdown(f'<div class="dd-inst-ribbon">{rib}</div>', unsafe_allow_html=True)
-
-            def _render_scenario_and_drivers_block():
-                bp, sp, mp = (active_bull_tgt - curr_px) / max(curr_px, 1e-4) * 100.0, (active_bear_tgt - curr_px) / max(curr_px, 1e-4) * 100.0, round(scen_probs["range"] + scen_probs["fade"], 1)
-                st.markdown(f'<div class="dd-sc-stack"><div class="dd-sc-card" style="border-left:2.5px solid #10b981;"><div class="dd-sc-top"><div><div style="font-weight:800;color:#6ee7b7;font-size:11px;">上振れ突破（配分 {scen_probs["bull"]:.1f}%）</div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">トリガー: <b>{_fmt_cur(active_bull_trig, is_jp)}</b> 超え（FPT {scen_probs["fpt_bull_pct"]:.1f}%）</div></div><div style="text-align:right;flex-shrink:0;"><div class="dd-sc-price" style="color:#10b981;">{_fmt_cur(active_bull_tgt, is_jp)}</div><div class="dd-sc-pct" style="color:#10b981;">{bp:+.2f}%</div></div></div><div class="dd-sc-bar-bg"><div class="dd-sc-bar-fill" style="width:{scen_probs["bull"]:.1f}%;background:#10b981;"></div></div></div><div class="dd-sc-card" style="border-left:2.5px solid #38bdf8;"><div class="dd-sc-top"><div><div style="font-weight:800;color:#7dd3fc;font-size:11px;">標準レンジ・窓埋（配分 {mp:.1f}%）</div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">押目 <b>{active_dip_time}</b> ({_fmt_cur(active_dip_px, is_jp)}) → 高値 <b>{active_peak_time}</b></div></div><div style="text-align:right;flex-shrink:0;"><div class="dd-sc-price" style="color:#7dd3fc;">{_fmt_cur(active_close_px, is_jp)}</div><div class="dd-sc-pct" style="color:#38bdf8;">{active_close_chg:+.2f}%</div></div></div><div class="dd-sc-bar-bg"><div class="dd-sc-bar-fill" style="width:{mp:.1f}%;background:#38bdf8;"></div></div></div><div class="dd-sc-card" style="border-left:2.5px solid #ef4444;"><div class="dd-sc-top"><div><div style="font-weight:800;color:#fca5a5;font-size:11px;">下振れ崩壊（配分 {scen_probs["bear"]:.1f}%）</div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">トリガー: <b>{_fmt_cur(active_bear_trig, is_jp)}</b> 割れ（FPT {scen_probs["fpt_bear_pct"]:.1f}%）</div></div><div style="text-align:right;flex-shrink:0;"><div class="dd-sc-price" style="color:#ef4444;">{_fmt_cur(active_bear_tgt, is_jp)}</div><div class="dd-sc-pct" style="color:#ef4444;">{sp:+.2f}%</div></div></div><div class="dd-sc-bar-bg"><div class="dd-sc-bar-fill" style="width:{scen_probs["bear"]:.1f}%;background:#ef4444;"></div></div></div></div>', unsafe_allow_html=True)
-
-                f, we = traj["factors"], traj["weights_evolution"]
-                og_n, idr_n, ld = we["open_gap"], we["intraday_drift"], we.get("last_decomp", {})
-                top3 = sorted([(f"主連動（{f['mkt_label']} β{f['mkt_beta']:+.2f}）", f["macro_gap_pct"]), (f"為替（ドル円 β{f['fx_beta']:+.2f}）", f["fx_gap_pct"]), (f"日英高信頼ニュース（一次{news_res['tier1_cnt']}件）", f["news_gap_pct"]), ("大口・インサイダー異変（30日内）", f["whale_gap_pct"]), ("LAB上位足バイアス", f["lab_bias_pct"]), ("曜日エッジ＋ヒゲ圧力", f["dow_wick_pct"]), ("台帳キャリブレーション", f["calib_pct"]), ("場中VWAP・30分勢い・指数α追従", f["live_vwap_pct"])], key=lambda x: abs(x[1]), reverse=True)[:3]
-                _frow = lambda l, v, c: f'<div class="dd-factor-row"><span>{html.escape(l)}</span><span style="font-family:JetBrains Mono,monospace;color:{c};">{v}</span></div>'
-                st.markdown(f'<div class="dd-dark-box"><div style="font-size:9.5px;font-weight:800;color:#7dd3fc;margin-bottom:3px;">KEY DRIVERS // 主要寄与 Top3（{html.escape(we["active_cluster"])}・{we["active_regime"]}脳 N={we["cluster_n"]} / 累計{we["updates_count"]}回）</div>{"".join(_frow(l, f"{v:+.2f}%", "#10b981" if v>=0 else "#ef4444") for l, v in top3)}{_frow("合成・寄付き予測 → 大引け予測", f"{active_open_gap_pct:+.2f}% → {active_close_chg:+.2f}%", "#10b981" if active_close_chg>=0 else "#ef4444")}</div>', unsafe_allow_html=True)
-
-                with st.expander("全ファクター内訳（17項目）＆ クラスタ別3脳SGD進化重み", expanded=False):
-                    lm = traj.get("lab_mods", {})
-                    lmod_s = f"信頼度×{lm.get('lab_trust_mult',1.0):.2f} / VPIN={lm.get('vpin_val','-')} / Kyle-λ={lm.get('kyle_val','-')}{' / 監査官警戒減衰' if lm.get('council_caution') else ''}" if lm.get("has_lab") else "単体検索（デフォルト×1.00）"
-                    rows17 = [
-                        ("EXPANSION レジーム解放ステータス", f"稼働中（{exp_reg['label']} / 紫線降格・レジサポ反転済）" if exp_active else "通常レジーム（朝ロック基準維持）", "#10b981" if exp_active else "#94a3b8"),
-                        (f"主連動（{f['mkt_label']} {f['mkt_diff']:+.2f}% × β{f['mkt_beta']:+.2f} × 重み{og_n['macro']:.2f}）", f"{f['macro_gap_pct']:+.2f}%", "#10b981" if f["macro_gap_pct"] >= 0 else "#ef4444"),
-                        (f"為替（ドル円 {f['fx_diff']:+.2f}% × β{f['fx_beta']:+.2f} × 重み{og_n['fx']:.2f}）", f"{f['fx_gap_pct']:+.2f}%", "#10b981" if f["fx_gap_pct"] >= 0 else "#ef4444"),
-                        (f"日英高信頼ニュース時間減衰スコア（一次 {news_res['tier1_cnt']}件・重み{og_n['news']:.2f}）", f"{f['news_gap_pct']:+.2f}%", "#10b981" if f["news_gap_pct"] >= 0 else "#ef4444"),
-                        (f"大口・インサイダー直近30日異変補正（重み{og_n['whale']:.2f}）", f"{f['whale_gap_pct']:+.2f}%", "#10b981" if f["whale_gap_pct"] >= 0 else "#ef4444"),
-                        (f"LAB上位足 方向性・期待度バイアス（寄付重み{og_n['lab_bias']:.2f} / 日中重み{idr_n['lab_bias']:.2f}）", f"{f['lab_bias_pct']:+.2f}%", "#10b981" if f["lab_bias_pct"] >= 0 else "#ef4444"),
-                        ("LAB高度連動ステータス（22日PF/勝率・VPIN・Kyle-λ・監査官）", lmod_s, "#cbd5e1"),
-                        ("出来高時計（Volume Clock）進行エンジン", "有効（累積出来高比例）" if traj.get("vol_clock_active") else "線形時間フォールバック", "#38bdf8"),
-                        ("日本株 昼休みジャンプ分散 ＆ 後場ギャップ補正", f"σ={traj.get('lunch_jump_std_pct',0.0):.2f}% / 後場Gap補正={traj.get('lunch_gap_adj_pct',0.0):+.2f}%" if is_jp else "米国市場（昼休みなし）", "#fde047"),
-                        ("短期30分3分岐 NumPy軽量ロジスティック回帰", f"稼働中（N={traj['ml_3way_model'].get('n_samples',0)}本学習済・OOS検証合格）" if traj["ml_3way_model"].get("fitted") else f"安全待機中（N={traj['ml_3way_model'].get('n_samples',0)}本 / OOS基準未達または蓄積中）", "#cbd5e1"),
-                        (f"指数ベータ分離5分足モデル（5m β={traj['bench_beta_5m']:+.2f} / ライブ指数追従 {f['bench_alpha_pct']:+.2f}%）", "有効" if traj["has_bench_5m"] else "フォールバック", "#38bdf8"),
-                        ("HVNしこり壁 / 機関OB支持帯", f"HVN {_fmt_cur(f['hvn_wall_px'], is_jp) if f.get('hvn_wall_px',0)>0 else '-'} / OB {_fmt_cur(f['ob_sup_px'], is_jp) if f.get('ob_sup_px',0)>0 else '-'}", "#cbd5e1"),
-                        ("対象日曜日エッジ ＋ 直近5日ヒゲ圧力補正", f"{f['dow_wick_pct']:+.2f}%", "#10b981" if f["dow_wick_pct"] >= 0 else "#ef4444"),
-                        (f"台帳自己学習キャリブレーション（過去{f['calib_n']}日）", f"{f['calib_pct']:+.2f}%", "#10b981" if f["calib_pct"] >= 0 else "#ef4444"),
-                        ("場中VWAP・30分勢い・初動15分Gap・指数α補正", f"{f['live_vwap_pct']:+.2f}%", "#10b981" if f["live_vwap_pct"] >= 0 else "#ef4444"),
-                        ("k-NN複合類似日マッチ（指数分離ATR正規化＋コサイン＋RVOL）", ", ".join(traj["knn_match"]["matched_dates"][:3]) if traj["knn_match"]["matched_dates"] else "場前待機", "#7dd3fc"),
-                        (f"クラスタSGD誤差（{ld.get('date','-')} / {ld.get('cluster','-')}・{ld.get('regime','NEUTRAL')}脳）", f"寄付 {float(ld.get('open_err_pct',0)):+.2f}% / 日中残差 {float(ld.get('intraday_err_pct',0)):+.2f}%", "#fde047"),
-                        ("直近の最大誤差犯人ファクター（過大/過小特定）", f"寄付:{ld.get('culprit_open','-')} / 日中:{ld.get('culprit_intra','-')}", "#fca5a5"),
-                    ]
-                    st.markdown(f'<div class="dd-dark-box" style="margin-bottom:8px;">{"".join(_frow(l, html.escape(v), c) for l, v, c in rows17)}</div>', unsafe_allow_html=True)
-                    st.json({"active_cluster": we["active_cluster"], "shrinkage_alpha": we["shrink_alpha"], "active_regime_brain": we["active_regime"], "total_updates_count": we["updates_count"], "cluster_regime_brains": we["all_regimes"], "last_decomposition": ld})
-                    if st.button("クラスタ別3脳SGD進化重みを初期値にリセット", key="dd_reset_weights_btn", use_container_width=True):
-                        _save_weights_evolution(DEFAULT_WEIGHTS_EVOLUTION); st.rerun()
-
-            def _render_simulator_block(key_pfx: str):
-                st.markdown("##### What-If 衝撃波シミュレーター（指数・為替 追加変動テスト）")
-                w1, w2 = st.columns(2)
-                w1.slider(f"主連動（{f_map['mkt_label']} β={mkt_beta_eff:+.2f}）追加変動 (%)", -2.0, 2.0, step=0.1, key=wi_idx_key)
-                w2.slider(f"ドル円（β={fx_beta_eff:+.2f}）追加変動 (円)", -2.0, 2.0, step=0.1, key=wi_fx_key)
-                st.caption(f"合成ショック影響: {shock_ext_pct:+.2f}% ｜ 想定大引け: {_fmt_cur(active_close_px, is_jp)} ({active_close_chg:+.2f}%) ｜ 上振れ配分: {scen_probs['bull']:.1f}% / 下振れ配分: {scen_probs['bear']:.1f}%")
-
-                st.markdown("##### 適正ロット・100株単元・流動性インパクト・二壁FPT電卓")
-                l_tp_ev = fusion["fusion_tp_px"] if fusion.get("has_lab") else (float(active_lab.get("tp", active_lab.get("raw_tp", 0.0)) or 0.0) if active_lab else 0.0)
-                l_sl_ev = fusion["fusion_sl_px"] if fusion.get("has_lab") else (float(active_lab.get("sl", active_lab.get("raw_sl", 0.0)) or 0.0) if active_lab else 0.0)
-                l_side_ev = _extract_lab_side(active_lab) if active_lab else "LONG"; is_long_ev = l_side_ev != "SHORT"
-                def_tp, def_sl = (l_tp_ev if l_tp_ev > 0 else (active_bull_tgt if is_long_ev else active_bear_tgt)), (l_sl_ev if l_sl_ev > 0 else (active_bear_trig if is_long_ev else active_bull_trig))
-                ec1, ec2 = st.columns([1.4, 1.0])
-                risk_amt = ec1.number_input(f"1回の許容損失額 ({'円' if is_jp else '$'})", min_value=10.0, value=10000.0 if is_jp else 100.0, step=1000.0 if is_jp else 25.0, key=f"dd_risk_amt_{key_pfx}_{'jp' if is_jp else 'us'}")
-                win_prob = ec2.slider("想定勝率 (%)", 30, 80, int(np.clip(round(fusion["fusion_score"]) if fusion.get("has_lab") else (int(active_lab.get("expect_pct", 55)) if active_lab else 55), 30, 80)), key=f"dd_win_prob_{key_pfx}")
-                spx = round(curr_px * (1.0 + shock_ext_pct / 100.0 * 0.35), 2)
-                srisk, srew = ((spx - def_sl, def_tp - spx) if is_long_ev else (def_sl - spx, spx - def_tp))
-                sl_b, tp_p = bool(srisk <= 0), bool(srew <= 0)
-                rps, rwps = (max(srisk, spx * 0.005) if not sl_b else spx * 0.005), max(srew, 0.0)
-                rr = (rwps / rps) if (not sl_b and not tp_p) else 0.0
-                rsh = 0 if (sl_b or tp_p) else int(risk_amt // rps)
-                jp_ul = False
-                if sl_b or tp_p: csh, llbl, lcol = 0, "0株 (条件破綻)", "#ef4444"
-                elif is_jp:
-                    osh = (rsh // 100) * 100; jp_ul = osh < 100; csh = osh if not jp_ul else 100
-                    llbl, lcol = (f"{osh:,}株 ({osh//100}単元)", "#38bdf8") if not jp_ul else ("0株 (見送り推奨)", "#ef4444")
-                else:
-                    csh = max(1, rsh); llbl, lcol = f"{csh:,}株", "#38bdf8"
-                bewr = (1.0 / (1.0 + rr)) * 100.0 if rr > 0 else 99.9
-                evv = (win_prob / 100.0) * (csh * rwps) - (1.0 - win_prob / 100.0) * (csh * rps)
-                imp = (csh / max(float(traj.get("avg_5m_vol", 1.0)), 1.0)) * 100.0
-                tp_fpt, sl_fpt, tb_tp = _calc_first_passage_prob(spx, def_tp, traj["rem_sigma_pct"], active_rem_drift), _calc_first_passage_prob(spx, def_sl, traj["rem_sigma_pct"], active_rem_drift), _calc_two_barrier_tp_prob(spx, def_tp, def_sl, is_long_ev, traj["rem_sigma_pct"], active_rem_drift)
-
-                st.markdown(f'<div style="font-size:10px;color:#94a3b8;">基準({l_side_ev}): Entry <b>{_fmt_cur(spx, is_jp)}</b> / TP <b>{_fmt_cur(def_tp, is_jp)}</b> / SL <b>{_fmt_cur(def_sl, is_jp)}</b>（残存σ {traj["rem_sigma_pct"]*100:.2f}% / 残出来高割合 {int(round(traj["rem_frac_now"]*100))}%）</div><div class="dd-ev-grid"><div class="dd-ev-cell"><div class="dd-metric-lbl">適正ロット</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{lcol};">{llbl}</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">RR比 (損益分岐)</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:#fde047;">1:{rr:.2f} ({bewr:.0f}%)</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">1回あたり期待値</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{"#10b981" if evv>0 else "#ef4444"};">{"+" if evv>=0 else ""}{_fmt_cur(evv, is_jp)}</div></div></div><div class="dd-ev-grid" style="margin-top:4px;"><div class="dd-ev-cell"><div class="dd-metric-lbl">SL前TP先達 (二壁FPT)</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{"#10b981" if tb_tp>=35 else "#f59e0b"};">{tb_tp:.1f}% <span style="font-size:8.8px;color:#94a3b8;">(片壁{tp_fpt:.0f}%)</span></div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">大引け迄 SLタッチ</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{"#ef4444" if sl_fpt>=45 else "#94a3b8"};">{sl_fpt:.1f}%</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">流動性インパクト</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{"#ef4444" if imp>=2.0 else ("#f59e0b" if imp>=0.8 else "#10b981")};">{imp:.2f}%</div></div></div>', unsafe_allow_html=True)
-                if csh > 0 and not sl_b and not tp_p and not jp_ul:
-                    _render_copy_toolbar([{"label": "適正株数", "val": str(csh), "disp": f"{csh:,}株", "color": "#38bdf8"}], height=32)
-                if sl_b: st.markdown('<div class="dd-warn-box" style="margin-top:5px;margin-bottom:0;"><b>すでに損切りライン（SL）を割り込んでいます</b><br>現在値がSL水準を突破済みのため、新規エントリー不可（0株見送り）です。</div>', unsafe_allow_html=True)
-                elif tp_p: st.markdown('<div class="dd-sync-warn" style="margin-top:5px;margin-bottom:0;"><b>すでに利確目標（TP）に到達済みです</b><br>値幅を取り切った後の高値掴みリスクが高いため、新規エントリーは見送りを推奨します。</div>', unsafe_allow_html=True)
-                elif jp_ul: st.markdown(f'<div class="dd-warn-box" style="margin-top:5px;margin-bottom:0;"><b>1単元（100株）で許容損失オーバー</b><br>最小単元100株のSL到達時損失は <b>{_fmt_cur(100.0*rps, True)}</b> で許容損失（{_fmt_cur(risk_amt, True)}）を超過します。</div>', unsafe_allow_html=True)
-                if not sl_b and not tp_p and (win_prob - tb_tp) >= 20.0: st.markdown(f'<div class="dd-sync-warn" style="margin-top:5px;margin-bottom:0;"><b>想定勝率({win_prob}%)と大引け迄の二壁FPT到達確率({tb_tp:.1f}%)が乖離</b><br>デイトレ完結ならTPを近づけるか勝率設定を引き下げてください。</div>', unsafe_allow_html=True)
-                if imp >= 2.0 or traj["lab_mods"].get("kyle_warn"): st.markdown(f'<div class="dd-warn-box" style="margin-top:5px;margin-bottom:0;"><b>流動性インパクト警戒（出来高比 {imp:.2f}% / LAB Kyle-λ={traj["lab_mods"].get("kyle_val","-")}）</b><br>板が薄くスリッページでRR比が崩壊する恐れがあります。指値分割執行を推奨します。</div>', unsafe_allow_html=True)
-                if traj["has_actual"] and tb_tp < 20.0 and traj["rem_frac_now"] < 0.45 and not sl_b and not tp_p: st.markdown('<div class="dd-warn-box" style="margin-top:5px;margin-bottom:0;"><b>時間切れ警戒（手遅れエントリー注意）</b><br>残存ボラティリティに対しTPが遠すぎます（二壁到達確率 20%未満）。新規の追っかけエントリーは非推奨です。</div>', unsafe_allow_html=True)
-
-            # 1行4分割コマンドドック（執行 / レーダー / シナリオ / 計算）
-            def _render_command_dock(key_pfx: str, rerun_on_pos: bool = False):
-                st.markdown('<div class="dd-dock-wrap"><div class="dd-dock-head"><span>COMMAND DOCK</span><span>4 MODES</span></div><div class="dd-dock-nav">', unsafe_allow_html=True)
-                dock_tabs = ["執行", "レーダー", "シナリオ", "計算"]
-                dock_key = f"dd_cmd_dock_{key_pfx}"
-                sel_dock = st.radio("コマンドドック", dock_tabs, index=0, horizontal=True, label_visibility="collapsed", key=dock_key)
-                st.markdown('</div>', unsafe_allow_html=True)
-
-                if sel_dock == "執行":
-                    _render_fusion_and_copy_block()
-                    _render_ev_pulse_bar()
-                    _render_position_hud(fc, curr_px, is_jp, def_pos_side, def_pos_sl, cur_vwap_now, z1_ema9_now, key_suffix=key_pfx, trigger_rerun_on_change=rerun_on_pos)
-                    ifthen_txt = _extract_ifthen_block(m_txt)
-                    if ifthen_txt:
-                        st.markdown(f'<div class="dd-memo-box" style="margin-top:5px;margin-bottom:0;"><div style="font-size:9.3px;color:#7dd3fc;font-weight:800;margin-bottom:3px;">QUICK PLAYBOOK（{html.escape(in_style)}）</div>{html.escape(ifthen_txt).replace(chr(10), "<br>")}</div>', unsafe_allow_html=True)
-                elif sel_dock == "レーダー":
-                    _render_canary_banner()
-                    _render_mtf_and_ladder(mtf_res, curr_px, is_jp, ref_levels, traj, vp, round_level, active_lab, default_expanded=True)
-                    _render_inst_ribbon()
-                elif sel_dock == "シナリオ":
-                    _render_scenario_and_drivers_block()
-                else:
-                    _render_simulator_block(key_pfx)
-                st.markdown('</div>', unsafe_allow_html=True)
-
-            def _render_chart_column_core(chart_h: int):
-                pos_state = _get_current_pos_ctx()
-                brk = news_res.get("breaking_news") if isinstance(news_res, dict) else None
-                cat_tick = news_res.get("catalyst_alert") if isinstance(news_res, dict) else None
-                if isinstance(cat_tick, dict) and cat_tick.get("active") and cat_tick.get("title"):
-                    t_cls = "dd-breaking-ticker bull" if cat_tick.get("dir") == "POS" else "dd-breaking-ticker"
-                    t_tag = f"速報材料:{html.escape(str(cat_tick.get('kw') or '重要'))} [{cat_tick.get('age_min', 1)}分前]"
-                    t_body = html.escape(str(cat_tick.get("title")))
-                    st.markdown(f'<div id="dd-breaking-ticker" class="{t_cls}"><span style="font-weight:800;flex-shrink:0;">{t_tag}</span><span>{t_body}</span></div>', unsafe_allow_html=True)
-                elif isinstance(brk, dict) and brk.get("title"):
-                    t_cls = "dd-breaking-ticker bull" if brk.get("sent") == "POS" else "dd-breaking-ticker"
-                    t_tag = f"{'速報(買い)' if brk.get('sent')=='POS' else ('速報(売り)' if brk.get('sent')=='NEG' else '速報')} [{brk.get('age_min',1)}分前]"
-                    st.markdown(f'<div id="dd-breaking-ticker" class="{t_cls}"><span style="font-weight:800;flex-shrink:0;">{t_tag}</span><a href="{html.escape(brk.get("link") or "#")}" target="_blank" style="color:inherit;text-decoration:none;overflow:hidden;text-overflow:ellipsis;">{html.escape(brk["title"])} ({html.escape(brk.get("source") or "速報")})</a></div>', unsafe_allow_html=True)
-                else:
-                    st.markdown('<div id="dd-breaking-ticker" class="dd-breaking-ticker" style="display:none;"></div>', unsafe_allow_html=True)
-
-                is_short = in_style in ("デイトレード", "スキャルピング")
-                line_opts = ["場中30分・3分岐点線（スコア比%）", "類似実測波形（Top-1）", "高ボラ狩り場帯", "流動性真空帯（LVN加速ゾーン）", "予測レンジ帯（ファン）", "類似日スパゲッティ軌道", "転換時間帯ガイド", "押目・利確ゾーン", "VWAP", "VWAP±σ", "前日/当日高安（PDH/PDL/HOD/LOD）", "心理的キリ番節目", "寄り30分高安（ORB）", "出来高急増（◆ 2.5x+）", "出来高"] + (["LAB×DD 統合エントリー帯/+1.0R", "LAB TP/SL"] if active_lab else [])
-                p_col, tf_col, cfg_col = st.columns([2.2, 1.4, 0.9])
-                sel_preset = (p_col.pills("表示プリセット", presets, default="📈 今の予測", selection_mode="single", label_visibility="collapsed", key="dd_preset_sel") or "📈 今の予測") if hasattr(p_col, "pills") else p_col.radio("表示プリセット", presets, index=0, horizontal=True, label_visibility="collapsed", key="dd_preset_sel")
-                sel_tf = tf_col.selectbox("表示足", ["5分足(1日全体)", "1分足(直近90分ズーム)"], label_visibility="collapsed", key="dd_tf_mode")
-
-                if sel_preset == "📈 今の予測":
-                    pmi, prl = 2, (["場中30分・3分岐点線（スコア比%）", "類似実測波形（Top-1）", "高ボラ狩り場帯", "流動性真空帯（LVN加速ゾーン）"] if is_short else ["場中30分・3分岐点線（スコア比%）", "流動性真空帯（LVN加速ゾーン）"]) + ["予測レンジ帯（ファン）", "類似日スパゲッティ軌道", "押目・利確ゾーン", "VWAP", "心理的キリ番節目", "出来高急増（◆ 2.5x+）", "出来高"] + (["LAB×DD 統合エントリー帯/+1.0R", "LAB TP/SL"] if active_lab else [])
-                elif sel_preset == "🔍 朝の答え合わせ":
-                    pmi, prl = 1, ["場中30分・3分岐点線（スコア比%）", "予測レンジ帯（ファン）", "寄り30分高安（ORB）", "出来高"]
-                else:
-                    pmi, prl = 0, ["場中30分・3分岐点線（スコア比%）", "高ボラ狩り場帯", "流動性真空帯（LVN加速ゾーン）", "VWAP", "VWAP±σ", "前日/当日高安（PDH/PDL/HOD/LOD）", "転換時間帯ガイド", "心理的キリ番節目", "出来高急増（◆ 2.5x+）", "押目・利確ゾーン", "出来高"] + (["LAB×DD 統合エントリー帯/+1.0R", "LAB TP/SL"] if active_lab else [])
-
-                spsig = f"{sel_preset}::{is_short}"
-                if st.session_state.get("dd_last_preset") != sel_preset or st.session_state.get("dd_last_style_sig") != spsig:
-                    st.session_state.update({"dd_last_preset": sel_preset, "dd_last_style_sig": spsig, "dd_chart_mode": modes[pmi], "dd_opt_lines": [x for x in prl if x in line_opts]})
-
-                with cfg_col:
-                    with (st.popover("設定", use_container_width=True) if hasattr(st, "popover") else st.expander("設定")):
-                        chart_mode = st.radio("軌道モード", modes, index=pmi, key="dd_chart_mode")
-                        st.toggle("紫線を始値に合わせる", value=False, key="dd_anchor_locked_open", help="ONで朝ロック予測の紫線を当日最初の実測始値へ平行移動して波形比較しやすくします")
-                        opt_lines = st.multiselect("表示レイヤー", line_opts, default=[x for x in prl if x in line_opts], key="dd_opt_lines")
-                        if not is_jp:
-                            st.text_input("Finnhub APIキー (米国株WS用)", type="password", key="dd_finnhub_key_input", placeholder="secrets未設定時に一時入力")
-
-                finnhub_k_now = _get_finnhub_key()
-                ws_live_sym = fc if ((not is_jp) and finnhub_k_now) else ""
-
-                use_1m_zoom = bool(sel_tf == "1分足(直近90分ズーム)" and z1_pay.get("valid"))
-                if sel_tf == "1分足(直近90分ズーム)" and not z1_pay.get("valid"):
-                    st.caption("ℹ️ 1分足データが未取得・場外のため、自動で5分足(1日全体)へフォールバック表示しています。")
-
-                _hb = lambda t, c, p="insideStartTop": {"formatter": t, "color": c, "fontSize": 8.0, "fontWeight": "bold", "position": p, "backgroundColor": "rgba(5,8,17,.90)", "padding": [1, 4], "borderRadius": 3, "distance": 4}
-                _vb = lambda t, c: {"formatter": t, "color": c, "fontSize": 7.8, "rotate": 0, "position": "insideStartBottom", "backgroundColor": "rgba(5,8,17,.88)", "padding": [1, 3], "borderRadius": 3, "distance": 4}
-                _ref_ml = lambda rd, cp: [{"yAxis": round(float(px), 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.0, "opacity": 0.72}, "label": _hb(f"{lbl} {_fmt_cur(px, is_jp)}", col, pos)} for lbl, k, col, pos in (("HOD", "hod", "#f43f5e", "insideStartTop"), ("PDH", "pdh", "#fb7185", "insideStartTop"), ("PDC", "pdc", "#94a3b8", "insideStartBottom"), ("PDL", "pdl", "#34d399", "insideStartBottom"), ("LOD", "lod", "#10b981", "insideStartBottom")) if "前日/当日高安（PDH/PDL/HOD/LOD）" in opt_lines and cp > 0 and (px := rd.get(k)) and px > 0 and abs(float(px) - cp) / cp <= 0.06]
-
-                def _append_pos_marklines(ml_arr: list, cp: float):
-                    if not (isinstance(pos_state, dict) and pos_state.get("active") and cp > 0):
-                        return
-                    pep = float(pos_state.get("entry", 0.0) or 0.0)
-                    psl = float(pos_state.get("trail_sl") or pos_state.get("sl") or 0.0)
-                    if pep > 0 and abs(pep - cp) / cp <= 0.15:
-                        ml_arr.append({"yAxis": round(pep, 2), "lineStyle": {"color": "#fde047", "type": "solid", "width": 1.5}, "label": _hb(f"MY ENTRY {_fmt_cur(pep, is_jp)}", "#fde047", "insideEndTop")})
-                    if psl > 0 and abs(psl - cp) / cp <= 0.15:
-                        ml_arr.append({"yAxis": round(psl, 2), "lineStyle": {"color": "#f43f5e", "type": "dashed", "width": 1.5}, "label": _hb(f"MY SL {_fmt_cur(psl, is_jp)}", "#fca5a5", "insideEndBottom")})
-
-                if use_1m_zoom:
-                    z1 = z1_pay; ml1 = _ref_ml(ref_levels, curr_px)
-                    if "心理的キリ番節目" in opt_lines and round_level > 0 and curr_px > 0 and abs(round_level - curr_px) / curr_px <= 0.05:
-                        ml1.append({"yAxis": round_level, "lineStyle": {"color": "rgba(250,204,21,.52)", "type": "dotted", "width": 1.1}, "label": _hb(f"節目 {_fmt_cur(round_level, is_jp)}", "#fde047")})
-                    if fusion.get("has_lab") and "LAB×DD 統合エントリー帯/+1.0R" in opt_lines and curr_px > 0 and abs(fusion["fusion_half_r_px"] - curr_px) / curr_px <= 0.08:
-                        ml1.append({"yAxis": fusion["fusion_half_r_px"], "lineStyle": {"color": "#facc15", "type": "dashed", "width": 1.2}, "label": _hb(f"+1.0R半分 {_fmt_cur(fusion['fusion_half_r_px'], is_jp)}", "#fde047")})
-                    if active_lab and "LAB TP/SL" in opt_lines and curr_px > 0:
-                        for lbl, ks, col, pos in (("TP", ("tp", "raw_tp"), "#10b981", "insideStartTop"), ("SL", ("sl", "raw_sl"), "#ef4444", "insideStartBottom")):
-                            v = float(active_lab.get(ks[0], active_lab.get(ks[1], 0.0)) or 0.0)
-                            if v > 0 and abs(v - curr_px) / curr_px <= 0.08: ml1.append({"yAxis": round(v, 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.3}, "label": _hb(f"{lbl} {_fmt_cur(v, is_jp)}", "#6ee7b7" if lbl == "TP" else "#fca5a5", pos)})
-                    _append_pos_marklines(ml1, curr_px)
-                    ml1_c = _declutter_marklines(ml1, curr_px, 0.45, False); rp1 = 56 if is_jp else 50
-                    s_1m = [
-                        {"name": "1分足", "type": "candlestick", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["ohlc"], "itemStyle": {"color": "rgba(16,185,129,.78)", "color0": "rgba(239,68,68,.78)", "borderColor": "#10b981", "borderColor0": "#ef4444", "borderWidth": 1}, "z": 14},
-                        {"name": "9EMA", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["ema9"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 1.4}, "smooth": 0.12, "showSymbol": False, "z": 7},
-                        {"name": "20EMA", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["ema20"], "itemStyle": {"color": "#c084fc"}, "lineStyle": {"color": "#c084fc", "width": 1.4}, "smooth": 0.12, "showSymbol": False, "z": 6},
-                        {"name": "VWAP", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["vwap"], "itemStyle": {"color": "#fbbf24"}, "lineStyle": {"color": "#fbbf24", "width": 1.3, "type": "dotted"}, "showSymbol": False, "markLine": {"symbol": ["none", "none"], "data": ml1_c} if ml1_c else {}, "z": 6},
-                        {"name": "上昇分岐", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["up_path"], "itemStyle": {"color": "#10b981"}, "lineStyle": {"color": "#10b981", "width": 1.8, "type": "dashed"}, "smooth": 0.15, "showSymbol": False, "endLabel": {"show": True, "distance": 4, "formatter": f"▲ {z1['p_up']}%", "color": "#6ee7b7", "fontSize": 9.5, "fontWeight": "bold", "fontFamily": "JetBrains Mono"}, "z": 10},
-                        {"name": "横ばい分岐", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["flat_path"], "itemStyle": {"color": "#94a3b8"}, "lineStyle": {"color": "#94a3b8", "width": 1.6, "type": "dotted"}, "smooth": 0.15, "showSymbol": False, "endLabel": {"show": True, "distance": 4, "formatter": f"▶ {z1['p_flat']}%", "color": "#cbd5e1", "fontSize": 9.5, "fontWeight": "bold", "fontFamily": "JetBrains Mono"}, "z": 9},
-                        {"name": "下落分岐", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["down_path"], "itemStyle": {"color": "#ef4444"}, "lineStyle": {"color": "#ef4444", "width": 1.8, "type": "dashed"}, "smooth": 0.15, "showSymbol": False, "endLabel": {"show": True, "distance": 4, "formatter": f"▼ {z1['p_down']}%", "color": "#fca5a5", "fontSize": 9.5, "fontWeight": "bold", "fontFamily": "JetBrains Mono"}, "z": 10},
-                        {"name": "1分出来高", "type": "bar", "xAxisIndex": 1, "yAxisIndex": 1, "data": z1["vol_bars"], "barMaxWidth": 5, "markLine": {"symbol": ["none", "none"], "silent": True, "data": [{"yAxis": z1["avg_vol_1m"], "lineStyle": {"color": "rgba(148,163,184,.35)", "type": "dashed", "width": 1}, "label": {"show": False}}]} if z1["avg_vol_1m"] > 0 else {}},
-                        {"name": "疑似CVD", "type": "line", "xAxisIndex": 1, "yAxisIndex": 2, "data": z1["cvd"], "itemStyle": {"color": "#22d3ee"}, "lineStyle": {"color": "#22d3ee", "width": 1.6}, "areaStyle": {"color": "rgba(34,211,238,.10)"}, "showSymbol": False},
-                    ]
-                    for _s in s_1m:
-                        _s.setdefault("id", _s["name"])
-                    ws_1m_note = "（WS接続時は最新1分足のみティック追従）" if ws_live_sym else ""
-                    st.caption(f"表示中: 1分足マイクロ・ズーム（{z1['target_date']} 直近90本 ＋ 9/20EMA ＋ VWAP ＋ 10分3分岐 ＋ 下段CVD）{ws_1m_note}")
-                    _render_echarts(
-                        {"backgroundColor": "#050811", "legend": {"type": "scroll", "data": ["1分足", "9EMA", "20EMA", "VWAP", "疑似CVD"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2, "left": 6, "right": 8, "itemWidth": 12, "itemHeight": 8}, "axisPointer": {"link": [{"xAxisIndex": "all"}]}, "grid": [{"top": 40, "height": "57%", "left": 6, "right": rp1, "containLabel": False}, {"top": "74%", "height": "18%", "left": 6, "right": rp1, "containLabel": False}], "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1], "filterMode": "none"}], "xAxis": [{"type": "category", "gridIndex": 0, "boundaryGap": True, "data": z1["times"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"show": False}}, {"type": "category", "gridIndex": 1, "boundaryGap": True, "data": z1["times"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}], "yAxis": [{"type": "value", "gridIndex": 0, "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.04)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "gridIndex": 1, "show": False, "axisPointer": {"show": False}}, {"type": "value", "gridIndex": 1, "position": "right", "scale": True, "splitLine": {"show": False}, "axisLabel": {"color": "#22d3ee", "fontSize": 8}}], "series": s_1m},
-                        height=chart_h, use_hud_tooltip=True, is_jp=is_jp, enable_fullscreen=True, is_dual_grid=True, chart_key=f"dd_1m_{fc}",
-                        finnhub_key=finnhub_k_now, live_symbol=ws_live_sym, is_1m_mode=True, pos_ctx=pos_state, alert_ctx=alert_payload,
-                    )
-                    st.markdown(f'<div class="dd-3way-strip"><span style="color:#7dd3fc;font-weight:800;">1分足・直近10分3分岐:</span><span><span id="dd-3w-up" style="color:#6ee7b7;font-weight:800;">▲上昇 {z1["p_up"]}%</span> / <span id="dd-3w-fl" style="color:#cbd5e1;font-weight:800;">▶横ばい {z1["p_flat"]}%</span> / <span id="dd-3w-dn" style="color:#fca5a5;font-weight:800;">▼下落 {z1["p_down"]}%</span></span></div>', unsafe_allow_html=True)
-                    _render_chart_legend_panel(traj, chart_mode, opt_lines, short_3way, exp_reg, active_dip_time, active_peak_time, cur_vwap_now, curr_px, is_jp, active_lab, True, z1, lvn_zones, open_anchor_info, disp_locked_p15, disp_locked_p85)
-                else:
-                    med_info = traj.get("medoid_analog")
-                    med_cap = f" ｜ 最類似実測: {med_info['date']} (Gap {med_info['gap_pct']:+.2f}% / ATR補正×{med_info.get('amp_scale',1.0):.2f})" if ("類似実測波形（Top-1）" in opt_lines and isinstance(med_info, dict) and med_info.get("date")) else ""
-                    oa_cap = f" ｜ 紫線始値補正ON (寄付Gap誤差 {open_anchor_info['gap_err_pct']:+.2f}%)" if (open_anchor_info.get("applied") and chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね")) else ""
-                    ml_data = _ref_ml(ref_levels, curr_px)
-                    if traj["lunch_idx"] is not None: ml_data.append({"xAxis": traj["slots"][traj["lunch_idx"]], "lineStyle": {"color": "rgba(148,163,184,.30)", "type": "dashed", "width": 1.0}, "label": _vb("昼休", "#94a3b8")})
-                    if "転換時間帯ガイド" in opt_lines:
-                        for mts, mtl in ([("09:15", "一巡"), ("14:30", "機関"), ("15:25", "引け")] if is_jp else [("10:00", "指標"), ("11:30", "欧州引"), ("15:50", "MOC")]):
-                            if mts in traj["slots"]: ml_data.append({"xAxis": mts, "lineStyle": {"color": "rgba(125,211,252,.20)", "type": "dotted", "width": 1.0}, "label": _vb(mtl, "rgba(148,163,184,.85)")})
-                    if g15.get("show_gap_target") and prev_px > 0: ml_data.append({"yAxis": round(prev_px, 2), "lineStyle": {"color": "#f97316", "type": "dashed", "width": 1.4}, "label": _hb(f"窓埋目標 {_fmt_cur(prev_px, is_jp)}", "#fdba74")})
-                    if "心理的キリ番節目" in opt_lines and round_level > 0: ml_data.append({"yAxis": round_level, "lineStyle": {"color": "rgba(250,204,21,.50)", "type": "dotted", "width": 1.1}, "label": _hb(f"節目 {_fmt_cur(round_level, is_jp)}", "#fde047")})
-                    if "寄り30分高安（ORB）" in opt_lines and traj["orb_high"] and traj["orb_low"]:
-                        ml_data.extend([{"yAxis": traj["orb_high"], "lineStyle": {"color": "rgba(56,189,248,.40)", "type": "dashed", "width": 1.0}, "label": _hb("ORB高", "#7dd3fc")}, {"yAxis": traj["orb_low"], "lineStyle": {"color": "rgba(244,63,94,.40)", "type": "dashed", "width": 1.0}, "label": _hb("ORB安", "#fda4af", "insideStartBottom")}])
-                    if exp_active and traj["orb_high"] and traj["orb_low"] and (orng := max(float(traj["orb_high"]) - float(traj["orb_low"]), 0.0)) > 0 and curr_px > 0:
-                        oext = round(float(traj["orb_low"]) + orng * 1.618, 2) if exp_dir == "UP" else round(max(float(traj["orb_high"]) - orng * 1.618, curr_px * 0.5), 2)
-                        if abs(oext - curr_px) / curr_px <= 0.14: ml_data.append({"yAxis": oext, "lineStyle": {"color": "rgba(34,211,238,.60)" if exp_dir == "UP" else "rgba(251,113,133,.60)", "type": "dotted", "width": 1.2}, "label": _hb(f"ORB拡張1.618 {_fmt_cur(oext, is_jp)}", "#67e8f9" if exp_dir == "UP" else "#fda4af", "insideStartTop" if exp_dir == "UP" else "insideStartBottom")})
-                    if fusion.get("has_lab") and "LAB×DD 統合エントリー帯/+1.0R" in opt_lines and curr_px > 0 and abs(fusion["fusion_half_r_px"] - curr_px) / curr_px <= 0.12:
-                        ml_data.append({"yAxis": fusion["fusion_half_r_px"], "lineStyle": {"color": "#facc15", "type": "dashed", "width": 1.2}, "label": _hb(f"+1.0R半分 {_fmt_cur(fusion['fusion_half_r_px'], is_jp)}", "#fde047")})
-
-                    lab_tpsl_hidden = False
-                    if active_lab and "LAB TP/SL" in opt_lines and curr_px > 0:
-                        for lbl, ks, col, pos in (("TP", ("tp", "raw_tp"), "#10b981", "insideStartTop"), ("SL", ("sl", "raw_sl"), "#ef4444", "insideStartBottom")):
-                            v = float(active_lab.get(ks[0], active_lab.get(ks[1], 0.0)) or 0.0)
-                            if v > 0:
-                                if abs(v - curr_px) / curr_px <= 0.12: ml_data.append({"yAxis": round(v, 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.3}, "label": _hb(f"{lbl} {_fmt_cur(v, is_jp)}", "#6ee7b7" if lbl == "TP" else "#fca5a5", pos)})
-                                else: lab_tpsl_hidden = True
-                        d2a = active_lab.get("daily_2y") if isinstance(active_lab.get("daily_2y"), dict) else {}
-                        m10a = active_lab.get("macro_10y") if isinstance(active_lab.get("macro_10y"), dict) else {}
-                        for la, rp, ca in (("OB支持", active_lab.get("ob_support_px"), "#34d399"), ("HVN壁", d2a.get("hvn_wall_price"), "#c084fc"), ("10Y POC", m10a.get("poc_10y_price"), "#fbbf24")):
-                            try:
-                                if rp is not None and float(rp) > 0 and abs(float(rp) - curr_px) / curr_px <= 0.12:
-                                    ml_data.append({"yAxis": round(float(rp), 2), "lineStyle": {"color": ca, "type": "dotted", "width": 1.1}, "label": _hb(f"{la} {_fmt_cur(float(rp), is_jp)}", ca)})
-                            except Exception: pass
-
-                    _append_pos_marklines(ml_data, curr_px)
-                    cdi, cpi = (traj["live_dip_idx"], traj["live_peak_idx"]) if use_live_basis else (traj["locked_dip_idx"], traj["locked_peak_idx"])
-                    ml_cfg = {"symbol": ["none", "none"], "data": _declutter_marklines(ml_data, curr_px, 0.45, bool(cdi <= 6 or cpi <= 6))} if ml_data else {}
-                    pdesc = {"📈 今の予測": "ライブ修正軌道（固有波動合成）＋ 分位点ファン ＋ 場中30分3分岐 ＋ 下段CVD同期", "🔍 朝の答え合わせ": "寄り前ロック予測 vs 当日実測 ＋ 寄り30分高安 ＋ 下段CVD同期", "🏦 大口・節目": "VWAP±σ ＋ PDH/PDL/HOD/LOD ＋ キリ番 ＋ 出来高急増 ＋ 下段CVD"}
-                    st.caption(f"表示中: {pdesc.get(sel_preset, '')}{med_cap}{oa_cap}{' ※LAB TP/SLの一部は現在値±12%外のため非表示' if lab_tpsl_hidden else ''}")
-
-                    if chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね"):
-                        if traj["verify"]["has_verify"]:
-                            v = traj["verify"]
-                            anc_extra = ""
-                            if open_anchor_info.get("applied"):
-                                anc_errs = [abs(a - m) / max(m, 1e-4) * 100.0 for a, m in zip(traj["actual"], disp_locked_p50) if a is not None and m is not None]
-                                if anc_errs:
-                                    anc_in = sum(1 for a, lo, hi in zip(traj["actual"], disp_locked_p15, disp_locked_p85) if a is not None and lo is not None and hi is not None and lo <= a <= hi)
-                                    anc_cone_pct = round(anc_in / len(anc_errs) * 100.0, 1)
-                                    anc_err_pct = round(float(np.mean(anc_errs)), 2)
-                                    anc_extra = f' ｜ 始値補正後(日中波形のみ): 収束率 <b style="color:#7dd3fc;">{anc_cone_pct}%</b> / 平均誤差 <b>{anc_err_pct}%</b>'
-                            st.markdown(f'<div class="dd-quant-box"><b>寄り前ロック予測 vs 当日実測 検証（実測 {v["n_pts"]}本）</b><br>・<b>生ロック(Gap込) 収束率:</b> <b style="color:#fde047;">{v["in_cone_pct"]}%</b> ｜ <b>平均誤差:</b> <b>{v["err_pct"]}%</b>{anc_extra}</div>', unsafe_allow_html=True)
-                        elif traj["has_actual"] and not traj["is_locked"]:
-                            st.markdown('<div class="dd-sync-warn"><b>本日は寄り前2時間以内の事前ロックがないため「朝ロック検証」対象外</b><br>リーク防止のため、寄り前2時間以内に保存された予測のみを答え合わせ対象としています（現在はライブ修正軌道を基準に表示中）。</div>', unsafe_allow_html=True)
-
-                    is_near_close = bool(traj["has_actual"] and la_idx >= 0 and (n_sl_tot - 1 - la_idx) < 6)
-                    skip_dip_peak_marks = bool(is_near_close and use_live_basis)
-
-                    ma_data = []
-                    if fusion.get("has_lab") and "LAB×DD 統合エントリー帯/+1.0R" in opt_lines and curr_px > 0 and fusion["entry_zone_hi"] > fusion["entry_zone_lo"] > 0 and abs(fusion["entry_zone_lo"] - curr_px) / curr_px <= 0.12:
-                        ma_data.append([{"name": "統合Entry帯", "yAxis": fusion["entry_zone_lo"], "itemStyle": {"color": "rgba(16,185,129,.08)"}, "label": {"position": "insideRight", "color": "#6ee7b7", "fontSize": 8.0, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 4], "borderRadius": 2}}, {"yAxis": fusion["entry_zone_hi"]}])
-                    if "流動性真空帯（LVN加速ゾーン）" in opt_lines and lvn_zones:
-                        for lz in lvn_zones:
-                            l_bg = "rgba(34,211,238,.08)" if lz.get("dir") == "UP" else "rgba(244,114,182,.08)"
-                            l_tc = "#67e8f9" if lz.get("dir") == "UP" else "#f9a8d4"
-                            ma_data.append([{"name": "LVN真空帯", "yAxis": lz["lo"], "itemStyle": {"color": l_bg}, "label": {"position": "insideRight", "color": l_tc, "fontSize": 7.8, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 3], "borderRadius": 2}}, {"yAxis": lz["hi"]}])
-                    if "高ボラ狩り場帯" in opt_lines:
-                        for hz in traj.get("high_vol_zones", []):
-                            ma_data.append([{"name": f"±{hz['avg_move_pct']:.1f}%", "xAxis": hz["start_slot"], "itemStyle": {"color": "rgba(245,158,11,.06)"}, "label": {"show": bool(hz.get("show_label", hz.get("width_slots", 3) >= 3)), "position": "insideBottom", "color": "#fbbf24", "fontSize": 8, "backgroundColor": "rgba(5,8,17,.82)", "padding": [1, 3], "borderRadius": 2}}, {"xAxis": hz["end_slot"]}])
-                    if "押目・利確ゾーン" in opt_lines:
-                        if not skip_dip_peak_marks:
-                            ma_data.append([{"name": "押目帯", "xAxis": traj["slots"][max(0, cdi - 2)], "itemStyle": {"color": "rgba(16,185,129,.07)"}, "label": {"position": "insideBottom" if abs(cdi - cpi) <= 8 else "insideTop", "color": "#6ee7b7", "fontSize": 8.2, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 3], "borderRadius": 2}}, {"xAxis": traj["slots"][min(n_sl_tot - 1, cdi + 2)]}])
-                            ma_data.append([{"name": "利確帯", "xAxis": traj["slots"][max(0, cpi - 2)], "itemStyle": {"color": "rgba(239,68,68,.07)"}, "label": {"position": "insideTop", "color": "#fca5a5", "fontSize": 8.2, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 3], "borderRadius": 2}}, {"xAxis": traj["slots"][min(n_sl_tot - 1, cpi + 2)]}])
-                        if vp["overhead_pct"] >= 25.0 and not exp_active:
-                            ma_data.append([{"name": "売り壁", "yAxis": round(vp["res_px"] * 0.996, 2), "itemStyle": {"color": "rgba(168,85,247,.10)"}, "label": {"position": "insideRight", "color": "#d8b4fe", "fontSize": 8.2, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 3], "borderRadius": 2}}, {"yAxis": round(vp["res_px"] * 1.004, 2)}])
-                    ma_cfg = {"silent": True, "data": ma_data} if ma_data else {}
-
-                    s_list, l_names = [], []
-                    show_locked_series = bool(chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね") and (traj.get("is_locked") or not traj.get("has_actual")))
-                    if "予測レンジ帯（ファン）" in opt_lines:
-                        ilv = chart_mode in ("🔴 ライブ修正", "⚡ 両方重ね") and traj["has_actual"]
-                        c15, cbd, c32, cbdi = (disp_live_p15, disp_live_bdiff, disp_live_p32, disp_live_bdiff_in) if ilv else (disp_locked_p15, disp_locked_bdiff, disp_locked_p32, disp_locked_bdiff_in)
-                        s_list.extend([
-                            {"name": "outer_base", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": c15, "stack": "fan_out", "lineStyle": {"opacity": 0}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 1},
-                            {"name": "10-90%分位帯", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cbd, "stack": "fan_out", "lineStyle": {"opacity": 0}, "areaStyle": {"color": "rgba(99,102,241,.08)"}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 1},
-                            {"name": "inner_base", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": c32, "stack": "fan_in", "lineStyle": {"opacity": 0}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 2},
-                            {"name": "コア帯", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cbdi, "stack": "fan_in", "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"opacity": 0}, "areaStyle": {"color": "rgba(56,189,248,.14)"}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 2},
-                        ]); l_names.append("コア帯")
-                    if "類似日スパゲッティ軌道" in opt_lines:
-                        for ap in traj["knn_match"].get("analog_paths", []):
-                            s_list.append({"name": f"類似_{ap['date']}", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": _scale_live(ap["data"]), "lineStyle": {"color": "#94a3b8", "width": 0.9, "opacity": 0.14}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 2})
-                    if "類似実測波形（Top-1）" in opt_lines and isinstance(med_info, dict) and med_info.get("data"):
-                        s_list.append({"name": "類似実測(Top-1)", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": _scale_live(med_info["data"]), "itemStyle": {"color": "#f59e0b"}, "lineStyle": {"color": "#f59e0b", "width": 1.3, "opacity": 0.68}, "smooth": 0.12, "showSymbol": False, "z": 6}); l_names.append("類似実測(Top-1)")
-                    if "VWAP" in opt_lines and traj["has_actual"]:
-                        s_list.append({"name": "VWAP", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": traj["vwap"], "itemStyle": {"color": "#fbbf24"}, "lineStyle": {"color": "#fbbf24", "width": 1.3, "type": "dotted"}, "showSymbol": False, "z": 6}); l_names.append("VWAP")
-                    if "VWAP±σ" in opt_lines and traj["has_actual"]:
-                        s_list.extend([{"name": nm, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": traj[k], "lineStyle": {"color": c, "width": 0.9, "type": tp}, "showSymbol": False, "silent": True, "z": 5} for nm, k, c, tp in (("VWAP+1σ", "vwap_p1", "rgba(251,191,36,.48)", "dashed"), ("VWAP-1σ", "vwap_m1", "rgba(251,191,36,.48)", "dashed"), ("VWAP+2σ", "vwap_p2", "rgba(239,68,68,.40)", "dotted"), ("VWAP-2σ", "vwap_m2", "rgba(16,185,129,.40)", "dotted"))])
-                    if show_locked_series:
-                        ib = chart_mode == "⚡ 両方重ね"
-                        is_anc_lk = bool(open_anchor_info.get("applied") and traj.get("is_locked"))
-                        base_lk_name = "朝ロック(始値補正)" if is_anc_lk else "朝ロック"
-                        lkn, lkc, lks = ("朝ロック(無効化済)", "rgba(148,163,184,.30)", {"color": "rgba(148,163,184,.30)", "width": 1.2, "type": "dotted"}) if exp_active else (base_lk_name, "#c084fc" if ib else "#38bdf8", {"color": "#c084fc" if ib else "#38bdf8", "width": 1.6 if ib else 2.0, "type": "dashed" if ib else "solid", "shadowBlur": 6, "shadowColor": "rgba(192,132,252,.35)"})
-                        s_list.append({"name": lkn, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": disp_locked_p50, "itemStyle": {"color": lkc}, "lineStyle": lks, "smooth": 0.12, "showSymbol": False, "markLine": ml_cfg, "markArea": ma_cfg, "z": 8}); l_names.append(lkn)
-                    if chart_mode in ("🔴 ライブ修正", "⚡ 両方重ね"):
-                        attach_marks_to_live = bool(chart_mode == "🔴 ライブ修正" or not show_locked_series)
-                        s_list.append({"name": "ライブ修正", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": disp_live_p50, "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 2.0, "shadowBlur": 10, "shadowColor": "rgba(56,189,248,.55)"}, "smooth": 0.12, "showSymbol": False, "markLine": ml_cfg if attach_marks_to_live else {}, "markArea": ma_cfg if attach_marks_to_live else {}, "z": 10}); l_names.append("ライブ修正")
-                    if traj["has_actual"]:
-                        s_list.append({"name": "当日実測", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": traj["actual"], "itemStyle": {"color": "#ffffff"}, "lineStyle": {"color": "#ffffff", "width": 2.4, "shadowBlur": 8, "shadowColor": "rgba(255,255,255,.55)"}, "smooth": False, "showSymbol": False, "z": 14}); l_names.insert(0, "当日実測")
-
-                    show_3w = bool("場中30分・3分岐点線（スコア比%）" in opt_lines and short_3way.get("active"))
-                    if show_3w:
-                        for nm, pk, c, lc, lt, fmt, z in (("上昇分岐", "up_path", "#10b981", "#6ee7b7", "dashed", f"▲ {short_3way['p_up']}%", 11), ("横ばい分岐", "flat_path", "#94a3b8", "#cbd5e1", "dotted", f"▶ {short_3way['p_flat']}%", 10), ("下落分岐", "down_path", "#ef4444", "#fca5a5", "dashed", f"▼ {short_3way['p_down']}%", 11)):
-                            s_list.append({"name": nm, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": short_3way[pk], "itemStyle": {"color": c}, "lineStyle": {"color": c, "width": 1.8 if lt == "dashed" else 1.6, "type": lt}, "smooth": 0.15, "showSymbol": False, "endLabel": {"show": True, "distance": 4, "formatter": fmt, "color": lc, "fontSize": 9.5, "fontWeight": "bold", "fontFamily": "JetBrains Mono"}, "z": z})
-                    if "出来高急増（◆ 2.5x+）" in opt_lines and traj["vol_spikes"]:
-                        s_list.append({"name": "出来高急増", "type": "scatter", "xAxisIndex": 0, "yAxisIndex": 0, "symbol": "diamond", "symbolSize": 8, "data": [{"value": [sp["time"], sp["price"]], "itemStyle": {"color": "#10b981" if sp["dir"] > 0 else "#ef4444", "borderColor": "#ffffff", "borderWidth": 1}} for sp in traj["vol_spikes"]], "z": 12})
-
-                    rpts = []
-                    if not skip_dip_peak_marks:
-                        rpts.extend([{"name": "押目", "value": [active_dip_time, active_dip_px], "itemStyle": {"color": "#10b981"}}, {"name": "高値", "value": [active_peak_time, active_peak_px], "itemStyle": {"color": "#f43f5e"}}])
-                    if traj["has_actual"] and la_idx >= 0: rpts.append({"name": "NOW", "value": [traj["slots"][la_idx], traj["actual"][la_idx]], "itemStyle": {"color": "#ffffff"}})
-                    if cvd_div.get("marker"): rpts.append({"name": cvd_div["marker"]["name"], "value": [cvd_div["marker"]["time"], cvd_div["marker"]["price"]], "itemStyle": {"color": cvd_div["marker"]["color"]}})
-                    s_list.append({"name": "重要点", "type": "effectScatter", "xAxisIndex": 0, "yAxisIndex": 0, "data": _declutter_pulse_points(rpts, traj["slots"]), "symbolSize": 7, "rippleEffect": {"brushType": "stroke", "scale": 3.0}, "label": {"show": True, "position": "top", "formatter": "{b}", "color": "#f8fafc", "fontSize": 8.8, "fontWeight": "bold"}, "z": 15})
-                    s_list.append({"name": "平均出来高", "type": "line", "xAxisIndex": 1, "yAxisIndex": 1, "data": traj["vols"], "lineStyle": {"color": "rgba(148,163,184,.36)", "width": 1.0, "type": "dashed"}, "showSymbol": False, "silent": True})
-                    if traj["has_actual"] and any(v is not None for v in traj["actual_vols"]):
-                        s_list.append({"name": "当日出来高", "type": "bar", "xAxisIndex": 1, "yAxisIndex": 1, "data": [{"value": 0, "itemStyle": {"color": "transparent"}} if vi is None else {"value": vi, "itemStyle": {"color": "rgba(16,185,129,.52)" if di > 0 else "rgba(239,68,68,.52)"}} for vi, di in zip(traj["actual_vols"], traj["actual_dirs"])], "barMaxWidth": 4})
-                        s_list.append({"name": "疑似CVD", "type": "line", "xAxisIndex": 1, "yAxisIndex": 2, "data": traj["cvd_arr"], "itemStyle": {"color": "#22d3ee"}, "lineStyle": {"color": "#22d3ee", "width": 1.6}, "areaStyle": {"color": "rgba(34,211,238,.10)"}, "showSymbol": False, "markLine": {"symbol": ["none", "none"], "silent": True, "data": [{"yAxis": 0, "lineStyle": {"color": "rgba(148,163,184,.25)", "type": "dotted", "width": 1}, "label": {"show": False}}]}})
-                        l_names.append("疑似CVD")
-
-                    for _s in s_list:
-                        _s.setdefault("id", _s["name"])
-
-                    rp5 = (58 if is_jp else 52) if show_3w else (50 if is_jp else 44)
-                    _render_echarts(
-                        {"backgroundColor": "#050811", "legend": {"type": "scroll", "data": l_names, "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2, "left": 6, "right": 8, "itemWidth": 12, "itemHeight": 8}, "axisPointer": {"link": [{"xAxisIndex": "all"}]}, "grid": [{"top": 40, "height": "57%", "left": 6, "right": rp5, "containLabel": False}, {"top": "74%", "height": "18%", "left": 6, "right": rp5, "containLabel": False}], "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1], "filterMode": "none"}], "xAxis": [{"type": "category", "gridIndex": 0, "boundaryGap": False, "data": traj["slots"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"show": False}}, {"type": "category", "gridIndex": 1, "boundaryGap": False, "data": traj["slots"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}], "yAxis": [{"type": "value", "gridIndex": 0, "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.04)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "gridIndex": 1, "show": False, "axisPointer": {"show": False}}, {"type": "value", "gridIndex": 1, "position": "right", "scale": True, "splitLine": {"show": False}, "axisLabel": {"color": "#22d3ee", "fontSize": 8}}], "series": s_list},
-                        height=chart_h, use_hud_tooltip=True, is_jp=is_jp, enable_fullscreen=True, is_dual_grid=True, chart_key=f"dd_5m_{fc}",
-                        finnhub_key=finnhub_k_now, live_symbol=ws_live_sym, is_1m_mode=False, pos_ctx=pos_state, alert_ctx=alert_payload,
+                def _render_ev_pulse_bar():
+                    e_col = cur_snap["ev_pulse"]["color"]
+                    ed_sgn = "+" if cur_snap["ev_pulse"]["edge_pct"] >= 0 else ""
+                    b_note = html.escape(cur_snap["ev_pulse"].get("basis_note", "現在値・成行基準"))
+                    st.markdown(
+                        f'<div class="dd-ev-pulse" id="dd-ev-card" style="border-left-color:{e_col};">'
+                        f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">'
+                        f'<span style="font-size:9.8px;font-weight:900;color:#cbd5e1;">EV PULSE // {b_note}（{"LONG" if cur_snap["ev_is_long"] else "SHORT"}）</span>'
+                        f'<span id="dd-ev-st" style="font-family:JetBrains Mono,monospace;font-size:9.8px;font-weight:800;color:{e_col};">{html.escape(cur_snap["ev_pulse"]["status"])}</span>'
+                        f'</div>'
+                        f'<div class="dd-ev-pulse-grid">'
+                        f'<div class="dd-ev-cell"><div class="dd-metric-lbl">二壁FPT勝率</div><div id="dd-ev-fpt" style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:{e_col};">{cur_snap["ev_pulse"]["tb_fpt"]:.1f}%</div></div>'
+                        f'<div class="dd-ev-cell"><div class="dd-metric-lbl">損益分岐勝率</div><div id="dd-ev-bewr" style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#cbd5e1;">{cur_snap["ev_pulse"]["be_wr"]:.1f}%</div></div>'
+                        f'<div class="dd-ev-cell"><div class="dd-metric-lbl">成行 RR比</div><div id="dd-ev-rr" style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#fde047;">1:{cur_snap["ev_pulse"]["rr"]:.2f}</div></div>'
+                        f'<div class="dd-ev-cell"><div class="dd-metric-lbl">物理期待値エッジ</div><div id="dd-ev-edge" style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:{e_col};">{ed_sgn}{cur_snap["ev_pulse"]["edge_pct"]:.1f}%</div></div>'
+                        f'</div></div>',
+                        unsafe_allow_html=True,
                     )
 
-                    if show_3w:
-                        mlb = f' <span style="background:#111827;border:1px solid rgba(168,85,247,.38);color:#cbd5e1;padding:1px 5px;border-radius:4px;font-size:8.8px;">ML学習(N={short_3way["ml_samples"]})</span>' if short_3way.get("ml_used") else ""
-                        st.markdown(f'<div class="dd-3way-strip"><span style="color:#7dd3fc;font-weight:800;">短期{short_3way["horizon"]*5}分3分岐:{mlb}</span><span><span id="dd-3w-up" style="color:#6ee7b7;font-weight:800;">▲上昇 {short_3way["p_up"]}%</span> / <span id="dd-3w-fl" style="color:#cbd5e1;font-weight:800;">▶横ばい {short_3way["p_flat"]}%</span> / <span id="dd-3w-dn" style="color:#fca5a5;font-weight:800;">▼下落 {short_3way["p_down"]}%</span></span></div>', unsafe_allow_html=True)
-                    _render_chart_legend_panel(traj, chart_mode, opt_lines, short_3way, exp_reg, active_dip_time, active_peak_time, cur_vwap_now, curr_px, is_jp, active_lab, False, None, lvn_zones, open_anchor_info, disp_locked_p15, disp_locked_p85)
+                def _render_fusion_and_copy_block():
+                    if cur_snap["fusion"].get("has_lab"):
+                        st.markdown(f'<div class="dd-fusion-cmd-card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;"><span style="font-size:10.5px;font-weight:900;color:#7dd3fc;">LAB × DEEP DIVE 統合執行コマンド（{html.escape(cur_snap["fusion"]["exec_grade"])}）</span><span style="font-family:JetBrains Mono,monospace;font-size:10px;font-weight:800;color:{cur_snap["fusion"]["sync_col"]};">統合期待度 {cur_snap["fusion"]["fusion_score"]:.1f}% ｜ {html.escape(cur_snap["fusion"]["sync_state"])}</span></div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">推奨売買: <b style="color:{"#10b981" if cur_snap["fusion"]["is_long"] else "#ef4444"};">{"買い(LONG)" if cur_snap["fusion"]["is_long"] else "空売り(SHORT)"} {cur_snap["fusion"]["shares"]:,}株</b> ｜ 戦術: <b>{html.escape(cur_snap["fusion"]["entry_mode"])}</b> ｜ 狙い時: <b style="color:#fde047;">{html.escape(cur_snap["fusion"]["target_time_hint"])}</b></div><div class="dd-fusion-grid"><div class="dd-fusion-cell"><div class="dd-metric-lbl">① 統合エントリー目安</div><div style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#38bdf8;">{_fmt_cur(cur_snap["fusion"]["fusion_entry_px"], is_jp)}</div></div><div class="dd-fusion-cell"><div class="dd-metric-lbl">② +1.0R 半分利確</div><div style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#fde047;">{_fmt_cur(cur_snap["fusion"]["fusion_half_r_px"], is_jp)}</div></div><div class="dd-fusion-cell"><div class="dd-metric-lbl">③ 統合最終TP目標</div><div style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#10b981;">{_fmt_cur(cur_snap["fusion"]["fusion_tp_px"], is_jp)}</div></div><div class="dd-fusion-cell"><div class="dd-metric-lbl">④ 厳格逆指値SL</div><div style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#ef4444;">{_fmt_cur(cur_snap["fusion"]["fusion_sl_px"], is_jp)}</div></div></div></div>', unsafe_allow_html=True)
+                        _render_copy_toolbar([
+                            {"label": "Entry", "val": _fmt_raw_num(cur_snap["fusion"]["fusion_entry_px"], is_jp), "disp": _fmt_cur(cur_snap["fusion"]["fusion_entry_px"], is_jp), "color": "#38bdf8"},
+                            {"label": "+1.0R", "val": _fmt_raw_num(cur_snap["fusion"]["fusion_half_r_px"], is_jp), "disp": _fmt_cur(cur_snap["fusion"]["fusion_half_r_px"], is_jp), "color": "#fde047"},
+                            {"label": "TP", "val": _fmt_raw_num(cur_snap["fusion"]["fusion_tp_px"], is_jp), "disp": _fmt_cur(cur_snap["fusion"]["fusion_tp_px"], is_jp), "color": "#10b981"},
+                            {"label": "SL", "val": _fmt_raw_num(cur_snap["fusion"]["fusion_sl_px"], is_jp), "disp": _fmt_cur(cur_snap["fusion"]["fusion_sl_px"], is_jp), "color": "#ef4444"},
+                            {"label": "推奨株数", "val": str(cur_snap["fusion"]["shares"]), "disp": f"{cur_snap['fusion']['shares']:,}株", "color": "#c084fc"},
+                        ], height=32)
+                    else:
+                        _render_copy_toolbar([
+                            {"label": "押目Entry", "val": _fmt_raw_num(cur_snap["active_dip_px"], is_jp), "disp": _fmt_cur(cur_snap["active_dip_px"], is_jp), "color": "#38bdf8"},
+                            {"label": "上振れTP", "val": _fmt_raw_num(cur_snap["active_bull_tgt"], is_jp), "disp": _fmt_cur(cur_snap["active_bull_tgt"], is_jp), "color": "#10b981"},
+                            {"label": "下振れSL", "val": _fmt_raw_num(cur_snap["active_bear_trig"], is_jp), "disp": _fmt_cur(cur_snap["active_bear_trig"], is_jp), "color": "#ef4444"},
+                        ], height=32)
 
-                basis_txt = "ライブ連動" if use_live_basis else "朝ロック基準"
-                shk_txt = f" / 衝撃波{shock_ext_pct:+.2f}%" if abs(shock_ext_pct) > 0.01 else ""
-                st.markdown(f'<div class="dd-prob-meter"><div style="display:flex;justify-content:space-between;align-items:center;font-size:9.5px;"><span style="font-weight:800;color:#94a3b8;">SCENARIO ALLOCATION // 500本MC・シナリオ配分（物理確率%）</span><span style="font-family:JetBrains Mono,monospace;color:#64748b;font-size:8.8px;">{basis_txt}{shk_txt}</span></div><div class="dd-prob-stack"><div id="dd-prob-bar-bull" style="width:{scen_probs["bull"]}%;background:#10b981;"></div><div id="dd-prob-bar-range" style="width:{scen_probs["range"]}%;background:#38bdf8;"></div><div id="dd-prob-bar-fade" style="width:{scen_probs["fade"]}%;background:#f59e0b;"></div><div id="dd-prob-bar-bear" style="width:{scen_probs["bear"]}%;background:#ef4444;"></div></div><div class="dd-prob-legend"><div style="color:#6ee7b7;">● 上振れ突破 <b id="dd-prob-txt-bull">{scen_probs["bull"]:.1f}%</b></div><div style="color:#7dd3fc;">● 標準レンジ <b id="dd-prob-txt-range">{scen_probs["range"]:.1f}%</b></div><div style="color:#fde047;">● 窓埋め反転 <b id="dd-prob-txt-fade">{scen_probs["fade"]:.1f}%</b></div><div style="color:#fca5a5;">● 下振れ崩壊 <b id="dd-prob-txt-bear">{scen_probs["bear"]:.1f}%</b></div></div></div>', unsafe_allow_html=True)
+                def _render_inst_ribbon():
+                    rv = cur_snap["traj"]["rvol"]
+                    rv_t, rv_c = (f"{rv:.2f}x (機関)", "#10b981") if (rv and rv >= 1.8) else ((f"{rv:.2f}x (閑散)", "#f59e0b") if (rv and rv < 0.75) else ((f"{rv:.2f}x (通常)", "#38bdf8") if rv else ("場前待機", "#94a3b8")))
+                    gf = cur_snap["traj"]["gap_fill"]
+                    if gf["prob"] is not None:
+                        ngf = int(gf.get("n_samples", 0))
+                        am_s = f"{gf['avg_min']}分/" if gf["avg_min"] else ""
+                        gf_t = f"{'参考 ' if ngf<5 else ''}{int(gf['prob'])}% ({am_s}N={ngf})"
+                        gf_c = "#94a3b8" if ngf < 5 else ("#10b981" if gf["prob"] >= 60 else ("#f59e0b" if gf["prob"] >= 35 else "#38bdf8"))
+                    else:
+                        gf_t, gf_c = "データ不足", "#94a3b8"
+                    nsp = len(cur_snap["traj"]["vol_spikes"])
+                    rib = "".join(f'<div class="dd-inst-pill-card"><div class="dd-metric-lbl">{l}</div><div style="font-family:JetBrains Mono,monospace;font-variant-numeric:tabular-nums;font-size:10.5px;font-weight:800;color:{c};margin-top:1px;">{v}</div></div>' for l, v, c in (("RVOL 相対出来高", rv_t, rv_c), ("窓埋め率 (60D標本)", gf_t, gf_c), ("心理的キリ番節目", _fmt_cur(cur_snap["round_level"], is_jp), "#fde047"), ("出来高急増 (2.5x+)", f"{nsp}回検知 ◆" if nsp else "なし", "#c084fc" if nsp else "#94a3b8"), ("OHLCV疑似CVD", html.escape(cur_snap["traj"]["cvd_div"]["label"]), cur_snap["traj"]["cvd_div"]["color"]), ("寄り15分 Gap判定", html.escape(cur_snap["traj"]["gap_open15"]["label"]), cur_snap["traj"]["gap_open15"]["color"])))
+                    st.markdown(f'<div class="dd-inst-ribbon">{rib}</div>', unsafe_allow_html=True)
 
-            if pc_cockpit:
-                left_col, right_col = st.columns([1.85, 1.0], gap="medium")
-                with right_col:
-                    st.markdown('<div class="dd-cockpit-right">', unsafe_allow_html=True)
-                    _render_command_dock("pc", rerun_on_pos=False)
+                def _render_scenario_and_drivers_block():
+                    bp, sp, mp = (cur_snap["active_bull_tgt"] - cur_snap["curr_px"]) / max(cur_snap["curr_px"], 1e-4) * 100.0, (cur_snap["active_bear_tgt"] - cur_snap["curr_px"]) / max(cur_snap["curr_px"], 1e-4) * 100.0, round(cur_snap["scen_probs"]["range"] + cur_snap["scen_probs"]["fade"], 1)
+                    st.markdown(f'<div class="dd-sc-stack"><div class="dd-sc-card" style="border-left:2.5px solid #10b981;"><div class="dd-sc-top"><div><div style="font-weight:800;color:#6ee7b7;font-size:11px;">上振れ突破（配分 {cur_snap["scen_probs"]["bull"]:.1f}%）</div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">トリガー: <b>{_fmt_cur(cur_snap["active_bull_trig"], is_jp)}</b> 超え（FPT {cur_snap["scen_probs"]["fpt_bull_pct"]:.1f}%）</div></div><div style="text-align:right;flex-shrink:0;"><div class="dd-sc-price" style="color:#10b981;">{_fmt_cur(cur_snap["active_bull_tgt"], is_jp)}</div><div class="dd-sc-pct" style="color:#10b981;">{bp:+.2f}%</div></div></div><div class="dd-sc-bar-bg"><div class="dd-sc-bar-fill" style="width:{cur_snap["scen_probs"]["bull"]:.1f}%;background:#10b981;"></div></div></div><div class="dd-sc-card" style="border-left:2.5px solid #38bdf8;"><div class="dd-sc-top"><div><div style="font-weight:800;color:#7dd3fc;font-size:11px;">標準レンジ・窓埋（配分 {mp:.1f}%）</div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">押目 <b>{cur_snap["active_dip_time"]}</b> ({_fmt_cur(cur_snap["active_dip_px"], is_jp)}) → 高値 <b>{cur_snap["active_peak_time"]}</b></div></div><div style="text-align:right;flex-shrink:0;"><div class="dd-sc-price" style="color:#7dd3fc;">{_fmt_cur(cur_snap["active_close_px"], is_jp)}</div><div class="dd-sc-pct" style="color:#38bdf8;">{cur_snap["active_close_chg"]:+.2f}%</div></div></div><div class="dd-sc-bar-bg"><div class="dd-sc-bar-fill" style="width:{mp:.1f}%;background:#38bdf8;"></div></div></div><div class="dd-sc-card" style="border-left:2.5px solid #ef4444;"><div class="dd-sc-top"><div><div style="font-weight:800;color:#fca5a5;font-size:11px;">下振れ崩壊（配分 {cur_snap["scen_probs"]["bear"]:.1f}%）</div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">トリガー: <b>{_fmt_cur(cur_snap["active_bear_trig"], is_jp)}</b> 割れ（FPT {cur_snap["scen_probs"]["fpt_bear_pct"]:.1f}%）</div></div><div style="text-align:right;flex-shrink:0;"><div class="dd-sc-price" style="color:#ef4444;">{_fmt_cur(cur_snap["active_bear_tgt"], is_jp)}</div><div class="dd-sc-pct" style="color:#ef4444;">{sp:+.2f}%</div></div></div><div class="dd-sc-bar-bg"><div class="dd-sc-bar-fill" style="width:{cur_snap["scen_probs"]["bear"]:.1f}%;background:#ef4444;"></div></div></div></div>', unsafe_allow_html=True)
+
+                    f, we = cur_snap["traj"]["factors"], cur_snap["traj"]["weights_evolution"]
+                    og_n, idr_n, ld = we["open_gap"], we["intraday_drift"], we.get("last_decomp", {})
+                    top3 = sorted([(f"主連動（{f['mkt_label']} β{f['mkt_beta']:+.2f}）", f["macro_gap_pct"]), (f"為替（ドル円 β{f['fx_beta']:+.2f}）", f["fx_gap_pct"]), (f"日英高信頼ニュース（一次{cur_news_r['tier1_cnt']}件）", f["news_gap_pct"]), ("大口・インサイダー異変（30日内）", f["whale_gap_pct"]), ("LAB上位足バイアス", f["lab_bias_pct"]), ("曜日エッジ＋ヒゲ圧力", f["dow_wick_pct"]), ("台帳キャリブレーション", f["calib_pct"]), ("場中VWAP・30分勢い・指数α追従", f["live_vwap_pct"])], key=lambda x: abs(x[1]), reverse=True)[:3]
+                    _frow = lambda l, v, c: f'<div class="dd-factor-row"><span>{html.escape(l)}</span><span style="font-family:JetBrains Mono,monospace;color:{c};">{v}</span></div>'
+                    st.markdown(f'<div class="dd-dark-box"><div style="font-size:9.5px;font-weight:800;color:#7dd3fc;margin-bottom:3px;">KEY DRIVERS // 主要寄与 Top3（{html.escape(we["active_cluster"])}・{we["active_regime"]}脳 N={we["cluster_n"]} / 累計{we["updates_count"]}回）</div>{"".join(_frow(l, f"{v:+.2f}%", "#10b981" if v>=0 else "#ef4444") for l, v in top3)}{_frow("合成・寄付き予測 → 大引け予測", f"{cur_snap['active_open_gap_pct']:+.2f}% → {cur_snap['active_close_chg']:+.2f}%", "#10b981" if cur_snap['active_close_chg']>=0 else "#ef4444")}</div>', unsafe_allow_html=True)
+
+                    with st.expander("全ファクター内訳（17項目）＆ クラスタ別3脳SGD進化重み", expanded=False):
+                        lm = cur_snap["traj"].get("lab_mods", {})
+                        lmod_s = f"信頼度×{lm.get('lab_trust_mult',1.0):.2f} / VPIN={lm.get('vpin_val','-')} / Kyle-λ={lm.get('kyle_val','-')}{' / 監査官警戒減衰' if lm.get('council_caution') else ''}" if lm.get("has_lab") else "単体検索（デフォルト×1.00）"
+                        rows17 = [
+                            ("EXPANSION レジーム解放ステータス", f"稼働中（{cur_snap['exp_reg']['label']} / 紫線降格・レジサポ反転済）" if cur_snap["exp_active"] else "通常レジーム（朝ロック基準維持）", "#10b981" if cur_snap["exp_active"] else "#94a3b8"),
+                            (f"主連動（{f['mkt_label']} {f['mkt_diff']:+.2f}% × β{f['mkt_beta']:+.2f} × 重み{og_n['macro']:.2f}）", f"{f['macro_gap_pct']:+.2f}%", "#10b981" if f["macro_gap_pct"] >= 0 else "#ef4444"),
+                            (f"為替（ドル円 {f['fx_diff']:+.2f}% × β{f['fx_beta']:+.2f} × 重み{og_n['fx']:.2f}）", f"{f['fx_gap_pct']:+.2f}%", "#10b981" if f["fx_gap_pct"] >= 0 else "#ef4444"),
+                            (f"日英高信頼ニュース時間減衰スコア（一次 {cur_news_r['tier1_cnt']}件・重み{og_n['news']:.2f}）", f"{f['news_gap_pct']:+.2f}%", "#10b981" if f["news_gap_pct"] >= 0 else "#ef4444"),
+                            (f"大口・インサイダー直近30日異変補正（重み{og_n['whale']:.2f}）", f"{f['whale_gap_pct']:+.2f}%", "#10b981" if f["whale_gap_pct"] >= 0 else "#ef4444"),
+                            (f"LAB上位足 方向性・期待度バイアス（寄付重み{og_n['lab_bias']:.2f} / 日中重み{idr_n['lab_bias']:.2f}）", f"{f['lab_bias_pct']:+.2f}%", "#10b981" if f["lab_bias_pct"] >= 0 else "#ef4444"),
+                            ("LAB高度連動ステータス（22日PF/勝率・VPIN・Kyle-λ・監査官）", lmod_s, "#cbd5e1"),
+                            ("出来高時計（Volume Clock）進行エンジン", "有効（累積出来高比例）" if cur_snap["traj"].get("vol_clock_active") else "線形時間フォールバック", "#38bdf8"),
+                            ("日本株 昼休みジャンプ分散 ＆ 後場ギャップ補正", f"σ={cur_snap['traj'].get('lunch_jump_std_pct',0.0):.2f}% / 後場Gap補正={cur_snap['traj'].get('lunch_gap_adj_pct',0.0):+.2f}%" if is_jp else "米国市場（昼休みなし）", "#fde047"),
+                            ("短期30分3分岐 NumPy軽量ロジスティック回帰", f"稼働中（N={cur_snap['traj']['ml_3way_model'].get('n_samples',0)}本学習済・OOS検証合格）" if cur_snap["traj"]["ml_3way_model"].get("fitted") else f"安全待機中（N={cur_snap['traj']['ml_3way_model'].get('n_samples',0)}本 / OOS基準未達または蓄積中）", "#cbd5e1"),
+                            (f"指数ベータ分離5分足モデル（5m β={cur_snap['traj']['bench_beta_5m']:+.2f} / ライブ指数追従 {f['bench_alpha_pct']:+.2f}%）", "有効" if cur_snap["traj"]["has_bench_5m"] else "フォールバック", "#38bdf8"),
+                            ("HVNしこり壁 / 機関OB支持帯", f"HVN {_fmt_cur(f['hvn_wall_px'], is_jp) if f.get('hvn_wall_px',0)>0 else '-'} / OB {_fmt_cur(f['ob_sup_px'], is_jp) if f.get('ob_sup_px',0)>0 else '-'}", "#cbd5e1"),
+                            ("対象日曜日エッジ ＋ 直近5日ヒゲ圧力補正", f"{f['dow_wick_pct']:+.2f}%", "#10b981" if f["dow_wick_pct"] >= 0 else "#ef4444"),
+                            (f"台帳自己学習キャリブレーション（過去{f['calib_n']}日）", f"{f['calib_pct']:+.2f}%", "#10b981" if f["calib_pct"] >= 0 else "#ef4444"),
+                            ("場中VWAP・30分勢い・初動15分Gap・指数α補正", f"{f['live_vwap_pct']:+.2f}%", "#10b981" if f["live_vwap_pct"] >= 0 else "#ef4444"),
+                            ("k-NN複合類似日マッチ（指数分離ATR正規化＋コサイン＋RVOL）", ", ".join(cur_snap["traj"]["knn_match"]["matched_dates"][:3]) if cur_snap["traj"]["knn_match"]["matched_dates"] else "場前待機", "#7dd3fc"),
+                            (f"クラスタSGD誤差（{ld.get('date','-')} / {ld.get('cluster','-')}・{ld.get('regime','NEUTRAL')}脳）", f"寄付 {float(ld.get('open_err_pct',0)):+.2f}% / 日中残差 {float(ld.get('intraday_err_pct',0)):+.2f}%", "#fde047"),
+                            ("直近の最大誤差犯人ファクター（過大/過小特定）", f"寄付:{ld.get('culprit_open','-')} / 日中:{ld.get('culprit_intra','-')}", "#fca5a5"),
+                        ]
+                        st.markdown(f'<div class="dd-dark-box" style="margin-bottom:8px;">{"".join(_frow(l, html.escape(v), c) for l, v, c in rows17)}</div>', unsafe_allow_html=True)
+                        st.json({"active_cluster": we["active_cluster"], "shrinkage_alpha": we["shrink_alpha"], "active_regime_brain": we["active_regime"], "total_updates_count": we["updates_count"], "cluster_regime_brains": we["all_regimes"], "last_decomposition": ld})
+                        if st.button("クラスタ別3脳SGD進化重みを初期値にリセット", key="dd_reset_weights_btn", use_container_width=True):
+                            _save_weights_evolution(DEFAULT_WEIGHTS_EVOLUTION); st.rerun()
+
+                def _render_simulator_block(key_pfx: str):
+                    st.markdown("##### What-If 衝撃波シミュレーター（指数・為替 追加変動テスト）")
+                    w1, w2 = st.columns(2)
+                    w1.slider(f"主連動（{cur_snap['f_map']['mkt_label']} β={cur_snap['mkt_beta_eff']:+.2f}）追加変動 (%)", -2.0, 2.0, step=0.1, key=cur_snap["wi_idx_key"])
+                    w2.slider(f"ドル円（β={cur_snap['fx_beta_eff']:+.2f}）追加変動 (円)", -2.0, 2.0, step=0.1, key=cur_snap["wi_fx_key"])
+                    st.caption(f"合成ショック影響: {cur_snap['shock_ext_pct']:+.2f}% ｜ 想定大引け: {_fmt_cur(cur_snap['active_close_px'], is_jp)} ({cur_snap['active_close_chg']:+.2f}%) ｜ 上振れ配分: {cur_snap['scen_probs']['bull']:.1f}% / 下振れ配分: {cur_snap['scen_probs']['bear']:.1f}%")
+
+                    st.markdown("##### 適正ロット・100株単元・流動性インパクト・二壁FPT電卓")
+                    l_tp_ev = cur_snap["fusion"]["fusion_tp_px"] if cur_snap["fusion"].get("has_lab") else (float(active_lab.get("tp", active_lab.get("raw_tp", 0.0)) or 0.0) if active_lab else 0.0)
+                    l_sl_ev = cur_snap["fusion"]["fusion_sl_px"] if cur_snap["fusion"].get("has_lab") else (float(active_lab.get("sl", active_lab.get("raw_sl", 0.0)) or 0.0) if active_lab else 0.0)
+                    l_side_ev = _extract_lab_side(active_lab) if active_lab else "LONG"; is_long_ev = l_side_ev != "SHORT"
+                    def_tp, def_sl = (l_tp_ev if l_tp_ev > 0 else (cur_snap["active_bull_tgt"] if is_long_ev else cur_snap["active_bear_tgt"])), (l_sl_ev if l_sl_ev > 0 else (cur_snap["active_bear_trig"] if is_long_ev else cur_snap["active_bull_trig"]))
+                    ec1, ec2 = st.columns([1.4, 1.0])
+                    risk_amt = ec1.number_input(f"1回の許容損失額 ({'円' if is_jp else '$'})", min_value=10.0, value=10000.0 if is_jp else 100.0, step=1000.0 if is_jp else 25.0, key=f"dd_risk_amt_{key_pfx}_{'jp' if is_jp else 'us'}")
+                    win_prob = ec2.slider("想定勝率 (%)", 30, 80, int(np.clip(round(cur_snap["fusion"]["fusion_score"]) if cur_snap["fusion"].get("has_lab") else (int(active_lab.get("expect_pct", 55)) if active_lab else 55), 30, 80)), key=f"dd_win_prob_{key_pfx}")
+                    spx = round(cur_snap["curr_px"] * (1.0 + cur_snap["shock_ext_pct"] / 100.0 * 0.35), 2)
+                    srisk, srew = ((spx - def_sl, def_tp - spx) if is_long_ev else (def_sl - spx, spx - def_tp))
+                    sl_b, tp_p = bool(srisk <= 0), bool(srew <= 0)
+                    rps, rwps = (max(srisk, spx * 0.005) if not sl_b else spx * 0.005), max(srew, 0.0)
+                    rr = (rwps / rps) if (not sl_b and not tp_p) else 0.0
+                    rsh = 0 if (sl_b or tp_p) else int(risk_amt // rps)
+                    jp_ul = False
+                    if sl_b or tp_p: csh, llbl, lcol = 0, "0株 (条件破綻)", "#ef4444"
+                    elif is_jp:
+                        osh = (rsh // 100) * 100; jp_ul = osh < 100; csh = osh if not jp_ul else 100
+                        llbl, lcol = (f"{osh:,}株 ({osh//100}単元)", "#38bdf8") if not jp_ul else ("0株 (見送り推奨)", "#ef4444")
+                    else:
+                        csh = max(1, rsh); llbl, lcol = f"{csh:,}株", "#38bdf8"
+                    bewr = (1.0 / (1.0 + rr)) * 100.0 if rr > 0 else 99.9
+                    evv = (win_prob / 100.0) * (csh * rwps) - (1.0 - win_prob / 100.0) * (csh * rps)
+                    imp = (csh / max(float(cur_snap["traj"].get("avg_5m_vol", 1.0)), 1.0)) * 100.0
+                    tp_fpt, sl_fpt, tb_tp = _calc_first_passage_prob(spx, def_tp, cur_snap["traj"]["rem_sigma_pct"], cur_snap["active_rem_drift"]), _calc_first_passage_prob(spx, def_sl, cur_snap["traj"]["rem_sigma_pct"], cur_snap["active_rem_drift"]), _calc_two_barrier_tp_prob(spx, def_tp, def_sl, is_long_ev, cur_snap["traj"]["rem_sigma_pct"], cur_snap["active_rem_drift"])
+
+                    st.markdown(f'<div style="font-size:10px;color:#94a3b8;">基準({l_side_ev}): Entry <b>{_fmt_cur(spx, is_jp)}</b> / TP <b>{_fmt_cur(def_tp, is_jp)}</b> / SL <b>{_fmt_cur(def_sl, is_jp)}</b>（残存σ {cur_snap["traj"]["rem_sigma_pct"]*100:.2f}% / 残出来高割合 {int(round(cur_snap["traj"]["rem_frac_now"]*100))}%）</div><div class="dd-ev-grid"><div class="dd-ev-cell"><div class="dd-metric-lbl">適正ロット</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{lcol};">{llbl}</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">RR比 (損益分岐)</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:#fde047;">1:{rr:.2f} ({bewr:.0f}%)</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">1回あたり期待値</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{"#10b981" if evv>0 else "#ef4444"};">{"+" if evv>=0 else ""}{_fmt_cur(evv, is_jp)}</div></div></div><div class="dd-ev-grid" style="margin-top:4px;"><div class="dd-ev-cell"><div class="dd-metric-lbl">SL前TP先達 (二壁FPT)</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{"#10b981" if tb_tp>=35 else "#f59e0b"};">{tb_tp:.1f}% <span style="font-size:8.8px;color:#94a3b8;">(片壁{tp_fpt:.0f}%)</span></div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">大引け迄 SLタッチ</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{"#ef4444" if sl_fpt>=45 else "#94a3b8"};">{sl_fpt:.1f}%</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">流動性インパクト</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{"#ef4444" if imp>=2.0 else ("#f59e0b" if imp>=0.8 else "#10b981")};">{imp:.2f}%</div></div></div>', unsafe_allow_html=True)
+                    if csh > 0 and not sl_b and not tp_p and not jp_ul:
+                        _render_copy_toolbar([{"label": "適正株数", "val": str(csh), "disp": f"{csh:,}株", "color": "#38bdf8"}], height=32)
+                    if sl_b: st.markdown('<div class="dd-warn-box" style="margin-top:5px;margin-bottom:0;"><b>すでに損切りライン（SL）を割り込んでいます</b><br>現在値がSL水準を突破済みのため、新規エントリー不可（0株見送り）です。</div>', unsafe_allow_html=True)
+                    elif tp_p: st.markdown('<div class="dd-sync-warn" style="margin-top:5px;margin-bottom:0;"><b>すでに利確目標（TP）に到達済みです</b><br>値幅を取り切った後の高値掴みリスクが高いため、新規エントリーは見送りを推奨します。</div>', unsafe_allow_html=True)
+                    elif jp_ul: st.markdown(f'<div class="dd-warn-box" style="margin-top:5px;margin-bottom:0;"><b>1単元（100株）で許容損失オーバー</b><br>最小単元100株のSL到達時損失は <b>{_fmt_cur(100.0*rps, True)}</b> で許容損失（{_fmt_cur(risk_amt, True)}）を超過します。</div>', unsafe_allow_html=True)
+                    if not sl_b and not tp_p and (win_prob - tb_tp) >= 20.0: st.markdown(f'<div class="dd-sync-warn" style="margin-top:5px;margin-bottom:0;"><b>想定勝率({win_prob}%)と大引け迄の二壁FPT到達確率({tb_tp:.1f}%)が乖離</b><br>デイトレ完結ならTPを近づけるか勝率設定を引き下げてください。</div>', unsafe_allow_html=True)
+                    if imp >= 2.0 or cur_snap["traj"]["lab_mods"].get("kyle_warn"): st.markdown(f'<div class="dd-warn-box" style="margin-top:5px;margin-bottom:0;"><b>流動性インパクト警戒（出来高比 {imp:.2f}% / LAB Kyle-λ={cur_snap["traj"]["lab_mods"].get("kyle_val","-")}）</b><br>板が薄くスリッページでRR比が崩壊する恐れがあります。指値分割執行を推奨します。</div>', unsafe_allow_html=True)
+                    if cur_snap["traj"]["has_actual"] and tb_tp < 20.0 and cur_snap["traj"]["rem_frac_now"] < 0.45 and not sl_b and not tp_p: st.markdown('<div class="dd-warn-box" style="margin-top:5px;margin-bottom:0;"><b>時間切れ警戒（手遅れエントリー注意）</b><br>残存ボラティリティに対しTPが遠すぎます（二壁到達確率 20%未満）。新規の追っかけエントリーは非推奨です。</div>', unsafe_allow_html=True)
+
+                def _render_command_dock(key_pfx: str, rerun_on_pos: bool = False):
+                    st.markdown('<div class="dd-dock-wrap"><div class="dd-dock-head"><span>COMMAND DOCK</span><span>4 MODES</span></div><div class="dd-dock-nav">', unsafe_allow_html=True)
+                    dock_tabs = ["執行", "レーダー", "シナリオ", "計算"]
+                    dock_key = f"dd_cmd_dock_{key_pfx}"
+                    sel_dock = st.radio("コマンドドック", dock_tabs, index=0, horizontal=True, label_visibility="collapsed", key=dock_key)
                     st.markdown('</div>', unsafe_allow_html=True)
-                with left_col:
-                    _render_chart_column_core(480)
-            else:
-                _render_command_dock("mob", rerun_on_pos=True)
-                _render_chart_column_core(415)
 
-        with t2:
-            d_cells = "".join(f'<div class="dd-dow-cell" style="{"border:1.5px solid #fde047;background:rgba(250,204,21,.10);" if d["dow"]==next_wd else ""}"><div style="font-size:9.8px;color:{"#fde047" if d["dow"]==next_wd else "#94a3b8"};font-weight:800;">{d["label"]}曜 {"★対象" if d["dow"]==next_wd else ""}</div><div style="font-family:JetBrains Mono,monospace;font-size:12px;font-weight:800;color:{"#10b981" if d["avg"]>=0 else "#ef4444"};margin-top:2px;">{d["avg"]:+.2f}%</div><div style="font-size:9.2px;color:#cbd5e1;">勝率 {d["wr"]}%</div></div>' for d in dow_stats)
-            st.markdown(f'<div class="dd-dark-box"><b>DAY-OF-WEEK EDGE // 曜日別アノマリー（過去1年実測・対象日={traj["target_date"]}）</b><div class="dd-dow-grid">{d_cells}</div></div>', unsafe_allow_html=True)
-            if (hm := _compute_dow_intraday_heatmap(snap["df_5m"], is_jp)).get("valid"):
-                st.markdown("##### 曜日 × 30分時間帯 期待値ヒートマップ（過去60日5分足集計）")
-                bb, wb = hm.get("best"), hm.get("worst")
-                if bb or wb:
-                    b_txt = f"ベスト: <b>{html.escape(bb[1])}</b> ({bb[0]:+.2f}% / 勝率{bb[2]}% / N={bb[3]})" if bb else ""
-                    w_txt = f"ワースト: <b>{html.escape(wb[1])}</b> ({wb[0]:+.2f}% / 勝率{wb[2]}% / N={wb[3]})" if wb else ""
-                    st.markdown(f'<div class="dd-dark-box" style="padding:6px 9px;margin-bottom:5px;font-size:10.8px;">{b_txt}　｜　{w_txt}</div>', unsafe_allow_html=True)
-                _render_echarts({"backgroundColor": "#050811", "tooltip": {"position": "top", "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "#38bdf8", "textStyle": {"color": "#f8fafc", "fontSize": 10.5, "fontFamily": "JetBrains Mono, monospace"}}, "grid": {"top": 10, "bottom": 52, "left": 8, "right": 14, "containLabel": True}, "xAxis": {"type": "category", "data": hm["x_labels"], "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": 0, "rotate": 35, "hideOverlap": True}, "splitArea": {"show": True}}, "yAxis": {"type": "category", "data": hm["y_labels"], "axisLabel": {"color": "#e2e8f0", "fontSize": 10, "fontWeight": "bold"}, "splitArea": {"show": True}}, "visualMap": {"min": -hm["vmax"], "max": hm["vmax"], "calculable": False, "orient": "horizontal", "left": "center", "bottom": 0, "itemWidth": 10, "itemHeight": 90, "textStyle": {"color": "#94a3b8", "fontSize": 9}, "inRange": {"color": ["#dc2626", "#1e293b", "#10b981"]}}, "series": [{"name": "30分期待値", "type": "heatmap", "data": hm["data"], "label": {"show": False}, "emphasis": {"itemStyle": {"borderColor": "#ffffff", "borderWidth": 1}}}]}, 230, chart_key=f"dd_hm_{fc}")
-            if macro_sens:
-                if (rc := _compute_rolling_macro_corr(df_1d_closed["Close"], macro_data.get(macro_sens[0]["key"], {}))).get("valid"):
-                    dec = ' <span style="background:#111827;border:1px solid #f59e0b;color:#fde047;padding:1px 6px;border-radius:4px;font-size:9.8px;font-weight:800;">デカップリング検知（個別材料主導相場）</span>' if rc.get("decoupled") else ""
-                    st.markdown(f"##### ローリング相関（20日 vs 60日）＆ 20日β推移 — {html.escape(rc['label'])}{dec}", unsafe_allow_html=True)
-                    _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "rgba(56,189,248,.45)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["20日相関", "60日相関", "20日β"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 30, "bottom": 22, "left": 8, "right": 34, "containLabel": True}, "xAxis": {"type": "category", "boundaryGap": False, "data": rc["dates"], "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}, "yAxis": [{"type": "value", "min": -1, "max": 1, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "position": "right", "scale": True, "splitLine": {"show": False}, "axisLabel": {"color": "#fbbf24", "fontSize": 8.5}}], "series": [{"name": "20日相関", "type": "line", "yAxisIndex": 0, "data": rc["c20"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 2.0}, "showSymbol": False}, {"name": "60日相関", "type": "line", "yAxisIndex": 0, "data": rc["c60"], "itemStyle": {"color": "#c084fc"}, "lineStyle": {"color": "#c084fc", "width": 1.6, "type": "dashed"}, "showSymbol": False}, {"name": "20日β", "type": "line", "yAxisIndex": 1, "data": rc["b20"], "itemStyle": {"color": "#fbbf24"}, "lineStyle": {"color": "rgba(251,191,36,.55)", "width": 1.2}, "areaStyle": {"color": "rgba(251,191,36,.10)"}, "showSymbol": False}]}, 225, chart_key=f"dd_rc_{fc}")
-                st.markdown("##### マクロ感応度マトリクス（過去90営業日の相関係数）")
-                _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis"}, "grid": {"top": 12, "bottom": 20, "left": 6, "right": 14, "containLabel": True}, "xAxis": {"type": "value", "min": -1, "max": 1, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.06)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9.5}}, "yAxis": {"type": "category", "data": [x["label"] for x in macro_sens][::-1], "axisLabel": {"color": "#e2e8f0", "fontSize": 10.5}}, "series": [{"type": "bar", "data": [{"value": x["corr"], "itemStyle": {"color": "#10b981" if x["corr"] >= 0 else "#ef4444"}} for x in macro_sens[::-1]]}]}, 215, chart_key=f"dd_ms_{fc}")
-            if eh := [e for e in data_st["earnings_hist"] if e["est"] is not None or e["rep"] is not None]:
-                st.markdown("##### 決算サプライズ（予想EPS vs 実績EPS）"); ehr = eh[::-1]
-                _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis"}, "legend": {"type": "scroll", "data": ["予想EPS", "実績EPS"], "textStyle": {"color": "#cbd5e1", "fontSize": 10}, "top": 2}, "grid": {"top": 30, "bottom": 20, "left": 6, "right": 10, "containLabel": True}, "xAxis": {"type": "category", "data": [e["date"][2:7] for e in ehr], "axisLabel": {"color": "#94a3b8", "fontSize": 9.5}}, "yAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.06)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9.5}}, "series": [{"name": "予想EPS", "type": "bar", "data": [e["est"] for e in ehr], "itemStyle": {"color": "#64748b"}}, {"name": "実績EPS", "type": "bar", "data": [{"value": e["rep"], "itemStyle": {"color": "#10b981" if (e["surp"] or 0) >= 0 else "#ef4444"}} for e in ehr]}]}, 205, chart_key=f"dd_eh_{fc}")
-                if (pead := _compute_earnings_pead(df_1d_closed, data_st["earnings_hist"])).get("valid"):
-                    st.markdown("##### 決算PEAD（翌日ギャップ％ vs 決算後5日累計リターン％）")
-                    _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "rgba(56,189,248,.45)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["翌日ギャップ%", "5日累計%"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 30, "bottom": 20, "left": 6, "right": 14, "containLabel": True}, "xAxis": {"type": "category", "data": pead["dates"], "axisLabel": {"color": "#94a3b8", "fontSize": 9.5, "hideOverlap": True}}, "yAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.06)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "formatter": "{value}%"}}, "series": [{"name": "翌日ギャップ%", "type": "bar", "data": [{"value": g, "itemStyle": {"color": "rgba(16,185,129,.75)" if g >= 0 else "rgba(239,68,68,.75)"}} for g in pead["gaps"]], "barMaxWidth": 20}, {"name": "5日累計%", "type": "line", "data": pead["drifts5"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 2.2}, "symbol": "circle", "symbolSize": 7}]}, 205, chart_key=f"dd_pead_{fc}")
+                    if sel_dock == "執行":
+                        _render_fusion_and_copy_block()
+                        _render_ev_pulse_bar()
+                        _render_position_hud(fc, cur_snap["curr_px"], is_jp, def_pos_side, def_pos_sl, cur_snap["cur_vwap_now"], z1_ema9_now, key_suffix=key_pfx, trigger_rerun_on_change=rerun_on_pos)
+                        ifthen_txt = _extract_ifthen_block(m_txt)
+                        if ifthen_txt:
+                            st.markdown(f'<div class="dd-memo-box" style="margin-top:5px;margin-bottom:0;"><div style="font-size:9.3px;color:#7dd3fc;font-weight:800;margin-bottom:3px;">QUICK PLAYBOOK（{html.escape(in_style)}）</div>{html.escape(ifthen_txt).replace(chr(10), "<br>")}</div>', unsafe_allow_html=True)
+                    elif sel_dock == "レーダー":
+                        _render_canary_banner()
+                        _render_mtf_and_ladder(cur_snap["mtf_res"], cur_snap["curr_px"], is_jp, cur_snap["ref_levels"], cur_snap["traj"], cur_snap["vp"], cur_snap["round_level"], active_lab, default_expanded=True)
+                        _render_inst_ribbon()
+                    elif sel_dock == "シナリオ":
+                        _render_scenario_and_drivers_block()
+                    else:
+                        _render_simulator_block(key_pfx)
+                    st.markdown('</div>', unsafe_allow_html=True)
 
-        with t3:
-            st.markdown("##### 大口投資家・大株主 Top 10 ランキング")
-            if inst_h := data_st["inst_holders"]:
-                revh = sorted(inst_h, key=lambda x: x["pct"], reverse=True)[:10][::-1]
-                rcols = ["#f59e0b", "#38bdf8", "#10b981"]
-                bd = [{"value": round(x["pct"], 2), "itemStyle": {"color": rcols[len(revh) - 1 - i] if len(revh) - 1 - i < 3 else "#6366f1", "borderRadius": [0, 4, 4, 0]}, "label": {"show": True, "position": "right", "color": "#e2e8f0", "fontSize": 9.5, "formatter": f"{x['pct']:.1f}% ({_fmt_sh(x['shares'])})" if _fmt_sh(x["shares"]) != "-" else f"{x['pct']:.1f}%"}} for i, x in enumerate(revh)]
-                _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}}, "grid": {"top": 10, "bottom": 18, "left": 4, "right": 96, "containLabel": True}, "xAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.06)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "formatter": "{value}%"}}, "yAxis": {"type": "category", "data": [f"#{len(revh)-i} {x['holder'][:14]}" for i, x in enumerate(revh)], "axisLabel": {"color": "#f8fafc", "fontSize": 9.5}}, "series": [{"name": "保有比率", "type": "bar", "data": bd, "barMaxWidth": 15}]}, max(210, len(revh) * 28), chart_key=f"dd_inst_{fc}")
-            elif is_jp:
-                st.link_button(f"株探で {short_code} の大株主一覧を見る", f"https://kabutan.jp/stock/holder?code={short_code}", use_container_width=True)
+                def _render_chart_column_core(chart_h: int):
+                    pos_state = _get_current_pos_ctx()
+                    brk = cur_news_r.get("breaking_news") if isinstance(cur_news_r, dict) else None
+                    cat_tick = cur_news_r.get("catalyst_alert") if isinstance(cur_news_r, dict) else None
+                    if isinstance(cat_tick, dict) and cat_tick.get("active") and cat_tick.get("title"):
+                        t_cls = "dd-breaking-ticker bull" if cat_tick.get("dir") == "POS" else "dd-breaking-ticker"
+                        t_tag = f"速報材料:{html.escape(str(cat_tick.get('kw') or '重要'))} [{cat_tick.get('age_min', 1)}分前]"
+                        t_body = html.escape(str(cat_tick.get("title")))
+                        st.markdown(f'<div id="dd-breaking-ticker" class="{t_cls}"><span style="font-weight:800;flex-shrink:0;">{t_tag}</span><span>{t_body}</span></div>', unsafe_allow_html=True)
+                    elif isinstance(brk, dict) and brk.get("title"):
+                        t_cls = "dd-breaking-ticker bull" if brk.get("sent") == "POS" else "dd-breaking-ticker"
+                        t_tag = f"{'速報(買い)' if brk.get('sent')=='POS' else ('速報(売り)' if brk.get('sent')=='NEG' else '速報')} [{brk.get('age_min',1)}分前]"
+                        st.markdown(f'<div id="dd-breaking-ticker" class="{t_cls}"><span style="font-weight:800;flex-shrink:0;">{t_tag}</span><a href="{html.escape(brk.get("link") or "#")}" target="_blank" style="color:inherit;text-decoration:none;overflow:hidden;text-overflow:ellipsis;">{html.escape(brk["title"])} ({html.escape(brk.get("source") or "速報")})</a></div>', unsafe_allow_html=True)
+                    else:
+                        st.markdown('<div id="dd-breaking-ticker" class="dd-breaking-ticker" style="display:none;"></div>', unsafe_allow_html=True)
 
-            axes_r, vals_r, miss_r = _compute_real_5axis(info, vp["overhead_pct"], len(gov_risks))
-            if len(axes_r) >= 3:
-                _render_echarts({"backgroundColor": "#050811", "radar": {"radius": "62%", "indicator": axes_r, "axisName": {"color": "#cbd5e1", "fontSize": 10.5}}, "series": [{"type": "radar", "data": [{"value": vals_r, "name": "実測体力", "itemStyle": {"color": "#38bdf8"}, "areaStyle": {"color": "rgba(56,189,248,.28)"}}]}]}, 215, chart_key=f"dd_rad_{fc}")
-            else:
-                st.caption("ℹ️ 財務指標のAPI提供項目が3軸未満のためレーダーチャートを非表示にしています（嘘なし評価）。")
-            if miss_r: st.caption(f"※ APIデータ未提供のため除外した項目（嘘なし評価）: {', '.join(miss_r)}")
-            _render_valuation_gauges(info, is_jp)
+                    is_short = in_style in ("デイトレード", "スキャルピング")
+                    line_opts = ["場中30分・3分岐点線（スコア比%）", "類似実測波形（Top-1）", "高ボラ狩り場帯", "流動性真空帯（LVN加速ゾーン）", "予測レンジ帯（ファン）", "類似日スパゲッティ軌道", "転換時間帯ガイド", "押目・利確ゾーン", "VWAP", "VWAP±σ", "前日/当日高安（PDH/PDL/HOD/LOD）", "心理的キリ番節目", "寄り30分高安（ORB）", "出来高急増（◆ 2.5x+）", "出来高"] + (["LAB×DD 統合エントリー帯/+1.0R", "LAB TP/SL"] if active_lab else [])
+                    p_col, tf_col, cfg_col = st.columns([2.2, 1.4, 0.9])
+                    sel_preset = (p_col.pills("表示プリセット", cur_snap["presets"], default="📈 今の予測", selection_mode="single", label_visibility="collapsed", key="dd_preset_sel") or "📈 今の予測") if hasattr(p_col, "pills") else p_col.radio("表示プリセット", cur_snap["presets"], index=0, horizontal=True, label_visibility="collapsed", key="dd_preset_sel")
+                    sel_tf = tf_col.selectbox("表示足", ["5分足(1日全体)", "1分足(直近90分ズーム)"], label_visibility="collapsed", key="dd_tf_mode")
 
-            if isinstance(vp28, dict) and vp28.get("valid"):
-                u_lbl = vp28.get("unit_label", "M株")
-                st.markdown(f"##### 高解像度 Volume Profile（28分割・VA70% / POC / 短期20日vs中期60日減衰 [{u_lbl}]）")
-                st.markdown(f'<div class="dd-ev-grid" style="margin-top:4px;margin-bottom:5px;"><div class="dd-ev-cell"><div class="dd-metric-lbl">VAH (VA上限)</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:#38bdf8;">{_fmt_cur(vp28["vah_px"], is_jp)}</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">POC (最大出来高)</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:#fbbf24;">{_fmt_cur(vp28["poc_px"], is_jp)}</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">VAL (VA下限)</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:#6ee7b7;">{_fmt_cur(vp28["val_px"], is_jp)}</div></div></div>', unsafe_allow_html=True)
-                _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}, "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "rgba(56,189,248,.45)", "textStyle": {"color": "#f8fafc", "fontSize": 10}, "formatter": "{b}<br/>{a0}: {c0}" + u_lbl + "<br/>{a1}: {c1}" + u_lbl}, "legend": {"type": "scroll", "data": ["直近20日出来高", "中期60日減衰"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 28, "bottom": 20, "left": 6, "right": 14, "containLabel": True}, "xAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.06)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "formatter": "{value}" + u_lbl}}, "yAxis": {"type": "category", "data": vp28["labels"], "axisLabel": {"color": "#cbd5e1", "fontSize": 8.5, "interval": 1, "hideOverlap": True}}, "series": [{"name": "直近20日出来高", "type": "bar", "stack": "vp28_stack", "data": vp28["short_bars"], "barMaxWidth": 9, "markLine": {"symbol": ["none", "none"], "silent": True, "data": [{"yAxis": vp28["curr_bin_idx"], "lineStyle": {"color": "#ffffff", "type": "dashed", "width": 1.6}, "label": {"formatter": "現在値", "color": "#ffffff", "fontSize": 9, "fontWeight": "bold", "position": "insideEndTop"}}]}}, {"name": "中期60日減衰", "type": "bar", "stack": "vp28_stack", "data": vp28["mid_bars"], "barMaxWidth": 9}]}, 310, chart_key=f"dd_vp28_{fc}")
+                    if sel_preset == "📈 今の予測":
+                        pmi, prl = 2, (["場中30分・3分岐点線（スコア比%）", "類似実測波形（Top-1）", "高ボラ狩り場帯", "流動性真空帯（LVN加速ゾーン）"] if is_short else ["場中30分・3分岐点線（スコア比%）", "流動性真空帯（LVN加速ゾーン）"]) + ["予測レンジ帯（ファン）", "類似日スパゲッティ軌道", "押目・利確ゾーン", "VWAP", "心理的キリ番節目", "出来高急増（◆ 2.5x+）", "出来高"] + (["LAB×DD 統合エントリー帯/+1.0R", "LAB TP/SL"] if active_lab else [])
+                    elif sel_preset == "🔍 朝の答え合わせ":
+                        pmi, prl = 1, ["場中30分・3分岐点線（スコア比%）", "予測レンジ帯（ファン）", "寄り30分高安（ORB）", "出来高"]
+                    else:
+                        pmi, prl = 0, ["場中30分・3分岐点線（スコア比%）", "高ボラ狩り場帯", "流動性真空帯（LVN加速ゾーン）", "VWAP", "VWAP±σ", "前日/当日高安（PDH/PDL/HOD/LOD）", "転換時間帯ガイド", "心理的キリ番節目", "出来高急増（◆ 2.5x+）", "押目・利確ゾーン", "出来高"] + (["LAB×DD 統合エントリー帯/+1.0R", "LAB TP/SL"] if active_lab else [])
 
-            if (sq := _compute_bbw_squeeze(df_1d_closed)).get("valid"):
-                sqb = f' <span style="background:#111827;border:1px solid #ef4444;color:#fecaca;padding:1px 6px;border-radius:4px;font-size:9.8px;font-weight:800;">スクイーズ警戒（BBW下位{sq["cur_pct"]}% / ブレイク前兆）</span>' if sq.get("is_squeeze") else f' <span style="color:#94a3b8;font-size:9.8px;">(BBWパーセンタイル {sq["cur_pct"]}% / 幅 {sq["cur_bbw"]}%)</span>'
-                st.markdown(f"##### ボラティリティ・スクイーズ ＆ BBW推移（日足6ヶ月）{sqb}", unsafe_allow_html=True)
-                _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "rgba(56,189,248,.45)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["日足終値", "20MA", "BBW順位%"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "axisPointer": {"link": [{"xAxisIndex": "all"}]}, "grid": [{"top": 28, "height": "52%", "left": 6, "right": 14, "containLabel": True}, {"top": "70%", "height": "20%", "left": 6, "right": 14, "containLabel": True}], "xAxis": [{"type": "category", "gridIndex": 0, "boundaryGap": False, "data": sq["dates"], "axisLabel": {"show": False}}, {"type": "category", "gridIndex": 1, "boundaryGap": False, "data": sq["dates"], "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}], "yAxis": [{"type": "value", "gridIndex": 0, "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "gridIndex": 1, "position": "right", "min": 0, "max": 100, "splitLine": {"show": False}, "axisLabel": {"color": "#f59e0b", "fontSize": 8, "formatter": "{value}%"}}], "series": [{"name": "bb_lo", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": sq["lower"], "stack": "bb_fan", "lineStyle": {"opacity": 0}, "showSymbol": False, "silent": True}, {"name": "BB±2σ帯", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": sq["band_diff"], "stack": "bb_fan", "lineStyle": {"opacity": 0}, "areaStyle": {"color": "rgba(99,102,241,.12)"}, "showSymbol": False, "silent": True}, {"name": "20MA", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": sq["ma20"], "itemStyle": {"color": "#c084fc"}, "lineStyle": {"color": "#c084fc", "width": 1.2, "type": "dashed"}, "showSymbol": False}, {"name": "日足終値", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": sq["closes"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 2.0}, "showSymbol": False}, {"name": "BBW順位%", "type": "bar", "xAxisIndex": 1, "yAxisIndex": 1, "data": [{"value": v, "itemStyle": {"color": "#ef4444" if v <= 20 else ("#f59e0b" if v <= 45 else "rgba(56,189,248,.5)")}} for v in sq["bbw_pct_series"]], "barMaxWidth": 4}]}, 280, is_dual_grid=True, chart_key=f"dd_sq_{fc}")
+                    spsig = f"{sel_preset}::{is_short}"
+                    if st.session_state.get("dd_last_preset") != sel_preset or st.session_state.get("dd_last_style_sig") != spsig:
+                        st.session_state.update({"dd_last_preset": sel_preset, "dd_last_style_sig": spsig, "dd_chart_mode": cur_snap["modes"][pmi], "dd_opt_lines": [x for x in prl if x in line_opts]})
 
-            if (itx := data_st.get("insider_tx")) and not df_1d_closed.empty:
-                d1d, d1c = [idx.strftime("%Y-%m-%d") for idx in df_1d_closed.index], [round(float(x), 2) for x in df_1d_closed["Close"].values]
-                pbd = dict(zip(d1d, d1c))
-                bpts = [[s[5:], pbd[s]] for tx in itx if (s := str(tx.get("date") or "")[:10]) in pbd and ("PURCHASE" in str(tx.get("text") or "").upper() or "BUY" in str(tx.get("text") or "").upper())]
-                spts = [[s[5:], pbd[s]] for tx in itx if (s := str(tx.get("date") or "")[:10]) in pbd and ("SALE" in str(tx.get("text") or "").upper() or "SELL" in str(tx.get("text") or "").upper())]
-                if bpts or spts:
-                    st.markdown("##### インサイダー売買プロット（日足終値上マーカー）")
-                    iser = [{"name": "日足終値", "type": "line", "data": d1c, "itemStyle": {"color": "#94a3b8"}, "lineStyle": {"color": "#94a3b8", "width": 1.6}, "showSymbol": False}] + ([{"name": "役員買付▲", "type": "scatter", "symbol": "triangle", "symbolSize": 10, "itemStyle": {"color": "#10b981"}, "data": bpts}] if bpts else []) + ([{"name": "役員売却▼", "type": "scatter", "symbol": "diamond", "symbolSize": 9, "itemStyle": {"color": "#ef4444"}, "data": spts}] if spts else [])
-                    _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "item", "backgroundColor": "rgba(5,8,17,.94)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": [s["name"] for s in iser], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 28, "bottom": 20, "left": 6, "right": 14, "containLabel": True}, "xAxis": {"type": "category", "data": [d[5:] for d in d1d], "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}, "yAxis": {"type": "value", "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, "series": iser}, 205, chart_key=f"dd_ins_{fc}")
+                    with cfg_col:
+                        with (st.popover("設定", use_container_width=True) if hasattr(st, "popover") else st.expander("設定")):
+                            chart_mode = st.radio("軌道モード", cur_snap["modes"], index=pmi, key="dd_chart_mode")
+                            st.toggle("紫線を始値に合わせる", value=False, key="dd_anchor_locked_open", help="ONで朝ロック予測の紫線を当日最初の実測始値へ平行移動して波形比較しやすくします")
+                            opt_lines = st.multiselect("表示レイヤー", line_opts, default=[x for x in prl if x in line_opts], key="dd_opt_lines")
+                            if not is_jp:
+                                st.text_input("Finnhub APIキー (米国株WS用)", type="password", key="dd_finnhub_key_input", placeholder="secrets未設定時に一時入力")
 
-        with t4:
-            _render_echarts({"backgroundColor": "#050811", "series": [{"type": "gauge", "startAngle": 180, "endAngle": 0, "min": 0, "max": 100, "splitNumber": 5, "center": ["50%", "74%"], "radius": "112%", "axisLine": {"lineStyle": {"width": 16, "color": [[0.2, "#dc2626"], [0.4, "#f97316"], [0.6, "#38bdf8"], [0.8, "#10b981"], [1.0, "#059669"]]}}, "pointer": {"icon": "path://M12.8,0.7l12,40.1H0.7L12.8,0.7z", "length": "52%", "width": 10, "offsetCenter": [0, "-12%"], "itemStyle": {"color": "#f8fafc", "shadowBlur": 8, "shadowColor": "rgba(56,189,248,.8)"}}, "anchor": {"show": True, "showAbove": True, "size": 14, "itemStyle": {"color": "#38bdf8", "borderWidth": 2, "borderColor": "#fff"}}, "axisTick": {"length": 6, "lineStyle": {"color": "auto", "width": 1.5}}, "splitLine": {"length": 12, "lineStyle": {"color": "auto", "width": 2.5}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9.5, "distance": -36}, "title": {"offsetCenter": [0, "18%"], "fontSize": 10.5, "color": "#7dd3fc", "fontWeight": "bold"}, "detail": {"fontSize": 26, "fontWeight": "bold", "offsetCenter": [0, "-3%"], "valueAnimation": True, "color": "#ffffff", "formatter": "{value}"}, "data": [{"value": comp_score, "name": meter_lbl}]}]}, 225, chart_key=f"dd_gg_{fc}")
+                    finnhub_k_now = _get_finnhub_key()
+                    ws_live_sym = fc if ((not is_jp) and finnhub_k_now) else ""
 
-            st.markdown(f'<div class="dd-memo-box"><div style="font-size:9.5px;color:#7dd3fc;font-weight:800;margin-bottom:5px;">{html.escape(m_src)}</div>{html.escape(m_txt).replace(chr(10), "<br>")}</div>', unsafe_allow_html=True)
-            if st.button("AIインベストメントメモを再生成", key="dd_regen_memo_btn", use_container_width=True):
-                st.session_state["dd_memo_nonce"] = memo_nonce + 1; st.rerun()
+                    z1_c = cur_snap["z1_pay"]
+                    tr_c = cur_snap["traj"]
+                    cp_c = cur_snap["curr_px"]
+                    use_1m_zoom = bool(sel_tf == "1分足(直近90分ズーム)" and z1_c.get("valid"))
+                    if sel_tf == "1分足(直近90分ズーム)" and not z1_c.get("valid"):
+                        st.caption("ℹ️ 1分足データが未取得・場外のため、自動で5分足(1日全体)へフォールバック表示しています。")
 
-            if (tl72 := _build_news_72h_timeline(news_res.get("all_72h") or news_res.get("items") or [])).get("valid"):
-                st.markdown("##### 72時間ニュース密度＆センチメント推移（12時間刻み）")
-                _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "rgba(56,189,248,.45)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["報道本数", "ネット強弱スコア"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 28, "bottom": 20, "left": 6, "right": 28, "containLabel": True}, "xAxis": {"type": "category", "data": tl72["labels"], "axisLabel": {"color": "#94a3b8", "fontSize": 9, "hideOverlap": True}}, "yAxis": [{"type": "value", "minInterval": 1, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "position": "right", "splitLine": {"show": False}, "axisLabel": {"color": "#38bdf8", "fontSize": 8.5}}], "series": [{"name": "報道本数", "type": "bar", "yAxisIndex": 0, "data": tl72["counts"], "itemStyle": {"color": "rgba(168,85,247,.55)", "borderRadius": [3, 3, 0, 0]}, "barMaxWidth": 22}, {"name": "ネット強弱スコア", "type": "line", "yAxisIndex": 1, "data": tl72["scores"], "itemStyle": {"color": "#10b981"}, "lineStyle": {"color": "#10b981", "width": 2.0}, "symbol": "circle", "symbolSize": 6}]}, 195, chart_key=f"dd_tl72_{fc}")
+                    _hb = lambda t, c, p="insideStartTop": {"formatter": t, "color": c, "fontSize": 8.0, "fontWeight": "bold", "position": p, "backgroundColor": "rgba(5,8,17,.90)", "padding": [1, 4], "borderRadius": 3, "distance": 4}
+                    _vb = lambda t, c: {"formatter": t, "color": c, "fontSize": 7.8, "rotate": 0, "position": "insideStartBottom", "backgroundColor": "rgba(5,8,17,.88)", "padding": [1, 3], "borderRadius": 3, "distance": 4}
+                    _ref_ml = lambda rd, cp: [{"yAxis": round(float(px), 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.0, "opacity": 0.72}, "label": _hb(f"{lbl} {_fmt_cur(px, is_jp)}", col, pos)} for lbl, k, col, pos in (("HOD", "hod", "#f43f5e", "insideStartTop"), ("PDH", "pdh", "#fb7185", "insideStartTop"), ("PDC", "pdc", "#94a3b8", "insideStartBottom"), ("PDL", "pdl", "#34d399", "insideStartBottom"), ("LOD", "lod", "#10b981", "insideStartBottom")) if "前日/当日高安（PDH/PDL/HOD/LOD）" in opt_lines and cp > 0 and (px := rd.get(k)) and px > 0 and abs(float(px) - cp) / cp <= 0.06]
 
-            if gov_risks: st.markdown(f'<div class="dd-warn-box"><b>ガバナンス・不祥事・訴訟関連ヒット ({len(gov_risks)}件)</b><br>{"<br>".join(f"・{html.escape(x)}" for x in gov_risks)}</div>', unsafe_allow_html=True)
-            else: st.markdown(f'<div class="dd-quant-box"><b>ガバナンス・不祥事監査: クリーン（{"日英" if not is_jp else "国内"}72h報道）</b><br>直近72時間以内のニュースにおいて不祥事・不正・訴訟などの特異リスクシグナルは検知されていません。</div>', unsafe_allow_html=True)
+                    def _append_pos_marklines(ml_arr: list, cp: float):
+                        if not (isinstance(pos_state, dict) and pos_state.get("active") and cp > 0):
+                            return
+                        pep = float(pos_state.get("entry", 0.0) or 0.0)
+                        psl = float(pos_state.get("trail_sl") or pos_state.get("sl") or 0.0)
+                        if pep > 0 and abs(pep - cp) / cp <= 0.15:
+                            ml_arr.append({"yAxis": round(pep, 2), "lineStyle": {"color": "#fde047", "type": "solid", "width": 1.5}, "label": _hb(f"MY ENTRY {_fmt_cur(pep, is_jp)}", "#fde047", "insideEndTop")})
+                        if psl > 0 and abs(psl - cp) / cp <= 0.15:
+                            ml_arr.append({"yAxis": round(psl, 2), "lineStyle": {"color": "#f43f5e", "type": "dashed", "width": 1.5}, "label": _hb(f"MY SL {_fmt_cur(psl, is_jp)}", "#fca5a5", "insideEndBottom")})
 
-            if news_res["items"]:
-                n_parts = []
-                for it in news_res["items"]:
-                    b_tag = '<span style="background:rgba(239,68,68,.25);color:#fecaca;font-weight:800;font-size:8.8px;padding:0 4px;border-radius:3px;margin-right:4px;">速報</span>' if it.get("is_breaking") else ""
-                    c_tag = f'<span style="background:rgba(250,204,21,.2);color:#fde047;font-weight:800;font-size:8.8px;padding:0 4px;border-radius:3px;margin-right:4px;">材料:{html.escape(it["catalyst_kw"])}</span>' if it.get("catalyst_kw") else ""
-                    tc = "#fde047" if it["trust"] == "S" else ("#38bdf8" if it["trust"] == "A" else "#64748b")
-                    sc = "#10b981" if it["sent"] == "POS" else ("#ef4444" if it["sent"] == "NEG" else "#94a3b8")
-                    n_parts.append(f'<div style="margin-bottom:7px;padding-bottom:5px;border-bottom:1px solid rgba(148,163,184,.08);">{b_tag}{c_tag}<span style="color:{tc};font-weight:800;font-size:9.5px;border:1px solid;padding:0 4px;border-radius:3px;margin-right:4px;">信頼度{it["trust"]}/{it["lang"]}</span><span style="color:{sc};font-weight:800;font-size:9.5px;margin-right:4px;">[{it["sent"]}]</span><span style="color:#94a3b8;font-size:9px;margin-right:4px;">(鮮度重み {it["decay_w"]:.1f})</span><a href="{html.escape(it["link"])}" target="_blank" style="color:#e2e8f0;text-decoration:none;font-weight:600;">{html.escape(it["title"])}</a> <span style="color:#64748b;font-size:9.5px;">({html.escape(it["source"] or "Wire")} / {html.escape(it["pub"])})</span></div>')
-                st.markdown(f'<div class="dd-dark-box"><b>GLOBAL INTELLIGENCE FEED // 日英高信頼ニュース（有効報道 {news_res["fresh_cnt"]}件 / 一次 {news_res["tier1_cnt"]}件）</b><br><br>{"".join(n_parts)}</div>', unsafe_allow_html=True)
+                    if use_1m_zoom:
+                        z1 = z1_c; ml1 = _ref_ml(cur_snap["ref_levels"], cp_c)
+                        if "心理的キリ番節目" in opt_lines and cur_snap["round_level"] > 0 and cp_c > 0 and abs(cur_snap["round_level"] - cp_c) / cp_c <= 0.05:
+                            ml1.append({"yAxis": cur_snap["round_level"], "lineStyle": {"color": "rgba(250,204,21,.52)", "type": "dotted", "width": 1.1}, "label": _hb(f"節目 {_fmt_cur(cur_snap['round_level'], is_jp)}", "#fde047")})
+                        if cur_snap["fusion"].get("has_lab") and "LAB×DD 統合エントリー帯/+1.0R" in opt_lines and cp_c > 0 and abs(cur_snap["fusion"]["fusion_half_r_px"] - cp_c) / cp_c <= 0.08:
+                            ml1.append({"yAxis": cur_snap["fusion"]["fusion_half_r_px"], "lineStyle": {"color": "#facc15", "type": "dashed", "width": 1.2}, "label": _hb(f"+1.0R半分 {_fmt_cur(cur_snap['fusion']['fusion_half_r_px'], is_jp)}", "#fde047")})
+                        if active_lab and "LAB TP/SL" in opt_lines and cp_c > 0:
+                            for lbl, ks, col, pos in (("TP", ("tp", "raw_tp"), "#10b981", "insideStartTop"), ("SL", ("sl", "raw_sl"), "#ef4444", "insideStartBottom")):
+                                v = float(active_lab.get(ks[0], active_lab.get(ks[1], 0.0)) or 0.0)
+                                if v > 0 and abs(v - cp_c) / cp_c <= 0.08: ml1.append({"yAxis": round(v, 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.3}, "label": _hb(f"{lbl} {_fmt_cur(v, is_jp)}", "#6ee7b7" if lbl == "TP" else "#fca5a5", pos)})
+                        _append_pos_marklines(ml1, cp_c)
+                        ml1_c = _declutter_marklines(ml1, cp_c, 0.45, False); rp1 = 56 if is_jp else 50
+                        s_1m = [
+                            {"name": "1分足", "type": "candlestick", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["ohlc"], "itemStyle": {"color": "rgba(16,185,129,.78)", "color0": "rgba(239,68,68,.78)", "borderColor": "#10b981", "borderColor0": "#ef4444", "borderWidth": 1}, "z": 14},
+                            {"name": "9EMA", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["ema9"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 1.4}, "smooth": 0.12, "showSymbol": False, "z": 7},
+                            {"name": "20EMA", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["ema20"], "itemStyle": {"color": "#c084fc"}, "lineStyle": {"color": "#c084fc", "width": 1.4}, "smooth": 0.12, "showSymbol": False, "z": 6},
+                            {"name": "VWAP", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["vwap"], "itemStyle": {"color": "#fbbf24"}, "lineStyle": {"color": "#fbbf24", "width": 1.3, "type": "dotted"}, "showSymbol": False, "markLine": {"symbol": ["none", "none"], "data": ml1_c} if ml1_c else {}, "z": 6},
+                            {"name": "上昇分岐", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["up_path"], "itemStyle": {"color": "#10b981"}, "lineStyle": {"color": "#10b981", "width": 1.8, "type": "dashed"}, "smooth": 0.15, "showSymbol": False, "endLabel": {"show": True, "distance": 4, "formatter": f"▲ {z1['p_up']}%", "color": "#6ee7b7", "fontSize": 9.5, "fontWeight": "bold", "fontFamily": "JetBrains Mono"}, "z": 10},
+                            {"name": "横ばい分岐", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["flat_path"], "itemStyle": {"color": "#94a3b8"}, "lineStyle": {"color": "#94a3b8", "width": 1.6, "type": "dotted"}, "smooth": 0.15, "showSymbol": False, "endLabel": {"show": True, "distance": 4, "formatter": f"▶ {z1['p_flat']}%", "color": "#cbd5e1", "fontSize": 9.5, "fontWeight": "bold", "fontFamily": "JetBrains Mono"}, "z": 9},
+                            {"name": "下落分岐", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["down_path"], "itemStyle": {"color": "#ef4444"}, "lineStyle": {"color": "#ef4444", "width": 1.8, "type": "dashed"}, "smooth": 0.15, "showSymbol": False, "endLabel": {"show": True, "distance": 4, "formatter": f"▼ {z1['p_down']}%", "color": "#fca5a5", "fontSize": 9.5, "fontWeight": "bold", "fontFamily": "JetBrains Mono"}, "z": 10},
+                            {"name": "1分出来高", "type": "bar", "xAxisIndex": 1, "yAxisIndex": 1, "data": z1["vol_bars"], "barMaxWidth": 5, "markLine": {"symbol": ["none", "none"], "silent": True, "data": [{"yAxis": z1["avg_vol_1m"], "lineStyle": {"color": "rgba(148,163,184,.35)", "type": "dashed", "width": 1}, "label": {"show": False}}]}} if z1["avg_vol_1m"] > 0 else {}},
+                            {"name": "疑似CVD", "type": "line", "xAxisIndex": 1, "yAxisIndex": 2, "data": z1["cvd"], "itemStyle": {"color": "#22d3ee"}, "lineStyle": {"color": "#22d3ee", "width": 1.6}, "areaStyle": {"color": "rgba(34,211,238,.10)"}, "showSymbol": False},
+                        ]
+                        for _s in s_1m:
+                            _s.setdefault("id", _s["name"])
+                        ws_1m_note = "（WS接続時は最新1分足のみティック追従）" if ws_live_sym else ""
+                        st.caption(f"表示中: 1分足マイクロ・ズーム（{z1['target_date']} 直近90本 ＋ 9/20EMA ＋ VWAP ＋ 10分3分岐 ＋ 下段CVD）{ws_1m_note}")
+                        _render_echarts(
+                            {"backgroundColor": "#050811", "legend": {"type": "scroll", "data": ["1分足", "9EMA", "20EMA", "VWAP", "疑似CVD"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2, "left": 6, "right": 8, "itemWidth": 12, "itemHeight": 8}, "axisPointer": {"link": [{"xAxisIndex": "all"}]}, "grid": [{"top": 40, "height": "57%", "left": 6, "right": rp1, "containLabel": False}, {"top": "74%", "height": "18%", "left": 6, "right": rp1, "containLabel": False}], "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1], "filterMode": "none"}], "xAxis": [{"type": "category", "gridIndex": 0, "boundaryGap": True, "data": z1["times"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"show": False}}, {"type": "category", "gridIndex": 1, "boundaryGap": True, "data": z1["times"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}], "yAxis": [{"type": "value", "gridIndex": 0, "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.04)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "gridIndex": 1, "show": False, "axisPointer": {"show": False}}, {"type": "value", "gridIndex": 1, "position": "right", "scale": True, "splitLine": {"show": False}, "axisLabel": {"color": "#22d3ee", "fontSize": 8}}], "series": s_1m},
+                            height=chart_h, use_hud_tooltip=True, is_jp=is_jp, enable_fullscreen=True, is_dual_grid=True, chart_key=f"dd_1m_{fc}",
+                            finnhub_key=finnhub_k_now, live_symbol=ws_live_sym, is_1m_mode=True, pos_ctx=pos_state, alert_ctx=alert_payload,
+                        )
+                        st.markdown(f'<div class="dd-3way-strip"><span style="color:#7dd3fc;font-weight:800;">1分足・直近10分3分岐:</span><span><span id="dd-3w-up" style="color:#6ee7b7;font-weight:800;">▲上昇 {z1["p_up"]}%</span> / <span id="dd-3w-fl" style="color:#cbd5e1;font-weight:800;">▶横ばい {z1["p_flat"]}%</span> / <span id="dd-3w-dn" style="color:#fca5a5;font-weight:800;">▼下落 {z1["p_down"]}%</span></span></div>', unsafe_allow_html=True)
+                        _render_chart_legend_panel(tr_c, chart_mode, opt_lines, cur_snap["short_3way"], cur_snap["exp_reg"], cur_snap["active_dip_time"], cur_snap["active_peak_time"], cur_snap["cur_vwap_now"], cp_c, is_jp, active_lab, True, z1, cur_snap["lvn_zones"], cur_snap["open_anchor_info"], cur_snap["disp_locked_p15"], cur_snap["disp_locked_p85"])
+                    else:
+                        med_info = tr_c.get("medoid_analog")
+                        med_cap = f" ｜ 最類似実測: {med_info['date']} (Gap {med_info['gap_pct']:+.2f}% / ATR補正×{med_info.get('amp_scale',1.0):.2f})" if ("類似実測波形（Top-1）" in opt_lines and isinstance(med_info, dict) and med_info.get("date")) else ""
+                        oa_cap = f" ｜ 紫線始値補正ON (寄付Gap誤差 {cur_snap['open_anchor_info']['gap_err_pct']:+.2f}%)" if (cur_snap["open_anchor_info"].get("applied") and chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね")) else ""
+                        ml_data = _ref_ml(cur_snap["ref_levels"], cp_c)
+                        if tr_c["lunch_idx"] is not None: ml_data.append({"xAxis": tr_c["slots"][tr_c["lunch_idx"]], "lineStyle": {"color": "rgba(148,163,184,.30)", "type": "dashed", "width": 1.0}, "label": _vb("昼休", "#94a3b8")})
+                        if "転換時間帯ガイド" in opt_lines:
+                            for mts, mtl in ([("09:15", "一巡"), ("14:30", "機関"), ("15:25", "引け")] if is_jp else [("10:00", "指標"), ("11:30", "欧州引"), ("15:50", "MOC")]):
+                                if mts in tr_c["slots"]: ml_data.append({"xAxis": mts, "lineStyle": {"color": "rgba(125,211,252,.20)", "type": "dotted", "width": 1.0}, "label": _vb(mtl, "rgba(148,163,184,.85)")})
+                        if tr_c["gap_open15"].get("show_gap_target") and cur_snap["prev_px"] > 0: ml_data.append({"yAxis": round(cur_snap["prev_px"], 2), "lineStyle": {"color": "#f97316", "type": "dashed", "width": 1.4}, "label": _hb(f"窓埋目標 {_fmt_cur(cur_snap['prev_px'], is_jp)}", "#fdba74")})
+                        if "心理的キリ番節目" in opt_lines and cur_snap["round_level"] > 0: ml_data.append({"yAxis": cur_snap["round_level"], "lineStyle": {"color": "rgba(250,204,21,.50)", "type": "dotted", "width": 1.1}, "label": _hb(f"節目 {_fmt_cur(cur_snap['round_level'], is_jp)}", "#fde047")})
+                        if "寄り30分高安（ORB）" in opt_lines and tr_c["orb_high"] and tr_c["orb_low"]:
+                            ml_data.extend([{"yAxis": tr_c["orb_high"], "lineStyle": {"color": "rgba(56,189,248,.40)", "type": "dashed", "width": 1.0}, "label": _hb("ORB高", "#7dd3fc")}, {"yAxis": tr_c["orb_low"], "lineStyle": {"color": "rgba(244,63,94,.40)", "type": "dashed", "width": 1.0}, "label": _hb("ORB安", "#fda4af", "insideStartBottom")}])
+                        if cur_snap["exp_active"] and tr_c["orb_high"] and tr_c["orb_low"] and (orng := max(float(tr_c["orb_high"]) - float(tr_c["orb_low"]), 0.0)) > 0 and cp_c > 0:
+                            oext = round(float(tr_c["orb_low"]) + orng * 1.618, 2) if cur_snap["exp_dir"] == "UP" else round(max(float(tr_c["orb_high"]) - orng * 1.618, cp_c * 0.5), 2)
+                            if abs(oext - cp_c) / cp_c <= 0.14: ml_data.append({"yAxis": oext, "lineStyle": {"color": "rgba(34,211,238,.60)" if cur_snap["exp_dir"] == "UP" else "rgba(251,113,133,.60)", "type": "dotted", "width": 1.2}, "label": _hb(f"ORB拡張1.618 {_fmt_cur(oext, is_jp)}", "#67e8f9" if cur_snap["exp_dir"] == "UP" else "#fda4af", "insideStartTop" if cur_snap["exp_dir"] == "UP" else "insideStartBottom")})
+                        if cur_snap["fusion"].get("has_lab") and "LAB×DD 統合エントリー帯/+1.0R" in opt_lines and cp_c > 0 and abs(cur_snap["fusion"]["fusion_half_r_px"] - cp_c) / cp_c <= 0.12:
+                            ml_data.append({"yAxis": cur_snap["fusion"]["fusion_half_r_px"], "lineStyle": {"color": "#facc15", "type": "dashed", "width": 1.2}, "label": _hb(f"+1.0R半分 {_fmt_cur(cur_snap['fusion']['fusion_half_r_px'], is_jp)}", "#fde047")})
 
-            wed = traj["weights_evolution"]; dbr = _make_default_brain(wed["active_regime"])
-            og_k, idr_k = ["macro", "fx", "news", "whale", "lab_bias"], ["news", "dow", "wick", "calib", "lab_bias"]
-            st.markdown(f"##### クオンツ自己進化監査（{html.escape(wed['active_cluster'])}・{wed['active_regime']}脳 / 累計更新 {wed['updates_count']}回）")
-            _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}, "backgroundColor": "rgba(5,8,17,.94)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["初期事前重み", "現在学習重み"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 28, "bottom": 22, "left": 6, "right": 14, "containLabel": True}, "xAxis": {"type": "category", "data": ["始値:マクロ", "始値:為替", "始値:ニュース", "始値:大口", "始値:LAB", "日中:ニュース×100", "日中:曜日", "日中:ヒゲ", "日中:校正", "日中:LAB"], "axisLabel": {"color": "#94a3b8", "fontSize": 8.5, "interval": 0, "rotate": 30, "hideOverlap": True}}, "yAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, "series": [{"name": "初期事前重み", "type": "bar", "data": [round(float(dbr["open_gap"][k]), 3) for k in og_k] + [round(float(dbr["intraday_drift"][k]) * (100.0 if k == "news" else 1.0), 3) for k in idr_k], "itemStyle": {"color": "rgba(148,163,184,.45)"}, "barMaxWidth": 12}, {"name": "現在学習重み", "type": "bar", "data": [round(float(wed["open_gap"].get(k, dbr["open_gap"][k])), 3) for k in og_k] + [round(float(wed["intraday_drift"].get(k, dbr["intraday_drift"][k])) * (100.0 if k == "news" else 1.0), 3) for k in idr_k], "itemStyle": {"color": "#38bdf8"}, "barMaxWidth": 12}]}, 225, chart_key=f"dd_sgd_{fc}")
+                        lab_tpsl_hidden = False
+                        if active_lab and "LAB TP/SL" in opt_lines and cp_c > 0:
+                            for lbl, ks, col, pos in (("TP", ("tp", "raw_tp"), "#10b981", "insideStartTop"), ("SL", ("sl", "raw_sl"), "#ef4444", "insideStartBottom")):
+                                v = float(active_lab.get(ks[0], active_lab.get(ks[1], 0.0)) or 0.0)
+                                if v > 0:
+                                    if abs(v - cp_c) / cp_c <= 0.12: ml_data.append({"yAxis": round(v, 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.3}, "label": _hb(f"{lbl} {_fmt_cur(v, is_jp)}", "#6ee7b7" if lbl == "TP" else "#fca5a5", pos)})
+                                    else: lab_tpsl_hidden = True
+                            d2a = active_lab.get("daily_2y") if isinstance(active_lab.get("daily_2y"), dict) else {}
+                            m10a = active_lab.get("macro_10y") if isinstance(active_lab.get("macro_10y"), dict) else {}
+                            for la, rp, ca in (("OB支持", active_lab.get("ob_support_px"), "#34d399"), ("HVN壁", d2a.get("hvn_wall_price"), "#c084fc"), ("10Y POC", m10a.get("poc_10y_price"), "#fbbf24")):
+                                try:
+                                    if rp is not None and float(rp) > 0 and abs(float(rp) - cp_c) / cp_c <= 0.12:
+                                        ml_data.append({"yAxis": round(float(rp), 2), "lineStyle": {"color": ca, "type": "dotted", "width": 1.1}, "label": _hb(f"{la} {_fmt_cur(float(rp), is_jp)}", ca)})
+                                except Exception: pass
 
-            if len(vh := traj.get("verify_hist_15") or []) >= 3:
-                st.markdown("##### 直近15日・大引け確定ロック検証推移（収束率% vs 平均誤差%）")
-                _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "backgroundColor": "rgba(5,8,17,.94)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["帯内収束率%", "平均誤差%"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 28, "bottom": 20, "left": 6, "right": 28, "containLabel": True}, "xAxis": {"type": "category", "data": [f"{r['date'][5:]}({r['code']})" for r in vh], "axisLabel": {"color": "#94a3b8", "fontSize": 8.5, "interval": "auto", "hideOverlap": True}}, "yAxis": [{"type": "value", "min": 0, "max": 100, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#10b981", "fontSize": 9, "formatter": "{value}%"}}, {"type": "value", "position": "right", "splitLine": {"show": False}, "axisLabel": {"color": "#f59e0b", "fontSize": 8.5, "formatter": "{value}%"}}], "series": [{"name": "帯内収束率%", "type": "bar", "yAxisIndex": 0, "data": [r["cone"] for r in vh], "itemStyle": {"color": "rgba(16,185,129,.55)", "borderRadius": [3, 3, 0, 0]}, "barMaxWidth": 16}, {"name": "平均誤差%", "type": "line", "yAxisIndex": 1, "data": [r["err"] for r in vh], "itemStyle": {"color": "#f59e0b"}, "lineStyle": {"color": "#f59e0b", "width": 2.0}, "symbol": "circle", "symbolSize": 6}]}, 205, chart_key=f"dd_vh_{fc}")
-            else:
-                st.markdown(f'<div class="dd-dark-box" style="padding:7px 9px;font-size:10.5px;"><b>日次検証推移:</b> 大引け確定済みロック検証データ蓄積中（現在 {len(vh)}件 / 3件以上で推移グラフを表示）</div>', unsafe_allow_html=True)
+                        _append_pos_marklines(ml_data, cp_c)
+                        cdi, cpi = (tr_c["live_dip_idx"], tr_c["live_peak_idx"]) if cur_snap["use_live_basis"] else (tr_c["locked_dip_idx"], tr_c["locked_peak_idx"])
+                        ml_cfg = {"symbol": ["none", "none"], "data": _declutter_marklines(ml_data, cp_c, 0.45, bool(cdi <= 6 or cpi <= 6))} if ml_data else {}
+                        pdesc = {"📈 今の予測": "ライブ修正軌道（固有波動合成）＋ 分位点ファン ＋ 場中30分3分岐 ＋ 下段CVD同期", "🔍 朝の答え合わせ": "寄り前ロック予測 vs 当日実測 ＋ 寄り30分高安 ＋ 下段CVD同期", "🏦 大口・節目": "VWAP±σ ＋ PDH/PDL/HOD/LOD ＋ キリ番 ＋ 出来高急増 ＋ 下段CVD"}
+                        st.caption(f"表示中: {pdesc.get(sel_preset, '')}{med_cap}{oa_cap}{' ※LAB TP/SLの一部は現在値±12%外のため非表示' if lab_tpsl_hidden else ''}")
+
+                        if chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね"):
+                            if tr_c["verify"]["has_verify"]:
+                                v = tr_c["verify"]
+                                anc_extra = ""
+                                if cur_snap["open_anchor_info"].get("applied"):
+                                    anc_errs = [abs(a - m) / max(m, 1e-4) * 100.0 for a, m in zip(tr_c["actual"], cur_snap["disp_locked_p50"]) if a is not None and m is not None]
+                                    if anc_errs:
+                                        anc_in = sum(1 for a, lo, hi in zip(tr_c["actual"], cur_snap["disp_locked_p15"], cur_snap["disp_locked_p85"]) if a is not None and lo is not None and hi is not None and lo <= a <= hi)
+                                        anc_cone_pct = round(anc_in / len(anc_errs) * 100.0, 1)
+                                        anc_err_pct = round(float(np.mean(anc_errs)), 2)
+                                        anc_extra = f' ｜ 始値補正後(日中波形のみ): 収束率 <b style="color:#7dd3fc;">{anc_cone_pct}%</b> / 平均誤差 <b>{anc_err_pct}%</b>'
+                                st.markdown(f'<div class="dd-quant-box"><b>寄り前ロック予測 vs 当日実測 検証（実測 {v["n_pts"]}本）</b><br>・<b>生ロック(Gap込) 収束率:</b> <b style="color:#fde047;">{v["in_cone_pct"]}%</b> ｜ <b>平均誤差:</b> <b>{v["err_pct"]}%</b>{anc_extra}</div>', unsafe_allow_html=True)
+                            elif tr_c["has_actual"] and not tr_c["is_locked"]:
+                                st.markdown('<div class="dd-sync-warn"><b>本日は寄り前2時間以内の事前ロックがないため「朝ロック検証」対象外</b><br>リーク防止のため、寄り前2時間以内に保存された予測のみを答え合わせ対象としています（現在はライブ修正軌道を基準に表示中）。</div>', unsafe_allow_html=True)
+
+                        is_near_close = bool(tr_c["has_actual"] and cur_snap["la_idx"] >= 0 and (cur_snap["n_sl_tot"] - 1 - cur_snap["la_idx"]) < 6)
+                        skip_dip_peak_marks = bool(is_near_close and cur_snap["use_live_basis"])
+
+                        ma_data = []
+                        if cur_snap["fusion"].get("has_lab") and "LAB×DD 統合エントリー帯/+1.0R" in opt_lines and cp_c > 0 and cur_snap["fusion"]["entry_zone_hi"] > cur_snap["fusion"]["entry_zone_lo"] > 0 and abs(cur_snap["fusion"]["entry_zone_lo"] - cp_c) / cp_c <= 0.12:
+                            ma_data.append([{"name": "統合Entry帯", "yAxis": cur_snap["fusion"]["entry_zone_lo"], "itemStyle": {"color": "rgba(16,185,129,.08)"}, "label": {"position": "insideRight", "color": "#6ee7b7", "fontSize": 8.0, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 4], "borderRadius": 2}}, {"yAxis": cur_snap["fusion"]["entry_zone_hi"]}])
+                        if "流動性真空帯（LVN加速ゾーン）" in opt_lines and cur_snap["lvn_zones"]:
+                            for lz in cur_snap["lvn_zones"]:
+                                l_bg = "rgba(34,211,238,.08)" if lz.get("dir") == "UP" else "rgba(244,114,182,.08)"
+                                l_tc = "#67e8f9" if lz.get("dir") == "UP" else "#f9a8d4"
+                                ma_data.append([{"name": "LVN真空帯", "yAxis": lz["lo"], "itemStyle": {"color": l_bg}, "label": {"position": "insideRight", "color": l_tc, "fontSize": 7.8, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 3], "borderRadius": 2}}, {"yAxis": lz["hi"]}])
+                        if "高ボラ狩り場帯" in opt_lines:
+                            for hz in tr_c.get("high_vol_zones", []):
+                                ma_data.append([{"name": f"±{hz['avg_move_pct']:.1f}%", "xAxis": hz["start_slot"], "itemStyle": {"color": "rgba(245,158,11,.06)"}, "label": {"show": bool(hz.get("show_label", hz.get("width_slots", 3) >= 3)), "position": "insideBottom", "color": "#fbbf24", "fontSize": 8, "backgroundColor": "rgba(5,8,17,.82)", "padding": [1, 3], "borderRadius": 2}}, {"xAxis": hz["end_slot"]}])
+                        if "押目・利確ゾーン" in opt_lines:
+                            if not skip_dip_peak_marks:
+                                ma_data.append([{"name": "押目帯", "xAxis": tr_c["slots"][max(0, cdi - 2)], "itemStyle": {"color": "rgba(16,185,129,.07)"}, "label": {"position": "insideBottom" if abs(cdi - cpi) <= 8 else "insideTop", "color": "#6ee7b7", "fontSize": 8.2, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 3], "borderRadius": 2}}, {"xAxis": tr_c["slots"][min(cur_snap["n_sl_tot"] - 1, cdi + 2)]}])
+                                ma_data.append([{"name": "利確帯", "xAxis": tr_c["slots"][max(0, cpi - 2)], "itemStyle": {"color": "rgba(239,68,68,.07)"}, "label": {"position": "insideTop", "color": "#fca5a5", "fontSize": 8.2, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 3], "borderRadius": 2}}, {"xAxis": tr_c["slots"][min(cur_snap["n_sl_tot"] - 1, cpi + 2)]}])
+                            if cur_snap["vp"]["overhead_pct"] >= 25.0 and not cur_snap["exp_active"]:
+                                ma_data.append([{"name": "売り壁", "yAxis": round(cur_snap["vp"]["res_px"] * 0.996, 2), "itemStyle": {"color": "rgba(168,85,247,.10)"}, "label": {"position": "insideRight", "color": "#d8b4fe", "fontSize": 8.2, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 3], "borderRadius": 2}}, {"yAxis": round(cur_snap["vp"]["res_px"] * 1.004, 2)}])
+                        ma_cfg = {"silent": True, "data": ma_data} if ma_data else {}
+
+                        s_list, l_names = [], []
+                        show_locked_series = bool(chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね") and (tr_c.get("is_locked") or not tr_c.get("has_actual")))
+                        if "予測レンジ帯（ファン）" in opt_lines:
+                            ilv = chart_mode in ("🔴 ライブ修正", "⚡ 両方重ね") and tr_c["has_actual"]
+                            c15, cbd, c32, cbdi = (cur_snap["disp_live_p15"], cur_snap["disp_live_bdiff"], cur_snap["disp_live_p32"], cur_snap["disp_live_bdiff_in"]) if ilv else (cur_snap["disp_locked_p15"], cur_snap["disp_locked_bdiff"], cur_snap["disp_locked_p32"], cur_snap["disp_locked_bdiff_in"])
+                            s_list.extend([
+                                {"name": "outer_base", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": c15, "stack": "fan_out", "lineStyle": {"opacity": 0}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 1},
+                                {"name": "10-90%分位帯", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cbd, "stack": "fan_out", "lineStyle": {"opacity": 0}, "areaStyle": {"color": "rgba(99,102,241,.08)"}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 1},
+                                {"name": "inner_base", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": c32, "stack": "fan_in", "lineStyle": {"opacity": 0}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 2},
+                                {"name": "コア帯", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cbdi, "stack": "fan_in", "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"opacity": 0}, "areaStyle": {"color": "rgba(56,189,248,.14)"}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 2},
+                            ]); l_names.append("コア帯")
+                        if "類似日スパゲッティ軌道" in opt_lines:
+                            for ap in tr_c["knn_match"].get("analog_paths", []):
+                                sc_a = cur_snap["shock_mult"]
+                                d_a = [round(v * sc_a, 2) if v is not None else None for v in ap["data"]]
+                                s_list.append({"name": f"類似_{ap['date']}", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": d_a, "lineStyle": {"color": "#94a3b8", "width": 0.9, "opacity": 0.14}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 2})
+                        if "類似実測波形（Top-1）" in opt_lines and isinstance(med_info, dict) and med_info.get("data"):
+                            sc_m = cur_snap["shock_mult"]
+                            d_m = [round(v * sc_m, 2) if v is not None else None for v in med_info["data"]]
+                            s_list.append({"name": "類似実測(Top-1)", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": d_m, "itemStyle": {"color": "#f59e0b"}, "lineStyle": {"color": "#f59e0b", "width": 1.3, "opacity": 0.68}, "smooth": 0.12, "showSymbol": False, "z": 6}); l_names.append("類似実測(Top-1)")
+                        if "VWAP" in opt_lines and tr_c["has_actual"]:
+                            s_list.append({"name": "VWAP", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": tr_c["vwap"], "itemStyle": {"color": "#fbbf24"}, "lineStyle": {"color": "#fbbf24", "width": 1.3, "type": "dotted"}, "showSymbol": False, "z": 6}); l_names.append("VWAP")
+                        if "VWAP±σ" in opt_lines and tr_c["has_actual"]:
+                            s_list.extend([{"name": nm, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": tr_c[k], "lineStyle": {"color": c, "width": 0.9, "type": tp}, "showSymbol": False, "silent": True, "z": 5} for nm, k, c, tp in (("VWAP+1σ", "vwap_p1", "rgba(251,191,36,.48)", "dashed"), ("VWAP-1σ", "vwap_m1", "rgba(251,191,36,.48)", "dashed"), ("VWAP+2σ", "vwap_p2", "rgba(239,68,68,.40)", "dotted"), ("VWAP-2σ", "vwap_m2", "rgba(16,185,129,.40)", "dotted"))])
+                        if show_locked_series:
+                            ib = chart_mode == "⚡ 両方重ね"
+                            is_anc_lk = bool(cur_snap["open_anchor_info"].get("applied") and tr_c.get("is_locked"))
+                            base_lk_name = "朝ロック(始値補正)" if is_anc_lk else "朝ロック"
+                            lkn, lkc, lks = ("朝ロック(無効化済)", "rgba(148,163,184,.30)", {"color": "rgba(148,163,184,.30)", "width": 1.2, "type": "dotted"}) if cur_snap["exp_active"] else (base_lk_name, "#c084fc" if ib else "#38bdf8", {"color": "#c084fc" if ib else "#38bdf8", "width": 1.6 if ib else 2.0, "type": "dashed" if ib else "solid", "shadowBlur": 6, "shadowColor": "rgba(192,132,252,.35)"})
+                            s_list.append({"name": lkn, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cur_snap["disp_locked_p50"], "itemStyle": {"color": lkc}, "lineStyle": lks, "smooth": 0.12, "showSymbol": False, "markLine": ml_cfg, "markArea": ma_cfg, "z": 8}); l_names.append(lkn)
+                        if chart_mode in ("🔴 ライブ修正", "⚡ 両方重ね"):
+                            attach_marks_to_live = bool(chart_mode == "🔴 ライブ修正" or not show_locked_series)
+                            s_list.append({"name": "ライブ修正", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cur_snap["disp_live_p50"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 2.0, "shadowBlur": 10, "shadowColor": "rgba(56,189,248,.55)"}, "smooth": 0.12, "showSymbol": False, "markLine": ml_cfg if attach_marks_to_live else {}, "markArea": ma_cfg if attach_marks_to_live else {}, "z": 10}); l_names.append("ライブ修正")
+                        if tr_c["has_actual"]:
+                            s_list.append({"name": "当日実測", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": tr_c["actual"], "itemStyle": {"color": "#ffffff"}, "lineStyle": {"color": "#ffffff", "width": 2.4, "shadowBlur": 8, "shadowColor": "rgba(255,255,255,.55)"}, "smooth": False, "showSymbol": False, "z": 14}); l_names.insert(0, "当日実測")
+
+                        s3w_c = cur_snap["short_3way"]
+                        show_3w = bool("場中30分・3分岐点線（スコア比%）" in opt_lines and s3w_c.get("active"))
+                        if show_3w:
+                            for nm, pk, c, lc, lt, fmt, z in (("上昇分岐", "up_path", "#10b981", "#6ee7b7", "dashed", f"▲ {s3w_c['p_up']}%", 11), ("横ばい分岐", "flat_path", "#94a3b8", "#cbd5e1", "dotted", f"▶ {s3w_c['p_flat']}%", 10), ("下落分岐", "down_path", "#ef4444", "#fca5a5", "dashed", f"▼ {s3w_c['p_down']}%", 11)):
+                                s_list.append({"name": nm, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": s3w_c[pk], "itemStyle": {"color": c}, "lineStyle": {"color": c, "width": 1.8 if lt == "dashed" else 1.6, "type": lt}, "smooth": 0.15, "showSymbol": False, "endLabel": {"show": True, "distance": 4, "formatter": fmt, "color": lc, "fontSize": 9.5, "fontWeight": "bold", "fontFamily": "JetBrains Mono"}, "z": z})
+                        if "出来高急増（◆ 2.5x+）" in opt_lines and tr_c["vol_spikes"]:
+                            s_list.append({"name": "出来高急増", "type": "scatter", "xAxisIndex": 0, "yAxisIndex": 0, "symbol": "diamond", "symbolSize": 8, "data": [{"value": [sp["time"], sp["price"]], "itemStyle": {"color": "#10b981" if sp["dir"] > 0 else "#ef4444", "borderColor": "#ffffff", "borderWidth": 1}} for sp in tr_c["vol_spikes"]], "z": 12})
+
+                        rpts = []
+                        if not skip_dip_peak_marks:
+                            rpts.extend([{"name": "押目", "value": [cur_snap["active_dip_time"], cur_snap["active_dip_px"]], "itemStyle": {"color": "#10b981"}}, {"name": "高値", "value": [cur_snap["active_peak_time"], cur_snap["active_peak_px"]], "itemStyle": {"color": "#f43f5e"}}])
+                        if tr_c["has_actual"] and cur_snap["la_idx"] >= 0: rpts.append({"name": "NOW", "value": [tr_c["slots"][cur_snap["la_idx"]], tr_c["actual"][cur_snap["la_idx"]]], "itemStyle": {"color": "#ffffff"}})
+                        if tr_c["cvd_div"].get("marker"): rpts.append({"name": tr_c["cvd_div"]["marker"]["name"], "value": [tr_c["cvd_div"]["marker"]["time"], tr_c["cvd_div"]["marker"]["price"]], "itemStyle": {"color": tr_c["cvd_div"]["marker"]["color"]}})
+                        s_list.append({"name": "重要点", "type": "effectScatter", "xAxisIndex": 0, "yAxisIndex": 0, "data": _declutter_pulse_points(rpts, tr_c["slots"]), "symbolSize": 7, "rippleEffect": {"brushType": "stroke", "scale": 3.0}, "label": {"show": True, "position": "top", "formatter": "{b}", "color": "#f8fafc", "fontSize": 8.8, "fontWeight": "bold"}, "z": 15})
+                        s_list.append({"name": "平均出来高", "type": "line", "xAxisIndex": 1, "yAxisIndex": 1, "data": tr_c["vols"], "lineStyle": {"color": "rgba(148,163,184,.36)", "width": 1.0, "type": "dashed"}, "showSymbol": False, "silent": True})
+                        if tr_c["has_actual"] and any(v is not None for v in tr_c["actual_vols"]):
+                            s_list.append({"name": "当日出来高", "type": "bar", "xAxisIndex": 1, "yAxisIndex": 1, "data": [{"value": 0, "itemStyle": {"color": "transparent"}} if vi is None else {"value": vi, "itemStyle": {"color": "rgba(16,185,129,.52)" if di > 0 else "rgba(239,68,68,.52)"}} for vi, di in zip(tr_c["actual_vols"], tr_c["actual_dirs"])], "barMaxWidth": 4})
+                            s_list.append({"name": "疑似CVD", "type": "line", "xAxisIndex": 1, "yAxisIndex": 2, "data": tr_c["cvd_arr"], "itemStyle": {"color": "#22d3ee"}, "lineStyle": {"color": "#22d3ee", "width": 1.6}, "areaStyle": {"color": "rgba(34,211,238,.10)"}, "showSymbol": False, "markLine": {"symbol": ["none", "none"], "silent": True, "data": [{"yAxis": 0, "lineStyle": {"color": "rgba(148,163,184,.25)", "type": "dotted", "width": 1}, "label": {"show": False}}]}})
+                            l_names.append("疑似CVD")
+
+                        for _s in s_list:
+                            _s.setdefault("id", _s["name"])
+
+                        rp5 = (58 if is_jp else 52) if show_3w else (50 if is_jp else 44)
+                        _render_echarts(
+                            {"backgroundColor": "#050811", "legend": {"type": "scroll", "data": l_names, "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2, "left": 6, "right": 8, "itemWidth": 12, "itemHeight": 8}, "axisPointer": {"link": [{"xAxisIndex": "all"}]}, "grid": [{"top": 40, "height": "57%", "left": 6, "right": rp5, "containLabel": False}, {"top": "74%", "height": "18%", "left": 6, "right": rp5, "containLabel": False}], "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1], "filterMode": "none"}], "xAxis": [{"type": "category", "gridIndex": 0, "boundaryGap": False, "data": tr_c["slots"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"show": False}}, {"type": "category", "gridIndex": 1, "boundaryGap": False, "data": tr_c["slots"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}], "yAxis": [{"type": "value", "gridIndex": 0, "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.04)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "gridIndex": 1, "show": False, "axisPointer": {"show": False}}, {"type": "value", "gridIndex": 1, "position": "right", "scale": True, "splitLine": {"show": False}, "axisLabel": {"color": "#22d3ee", "fontSize": 8}}], "series": s_list},
+                            height=chart_h, use_hud_tooltip=True, is_jp=is_jp, enable_fullscreen=True, is_dual_grid=True, chart_key=f"dd_5m_{fc}",
+                            finnhub_key=finnhub_k_now, live_symbol=ws_live_sym, is_1m_mode=False, pos_ctx=pos_state, alert_ctx=alert_payload,
+                        )
+
+                        if show_3w:
+                            mlb = f' <span style="background:#111827;border:1px solid rgba(168,85,247,.38);color:#cbd5e1;padding:1px 5px;border-radius:4px;font-size:8.8px;">ML学習(N={s3w_c["ml_samples"]})</span>' if s3w_c.get("ml_used") else ""
+                            st.markdown(f'<div class="dd-3way-strip"><span style="color:#7dd3fc;font-weight:800;">短期{s3w_c["horizon"]*5}分3分岐:{mlb}</span><span><span id="dd-3w-up" style="color:#6ee7b7;font-weight:800;">▲上昇 {s3w_c["p_up"]}%</span> / <span id="dd-3w-fl" style="color:#cbd5e1;font-weight:800;">▶横ばい {s3w_c["p_flat"]}%</span> / <span id="dd-3w-dn" style="color:#fca5a5;font-weight:800;">▼下落 {s3w_c["p_down"]}%</span></span></div>', unsafe_allow_html=True)
+                        _render_chart_legend_panel(tr_c, chart_mode, opt_lines, s3w_c, cur_snap["exp_reg"], cur_snap["active_dip_time"], cur_snap["active_peak_time"], cur_snap["cur_vwap_now"], cp_c, is_jp, active_lab, False, None, cur_snap["lvn_zones"], cur_snap["open_anchor_info"], cur_snap["disp_locked_p15"], cur_snap["disp_locked_p85"])
+
+                    basis_txt = "ライブ連動" if cur_snap["use_live_basis"] else "朝ロック基準"
+                    shk_txt = f" / 衝撃波{cur_snap['shock_ext_pct']:+.2f}%" if abs(cur_snap["shock_ext_pct"]) > 0.01 else ""
+                    st.markdown(f'<div class="dd-prob-meter"><div style="display:flex;justify-content:space-between;align-items:center;font-size:9.5px;"><span style="font-weight:800;color:#94a3b8;">SCENARIO ALLOCATION // 500本MC・シナリオ配分（物理確率%）</span><span style="font-family:JetBrains Mono,monospace;color:#64748b;font-size:8.8px;">{basis_txt}{shk_txt}</span></div><div class="dd-prob-stack"><div id="dd-prob-bar-bull" style="width:{cur_snap["scen_probs"]["bull"]}%;background:#10b981;"></div><div id="dd-prob-bar-range" style="width:{cur_snap["scen_probs"]["range"]}%;background:#38bdf8;"></div><div id="dd-prob-bar-fade" style="width:{cur_snap["scen_probs"]["fade"]}%;background:#f59e0b;"></div><div id="dd-prob-bar-bear" style="width:{cur_snap["scen_probs"]["bear"]}%;background:#ef4444;"></div></div><div class="dd-prob-legend"><div style="color:#6ee7b7;">● 上振れ突破 <b id="dd-prob-txt-bull">{cur_snap["scen_probs"]["bull"]:.1f}%</b></div><div style="color:#7dd3fc;">● 標準レンジ <b id="dd-prob-txt-range">{cur_snap["scen_probs"]["range"]:.1f}%</b></div><div style="color:#fde047;">● 窓埋め反転 <b id="dd-prob-txt-fade">{cur_snap["scen_probs"]["fade"]:.1f}%</b></div><div style="color:#fca5a5;">● 下振れ崩壊 <b id="dd-prob-txt-bear">{cur_snap["scen_probs"]["bear"]:.1f}%</b></div></div></div>', unsafe_allow_html=True)
+
+                if pc_cockpit:
+                    left_col, right_col = st.columns([1.85, 1.0], gap="medium")
+                    with right_col:
+                        st.markdown('<div class="dd-cockpit-right">', unsafe_allow_html=True)
+                        _render_command_dock("pc", rerun_on_pos=False)
+                        st.markdown('</div>', unsafe_allow_html=True)
+                    with left_col:
+                        _render_chart_column_core(480)
+                else:
+                    _render_command_dock("mob", rerun_on_pos=True)
+                    _render_chart_column_core(415)
+
+            with t2:
+                d_cells = "".join(f'<div class="dd-dow-cell" style="{"border:1.5px solid #fde047;background:rgba(250,204,21,.10);" if d["dow"]==next_wd else ""}"><div style="font-size:9.8px;color:{"#fde047" if d["dow"]==next_wd else "#94a3b8"};font-weight:800;">{d["label"]}曜 {"★対象" if d["dow"]==next_wd else ""}</div><div style="font-family:JetBrains Mono,monospace;font-size:12px;font-weight:800;color:{"#10b981" if d["avg"]>=0 else "#ef4444"};margin-top:2px;">{d["avg"]:+.2f}%</div><div style="font-size:9.2px;color:#cbd5e1;">勝率 {d["wr"]}%</div></div>' for d in dow_stats)
+                st.markdown(f'<div class="dd-dark-box"><b>DAY-OF-WEEK EDGE // 曜日別アノマリー（過去1年実測・対象日={cur_snap["traj"]["target_date"]}）</b><div class="dd-dow-grid">{d_cells}</div></div>', unsafe_allow_html=True)
+                if (hm := _compute_dow_intraday_heatmap(cur_snap["df_5m"], is_jp)).get("valid"):
+                    st.markdown("##### 曜日 × 30分時間帯 期待値ヒートマップ（過去60日5分足集計）")
+                    bb, wb = hm.get("best"), hm.get("worst")
+                    if bb or wb:
+                        b_txt = f"ベスト: <b>{html.escape(bb[1])}</b> ({bb[0]:+.2f}% / 勝率{bb[2]}% / N={bb[3]})" if bb else ""
+                        w_txt = f"ワースト: <b>{html.escape(wb[1])}</b> ({wb[0]:+.2f}% / 勝率{wb[2]}% / N={wb[3]})" if wb else ""
+                        st.markdown(f'<div class="dd-dark-box" style="padding:6px 9px;margin-bottom:5px;font-size:10.8px;">{b_txt}　｜　{w_txt}</div>', unsafe_allow_html=True)
+                    _render_echarts({"backgroundColor": "#050811", "tooltip": {"position": "top", "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "#38bdf8", "textStyle": {"color": "#f8fafc", "fontSize": 10.5, "fontFamily": "JetBrains Mono, monospace"}}, "grid": {"top": 10, "bottom": 52, "left": 8, "right": 14, "containLabel": True}, "xAxis": {"type": "category", "data": hm["x_labels"], "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": 0, "rotate": 35, "hideOverlap": True}, "splitArea": {"show": True}}, "yAxis": {"type": "category", "data": hm["y_labels"], "axisLabel": {"color": "#e2e8f0", "fontSize": 10, "fontWeight": "bold"}, "splitArea": {"show": True}}, "visualMap": {"min": -hm["vmax"], "max": hm["vmax"], "calculable": False, "orient": "horizontal", "left": "center", "bottom": 0, "itemWidth": 10, "itemHeight": 90, "textStyle": {"color": "#94a3b8", "fontSize": 9}, "inRange": {"color": ["#dc2626", "#1e293b", "#10b981"]}}, "series": [{"name": "30分期待値", "type": "heatmap", "data": hm["data"], "label": {"show": False}, "emphasis": {"itemStyle": {"borderColor": "#ffffff", "borderWidth": 1}}}]}, 230, chart_key=f"dd_hm_{fc}")
+                if cur_snap["macro_sens"]:
+                    if (rc := _compute_rolling_macro_corr(df_1d_closed["Close"], cur_snap["macro_data"].get(cur_snap["macro_sens"][0]["key"], {}))).get("valid"):
+                        dec = ' <span style="background:#111827;border:1px solid #f59e0b;color:#fde047;padding:1px 6px;border-radius:4px;font-size:9.8px;font-weight:800;">デカップリング検知（個別材料主導相場）</span>' if rc.get("decoupled") else ""
+                        st.markdown(f"##### ローリング相関（20日 vs 60日）＆ 20日β推移 — {html.escape(rc['label'])}{dec}", unsafe_allow_html=True)
+                        _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "rgba(56,189,248,.45)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["20日相関", "60日相関", "20日β"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 30, "bottom": 22, "left": 8, "right": 34, "containLabel": True}, "xAxis": {"type": "category", "boundaryGap": False, "data": rc["dates"], "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}, "yAxis": [{"type": "value", "min": -1, "max": 1, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "position": "right", "scale": True, "splitLine": {"show": False}, "axisLabel": {"color": "#fbbf24", "fontSize": 8.5}}], "series": [{"name": "20日相関", "type": "line", "yAxisIndex": 0, "data": rc["c20"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 2.0}, "showSymbol": False}, {"name": "60日相関", "type": "line", "yAxisIndex": 0, "data": rc["c60"], "itemStyle": {"color": "#c084fc"}, "lineStyle": {"color": "#c084fc", "width": 1.6, "type": "dashed"}, "showSymbol": False}, {"name": "20日β", "type": "line", "yAxisIndex": 1, "data": rc["b20"], "itemStyle": {"color": "#fbbf24"}, "lineStyle": {"color": "rgba(251,191,36,.55)", "width": 1.2}, "areaStyle": {"color": "rgba(251,191,36,.10)"}, "showSymbol": False}]}, 225, chart_key=f"dd_rc_{fc}")
+                    st.markdown("##### マクロ感応度マトリクス（過去90営業日の相関係数）")
+                    _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis"}, "grid": {"top": 12, "bottom": 20, "left": 6, "right": 14, "containLabel": True}, "xAxis": {"type": "value", "min": -1, "max": 1, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.06)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9.5}}, "yAxis": {"type": "category", "data": [x["label"] for x in cur_snap["macro_sens"]][::-1], "axisLabel": {"color": "#e2e8f0", "fontSize": 10.5}}, "series": [{"type": "bar", "data": [{"value": x["corr"], "itemStyle": {"color": "#10b981" if x["corr"] >= 0 else "#ef4444"}} for x in cur_snap["macro_sens"][::-1]]}]}, 215, chart_key=f"dd_ms_{fc}")
+                if eh := [e for e in data_st["earnings_hist"] if e["est"] is not None or e["rep"] is not None]:
+                    st.markdown("##### 決算サプライズ（予想EPS vs 実績EPS）"); ehr = eh[::-1]
+                    _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis"}, "legend": {"type": "scroll", "data": ["予想EPS", "実績EPS"], "textStyle": {"color": "#cbd5e1", "fontSize": 10}, "top": 2}, "grid": {"top": 30, "bottom": 20, "left": 6, "right": 10, "containLabel": True}, "xAxis": {"type": "category", "data": [e["date"][2:7] for e in ehr], "axisLabel": {"color": "#94a3b8", "fontSize": 9.5}}, "yAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.06)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9.5}}, "series": [{"name": "予想EPS", "type": "bar", "data": [e["est"] for e in ehr], "itemStyle": {"color": "#64748b"}}, {"name": "実績EPS", "type": "bar", "data": [{"value": e["rep"], "itemStyle": {"color": "#10b981" if (e["surp"] or 0) >= 0 else "#ef4444"}} for e in ehr]}]}, 205, chart_key=f"dd_eh_{fc}")
+                    if (pead := _compute_earnings_pead(df_1d_closed, data_st["earnings_hist"])).get("valid"):
+                        st.markdown("##### 決算PEAD（翌日ギャップ％ vs 決算後5日累計リターン％）")
+                        _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "rgba(56,189,248,.45)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["翌日ギャップ%", "5日累計%"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 30, "bottom": 20, "left": 6, "right": 14, "containLabel": True}, "xAxis": {"type": "category", "data": pead["dates"], "axisLabel": {"color": "#94a3b8", "fontSize": 9.5, "hideOverlap": True}}, "yAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.06)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "formatter": "{value}%"}}, "series": [{"name": "翌日ギャップ%", "type": "bar", "data": [{"value": g, "itemStyle": {"color": "rgba(16,185,129,.75)" if g >= 0 else "rgba(239,68,68,.75)"}} for g in pead["gaps"]], "barMaxWidth": 20}, {"name": "5日累計%", "type": "line", "data": pead["drifts5"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 2.2}, "symbol": "circle", "symbolSize": 7}]}, 205, chart_key=f"dd_pead_{fc}")
+
+            with t3:
+                st.markdown("##### 大口投資家・大株主 Top 10 ランキング")
+                if inst_h := data_st["inst_holders"]:
+                    revh = sorted(inst_h, key=lambda x: x["pct"], reverse=True)[:10][::-1]
+                    rcols = ["#f59e0b", "#38bdf8", "#10b981"]
+                    bd = [{"value": round(x["pct"], 2), "itemStyle": {"color": rcols[len(revh) - 1 - i] if len(revh) - 1 - i < 3 else "#6366f1", "borderRadius": [0, 4, 4, 0]}, "label": {"show": True, "position": "right", "color": "#e2e8f0", "fontSize": 9.5, "formatter": f"{x['pct']:.1f}% ({_fmt_sh(x['shares'])})" if _fmt_sh(x["shares"]) != "-" else f"{x['pct']:.1f}%"}} for i, x in enumerate(revh)]
+                    _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}}, "grid": {"top": 10, "bottom": 18, "left": 4, "right": 96, "containLabel": True}, "xAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.06)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "formatter": "{value}%"}}, "yAxis": {"type": "category", "data": [f"#{len(revh)-i} {x['holder'][:14]}" for i, x in enumerate(revh)], "axisLabel": {"color": "#f8fafc", "fontSize": 9.5}}, "series": [{"name": "保有比率", "type": "bar", "data": bd, "barMaxWidth": 15}]}, max(210, len(revh) * 28), chart_key=f"dd_inst_{fc}")
+                elif is_jp:
+                    st.link_button(f"株探で {short_code} の大株主一覧を見る", f"https://kabutan.jp/stock/holder?code={short_code}", use_container_width=True)
+
+                axes_r, vals_r, miss_r = _compute_real_5axis(info, cur_snap["vp"]["overhead_pct"], len(gov_risks))
+                if len(axes_r) >= 3:
+                    _render_echarts({"backgroundColor": "#050811", "radar": {"radius": "62%", "indicator": axes_r, "axisName": {"color": "#cbd5e1", "fontSize": 10.5}}, "series": [{"type": "radar", "data": [{"value": vals_r, "name": "実測体力", "itemStyle": {"color": "#38bdf8"}, "areaStyle": {"color": "rgba(56,189,248,.28)"}}]}]}, 215, chart_key=f"dd_rad_{fc}")
+                else:
+                    st.caption("ℹ️ 財務指標のAPI提供項目が3軸未満のためレーダーチャートを非表示にしています（嘘なし評価）。")
+                if miss_r: st.caption(f"※ APIデータ未提供のため除外した項目（嘘なし評価）: {', '.join(miss_r)}")
+                _render_valuation_gauges(info, is_jp)
+
+                vp28_c = cur_snap["vp28"]
+                if isinstance(vp28_c, dict) and vp28_c.get("valid"):
+                    u_lbl = vp28_c.get("unit_label", "M株")
+                    st.markdown(f"##### 高解像度 Volume Profile（28分割・VA70% / POC / 短期20日vs中期60日減衰 [{u_lbl}]）")
+                    st.markdown(f'<div class="dd-ev-grid" style="margin-top:4px;margin-bottom:5px;"><div class="dd-ev-cell"><div class="dd-metric-lbl">VAH (VA上限)</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:#38bdf8;">{_fmt_cur(vp28_c["vah_px"], is_jp)}</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">POC (最大出来高)</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:#fbbf24;">{_fmt_cur(vp28_c["poc_px"], is_jp)}</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">VAL (VA下限)</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:#6ee7b7;">{_fmt_cur(vp28_c["val_px"], is_jp)}</div></div></div>', unsafe_allow_html=True)
+                    _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}, "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "rgba(56,189,248,.45)", "textStyle": {"color": "#f8fafc", "fontSize": 10}, "formatter": "{b}<br/>{a0}: {c0}" + u_lbl + "<br/>{a1}: {c1}" + u_lbl}, "legend": {"type": "scroll", "data": ["直近20日出来高", "中期60日減衰"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 28, "bottom": 20, "left": 6, "right": 14, "containLabel": True}, "xAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.06)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "formatter": "{value}" + u_lbl}}, "yAxis": {"type": "category", "data": vp28_c["labels"], "axisLabel": {"color": "#cbd5e1", "fontSize": 8.5, "interval": 1, "hideOverlap": True}}, "series": [{"name": "直近20日出来高", "type": "bar", "stack": "vp28_stack", "data": vp28_c["short_bars"], "barMaxWidth": 9, "markLine": {"symbol": ["none", "none"], "silent": True, "data": [{"yAxis": vp28_c["curr_bin_idx"], "lineStyle": {"color": "#ffffff", "type": "dashed", "width": 1.6}, "label": {"formatter": "現在値", "color": "#ffffff", "fontSize": 9, "fontWeight": "bold", "position": "insideEndTop"}}]}}, {"name": "中期60日減衰", "type": "bar", "stack": "vp28_stack", "data": vp28_c["mid_bars"], "barMaxWidth": 9}]}, 310, chart_key=f"dd_vp28_{fc}")
+
+                if (sq := _compute_bbw_squeeze(df_1d_closed)).get("valid"):
+                    sqb = f' <span style="background:#111827;border:1px solid #ef4444;color:#fecaca;padding:1px 6px;border-radius:4px;font-size:9.8px;font-weight:800;">スクイーズ警戒（BBW下位{sq["cur_pct"]}% / ブレイク前兆）</span>' if sq.get("is_squeeze") else f' <span style="color:#94a3b8;font-size:9.8px;">(BBWパーセンタイル {sq["cur_pct"]}% / 幅 {sq["cur_bbw"]}%)</span>'
+                    st.markdown(f"##### ボラティリティ・スクイーズ ＆ BBW推移（日足6ヶ月）{sqb}", unsafe_allow_html=True)
+                    _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "rgba(56,189,248,.45)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["日足終値", "20MA", "BBW順位%"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "axisPointer": {"link": [{"xAxisIndex": "all"}]}, "grid": [{"top": 28, "height": "52%", "left": 6, "right": 14, "containLabel": True}, {"top": "70%", "height": "20%", "left": 6, "right": 14, "containLabel": True}], "xAxis": [{"type": "category", "gridIndex": 0, "boundaryGap": False, "data": sq["dates"], "axisLabel": {"show": False}}, {"type": "category", "gridIndex": 1, "boundaryGap": False, "data": sq["dates"], "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}], "yAxis": [{"type": "value", "gridIndex": 0, "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "gridIndex": 1, "position": "right", "min": 0, "max": 100, "splitLine": {"show": False}, "axisLabel": {"color": "#f59e0b", "fontSize": 8, "formatter": "{value}%"}}], "series": [{"name": "bb_lo", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": sq["lower"], "stack": "bb_fan", "lineStyle": {"opacity": 0}, "showSymbol": False, "silent": True}, {"name": "BB±2σ帯", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": sq["band_diff"], "stack": "bb_fan", "lineStyle": {"opacity": 0}, "areaStyle": {"color": "rgba(99,102,241,.12)"}, "showSymbol": False, "silent": True}, {"name": "20MA", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": sq["ma20"], "itemStyle": {"color": "#c084fc"}, "lineStyle": {"color": "#c084fc", "width": 1.2, "type": "dashed"}, "showSymbol": False}, {"name": "日足終値", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": sq["closes"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 2.0}, "showSymbol": False}, {"name": "BBW順位%", "type": "bar", "xAxisIndex": 1, "yAxisIndex": 1, "data": [{"value": v, "itemStyle": {"color": "#ef4444" if v <= 20 else ("#f59e0b" if v <= 45 else "rgba(56,189,248,.5)")}} for v in sq["bbw_pct_series"]], "barMaxWidth": 4}]}, 280, is_dual_grid=True, chart_key=f"dd_sq_{fc}")
+
+                if (itx := data_st.get("insider_tx")) and not df_1d_closed.empty:
+                    d1d, d1c = [idx.strftime("%Y-%m-%d") for idx in df_1d_closed.index], [round(float(x), 2) for x in df_1d_closed["Close"].values]
+                    pbd = dict(zip(d1d, d1c))
+                    bpts = [[s[5:], pbd[s]] for tx in itx if (s := str(tx.get("date") or "")[:10]) in pbd and ("PURCHASE" in str(tx.get("text") or "").upper() or "BUY" in str(tx.get("text") or "").upper())]
+                    spts = [[s[5:], pbd[s]] for tx in itx if (s := str(tx.get("date") or "")[:10]) in pbd and ("SALE" in str(tx.get("text") or "").upper() or "SELL" in str(tx.get("text") or "").upper())]
+                    if bpts or spts:
+                        st.markdown("##### インサイダー売買プロット（日足終値上マーカー）")
+                        iser = [{"name": "日足終値", "type": "line", "data": d1c, "itemStyle": {"color": "#94a3b8"}, "lineStyle": {"color": "#94a3b8", "width": 1.6}, "showSymbol": False}] + ([{"name": "役員買付▲", "type": "scatter", "symbol": "triangle", "symbolSize": 10, "itemStyle": {"color": "#10b981"}, "data": bpts}] if bpts else []) + ([{"name": "役員売却▼", "type": "scatter", "symbol": "diamond", "symbolSize": 9, "itemStyle": {"color": "#ef4444"}, "data": spts}] if spts else [])
+                        _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "item", "backgroundColor": "rgba(5,8,17,.94)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": [s["name"] for s in iser], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 28, "bottom": 20, "left": 6, "right": 14, "containLabel": True}, "xAxis": {"type": "category", "data": [d[5:] for d in d1d], "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}, "yAxis": {"type": "value", "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, "series": iser}, 205, chart_key=f"dd_ins_{fc}")
+
+            with t4:
+                _render_echarts({"backgroundColor": "#050811", "series": [{"type": "gauge", "startAngle": 180, "endAngle": 0, "min": 0, "max": 100, "splitNumber": 5, "center": ["50%", "74%"], "radius": "112%", "axisLine": {"lineStyle": {"width": 16, "color": [[0.2, "#dc2626"], [0.4, "#f97316"], [0.6, "#38bdf8"], [0.8, "#10b981"], [1.0, "#059669"]]}}, "pointer": {"icon": "path://M12.8,0.7l12,40.1H0.7L12.8,0.7z", "length": "52%", "width": 10, "offsetCenter": [0, "-12%"], "itemStyle": {"color": "#f8fafc", "shadowBlur": 8, "shadowColor": "rgba(56,189,248,.8)"}}, "anchor": {"show": True, "showAbove": True, "size": 14, "itemStyle": {"color": "#38bdf8", "borderWidth": 2, "borderColor": "#fff"}}, "axisTick": {"length": 6, "lineStyle": {"color": "auto", "width": 1.5}}, "splitLine": {"length": 12, "lineStyle": {"color": "auto", "width": 2.5}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9.5, "distance": -36}, "title": {"offsetCenter": [0, "18%"], "fontSize": 10.5, "color": "#7dd3fc", "fontWeight": "bold"}, "detail": {"fontSize": 26, "fontWeight": "bold", "offsetCenter": [0, "-3%"], "valueAnimation": True, "color": "#ffffff", "formatter": "{value}"}, "data": [{"value": comp_score, "name": meter_lbl}]}]}, 225, chart_key=f"dd_gg_{fc}")
+
+                st.markdown(f'<div class="dd-memo-box"><div style="font-size:9.5px;color:#7dd3fc;font-weight:800;margin-bottom:5px;">{html.escape(m_src)}</div>{html.escape(m_txt).replace(chr(10), "<br>")}</div>', unsafe_allow_html=True)
+                if st.button("AIインベストメントメモを再生成", key="dd_regen_memo_btn", use_container_width=True):
+                    st.session_state["dd_memo_nonce"] = memo_nonce + 1; st.rerun()
+
+                if (tl72 := _build_news_72h_timeline(cur_news_r.get("all_72h") or cur_news_r.get("items") or [])).get("valid"):
+                    st.markdown("##### 72時間ニュース密度＆センチメント推移（12時間刻み）")
+                    _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "rgba(56,189,248,.45)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["報道本数", "ネット強弱スコア"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 28, "bottom": 20, "left": 6, "right": 28, "containLabel": True}, "xAxis": {"type": "category", "data": tl72["labels"], "axisLabel": {"color": "#94a3b8", "fontSize": 9, "hideOverlap": True}}, "yAxis": [{"type": "value", "minInterval": 1, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "position": "right", "splitLine": {"show": False}, "axisLabel": {"color": "#38bdf8", "fontSize": 8.5}}], "series": [{"name": "報道本数", "type": "bar", "yAxisIndex": 0, "data": tl72["counts"], "itemStyle": {"color": "rgba(168,85,247,.55)", "borderRadius": [3, 3, 0, 0]}, "barMaxWidth": 22}, {"name": "ネット強弱スコア", "type": "line", "yAxisIndex": 1, "data": tl72["scores"], "itemStyle": {"color": "#10b981"}, "lineStyle": {"color": "#10b981", "width": 2.0}, "symbol": "circle", "symbolSize": 6}]}, 195, chart_key=f"dd_tl72_{fc}")
+
+                if gov_risks: st.markdown(f'<div class="dd-warn-box"><b>ガバナンス・不祥事・訴訟関連ヒット ({len(gov_risks)}件)</b><br>{"<br>".join(f"・{html.escape(x)}" for x in gov_risks)}</div>', unsafe_allow_html=True)
+                else: st.markdown(f'<div class="dd-quant-box"><b>ガバナンス・不祥事監査: クリーン（{"日英" if not is_jp else "国内"}72h報道）</b><br>直近72時間以内のニュースにおいて不祥事・不正・訴訟などの特異リスクシグナルは検知されていません。</div>', unsafe_allow_html=True)
+
+                if cur_news_r["items"]:
+                    n_parts = []
+                    for it in cur_news_r["items"]:
+                        b_tag = '<span style="background:rgba(239,68,68,.25);color:#fecaca;font-weight:800;font-size:8.8px;padding:0 4px;border-radius:3px;margin-right:4px;">速報</span>' if it.get("is_breaking") else ""
+                        c_tag = f'<span style="background:rgba(250,204,21,.2);color:#fde047;font-weight:800;font-size:8.8px;padding:0 4px;border-radius:3px;margin-right:4px;">材料:{html.escape(it["catalyst_kw"])}</span>' if it.get("catalyst_kw") else ""
+                        tc = "#fde047" if it["trust"] == "S" else ("#38bdf8" if it["trust"] == "A" else "#64748b")
+                        sc = "#10b981" if it["sent"] == "POS" else ("#ef4444" if it["sent"] == "NEG" else "#94a3b8")
+                        n_parts.append(f'<div style="margin-bottom:7px;padding-bottom:5px;border-bottom:1px solid rgba(148,163,184,.08);">{b_tag}{c_tag}<span style="color:{tc};font-weight:800;font-size:9.5px;border:1px solid;padding:0 4px;border-radius:3px;margin-right:4px;">信頼度{it["trust"]}/{it["lang"]}</span><span style="color:{sc};font-weight:800;font-size:9.5px;margin-right:4px;">[{it["sent"]}]</span><span style="color:#94a3b8;font-size:9px;margin-right:4px;">(鮮度重み {it["decay_w"]:.1f})</span><a href="{html.escape(it["link"])}" target="_blank" style="color:#e2e8f0;text-decoration:none;font-weight:600;">{html.escape(it["title"])}</a> <span style="color:#64748b;font-size:9.5px;">({html.escape(it["source"] or "Wire")} / {html.escape(it["pub"])})</span></div>')
+                    st.markdown(f'<div class="dd-dark-box"><b>GLOBAL INTELLIGENCE FEED // 日英高信頼ニュース（有効報道 {cur_news_r["fresh_cnt"]}件 / 一次 {cur_news_r["tier1_cnt"]}件）</b><br><br>{"".join(n_parts)}</div>', unsafe_allow_html=True)
+
+                wed = cur_snap["traj"]["weights_evolution"]; dbr = _make_default_brain(wed["active_regime"])
+                og_k, idr_k = ["macro", "fx", "news", "whale", "lab_bias"], ["news", "dow", "wick", "calib", "lab_bias"]
+                st.markdown(f"##### クオンツ自己進化監査（{html.escape(wed['active_cluster'])}・{wed['active_regime']}脳 / 累計更新 {wed['updates_count']}回）")
+                _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}, "backgroundColor": "rgba(5,8,17,.94)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["初期事前重み", "現在学習重み"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 28, "bottom": 22, "left": 6, "right": 14, "containLabel": True}, "xAxis": {"type": "category", "data": ["始値:マクロ", "始値:為替", "始値:ニュース", "始値:大口", "始値:LAB", "日中:ニュース×100", "日中:曜日", "日中:ヒゲ", "日中:校正", "日中:LAB"], "axisLabel": {"color": "#94a3b8", "fontSize": 8.5, "interval": 0, "rotate": 30, "hideOverlap": True}}, "yAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, "series": [{"name": "初期事前重み", "type": "bar", "data": [round(float(dbr["open_gap"][k]), 3) for k in og_k] + [round(float(dbr["intraday_drift"][k]) * (100.0 if k == "news" else 1.0), 3) for k in idr_k], "itemStyle": {"color": "rgba(148,163,184,.45)"}, "barMaxWidth": 12}, {"name": "現在学習重み", "type": "bar", "data": [round(float(wed["open_gap"].get(k, dbr["open_gap"][k])), 3) for k in og_k] + [round(float(wed["intraday_drift"].get(k, dbr["intraday_drift"][k])) * (100.0 if k == "news" else 1.0), 3) for k in idr_k], "itemStyle": {"color": "#38bdf8"}, "barMaxWidth": 12}]}, 225, chart_key=f"dd_sgd_{fc}")
+
+                if len(vh := cur_snap["traj"].get("verify_hist_15") or []) >= 3:
+                    st.markdown("##### 直近15日・大引け確定ロック検証推移（収束率% vs 平均誤差%）")
+                    _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "backgroundColor": "rgba(5,8,17,.94)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["帯内収束率%", "平均誤差%"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 28, "bottom": 20, "left": 6, "right": 28, "containLabel": True}, "xAxis": {"type": "category", "data": [f"{r['date'][5:]}({r['code']})" for r in vh], "axisLabel": {"color": "#94a3b8", "fontSize": 8.5, "interval": "auto", "hideOverlap": True}}, "yAxis": [{"type": "value", "min": 0, "max": 100, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#10b981", "fontSize": 9, "formatter": "{value}%"}}, {"type": "value", "position": "right", "splitLine": {"show": False}, "axisLabel": {"color": "#f59e0b", "fontSize": 8.5, "formatter": "{value}%"}}], "series": [{"name": "帯内収束率%", "type": "bar", "yAxisIndex": 0, "data": [r["cone"] for r in vh], "itemStyle": {"color": "rgba(16,185,129,.55)", "borderRadius": [3, 3, 0, 0]}, "barMaxWidth": 16}, {"name": "平均誤差%", "type": "line", "yAxisIndex": 1, "data": [r["err"] for r in vh], "itemStyle": {"color": "#f59e0b"}, "lineStyle": {"color": "#f59e0b", "width": 2.0}, "symbol": "circle", "symbolSize": 6}]}, 205, chart_key=f"dd_vh_{fc}")
+                else:
+                    st.markdown(f'<div class="dd-dark-box" style="padding:7px 9px;font-size:10.5px;"><b>日次検証推移:</b> 大引け確定済みロック検証データ蓄積中（現在 {len(vh)}件 / 3件以上で推移グラフを表示）</div>', unsafe_allow_html=True)
+
+        if hasattr(st, "fragment"):
+            @st.fragment
+            def _interactive_tabs_frag():
+                s_cur = _compute_live_snapshot(is_patch_tick=False)
+                _render_tabs_body(s_cur)
+            _interactive_tabs_frag()
+        else:
+            _render_tabs_body(snap)
 
         ma_d = traj.get("medoid_analog") if isinstance(traj.get("medoid_analog"), dict) else {}
         we_out = traj["weights_evolution"]
+        nid_save, _, _ = _build_news_alert_meta(news_res)
         dd_result = {
             "full_code": fc, "style": in_style, "comp_score": int(comp_score), "meter_lbl": str(meter_lbl), "mkt_regime": mkt_regime, "expansion_regime": exp_reg, "mtf_alignment": mtf_res, "pro_ref_levels": ref_levels,
             "ev_pulse": ev_pulse, "lead_lag_canary": canary_res, "lvn_zones": lvn_zones, "open_anchor_info": open_anchor_info,
@@ -5116,7 +5232,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         }
 
         st.session_state["dd_latest_result"] = dd_result
-        db_shared = _dd_db_get("shared_ticker_intel", {})
+        db_shared = _dd_db_get("shared_ticker_intel", {}, deepcopy_result=True)
         if not isinstance(db_shared, dict): db_shared = {}
         ss_shared = st.session_state.get("shared_ticker_intel")
         if isinstance(ss_shared, dict): db_shared.update(ss_shared)
@@ -5126,7 +5242,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         db_shared[fc] = entry_obj
         st.session_state["shared_ticker_intel"] = db_shared
         _dd_db_set("shared_ticker_intel", db_shared)
-        st.session_state[f"dd_shared_sync_meta_{fc}"] = {"px": float(curr_px), "ts": time.time(), "news_id": nid_init}
+        st.session_state[f"dd_shared_sync_meta_{fc}"] = {"px": float(curr_px), "ts": time.time(), "news_id": nid_save}
 
     def _send_non_destructive_patch(snap: dict):
         """15s自動更新時の2回目以降：DOM・フルスクリーンを一切破棄せず既存チャートと親画面全HUDのみ注入"""
@@ -5237,7 +5353,6 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             dom_updates["dd-pos-trailsl"] = {"text": _fmt_cur(pm["trail_sl"], is_jp)}
             dom_updates["dd-pos-remloss"] = {"text": _fmt_cur(pm["rem_loss"], is_jp)}
 
-        # LAB共有 shared_ticker_intel の差分同期（0.3%以上変動または新着ニュース検知時、かつ60秒間隔制限）
         sync_meta_key = f"dd_shared_sync_meta_{fc}"
         prev_sync = st.session_state.get(sync_meta_key) or {"px": curr_px, "ts": 0.0, "news_id": ""}
         now_s_ts = time.time()
@@ -5323,7 +5438,6 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             }
             _dispatch_live_patch(f"dd_5m_{fc}", {"curr_px": curr_px, "chg_pct": chg_pct, "series_map": s_map, "end_labels": el_map, "pos_ctx": pos_ctx, "alert_ctx": alert_payload, "dom_updates": dom_updates})
 
-    # 初回フル描画 ＋ 15秒自動更新時は非破壊差分パッチ送信（フルスクリーン・画面維持）
     snap_init = _compute_live_snapshot(is_patch_tick=False)
     _render_full_ui(snap_init)
 
