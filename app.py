@@ -27,7 +27,7 @@ def record_system_error(mod: str, err: Exception, ctx: str = ""):
         with _ERROR_LOCK:
             _FALLBACK_ERROR_LOGS.insert(0, e); del _FALLBACK_ERROR_LOGS[MAX_ERROR_LOGS:]
             try:
-                cur = db_get("system_error_logs", []); cur = cur if isinstance(cur, list) else []
+                cur = db_get("system_error_logs", [], deepcopy_result=True); cur = cur if isinstance(cur, list) else []
                 cur.insert(0, e); db_set("system_error_logs", cur[:MAX_ERROR_LOGS])
             except Exception: pass
     finally: _IN_ERROR_LOGGING.active = False
@@ -256,7 +256,7 @@ UPCOMING_IPO_WATCHLIST = [
         "stage_label": "🟠 上場準備・承認監視候補（大型フィンテック）",
         "name": "PayPay（ペイペイ）",
         "market": "東証プライム / 米国NASDAQ（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場実態検証中",
+        "listing_date_disp": "マルチソース上場検証中",
         "offer_info": "JPX/SEC/市場データ照合中",
         "bb_info": "JPX・Yahoo!ファイナンスIPO照合中",
         "lead_underwriter": "野村證券 / 三菱UFJモルガン・スタンレー / ゴールドマン・サックス（観測）",
@@ -486,16 +486,32 @@ def normalize_ohlcv_df(df_raw: pd.DataFrame, min_rows: int = 5):
     return df
 
 _DB_LOCK, _MEM_CACHE, _MEM_HASH_CACHE = threading.RLock(), {}, {}
+_CONN_LOCAL = threading.local()
 if "client_uuid" not in st.session_state: st.session_state["client_uuid"] = str(uuid.uuid4())
 
 @contextmanager
 def get_db_cursor():
-    conn = sqlite3.connect(DB_SQLITE_PATH, check_same_thread=False, timeout=10.0)
-    for q in ("PRAGMA journal_mode=WAL;", "PRAGMA synchronous=NORMAL;", "PRAGMA busy_timeout=10000;"): conn.execute(q)
+    conn = getattr(_CONN_LOCAL, "conn", None)
+    if conn is None:
+        conn = sqlite3.connect(DB_SQLITE_PATH, check_same_thread=False, timeout=10.0)
+        for q in ("PRAGMA journal_mode=WAL;", "PRAGMA synchronous=NORMAL;", "PRAGMA busy_timeout=10000;", "PRAGMA temp_store=MEMORY;"):
+            conn.execute(q)
+        _CONN_LOCAL.conn = conn
     cur = conn.cursor()
-    try: yield cur; conn.commit()
-    except Exception as e: conn.rollback(); record_system_error("db_transaction_error", e); raise
-    finally: conn.close()
+    try:
+        yield cur
+        conn.commit()
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            _CONN_LOCAL.conn = None
+        record_system_error("db_transaction_error", e)
+        raise
 
 def init_sqlite_db():
     with _DB_LOCK:
@@ -505,31 +521,32 @@ def init_sqlite_db():
 
 init_sqlite_db()
 
-def db_get(key: str, default_val):
+def db_get(key: str, default_val, deepcopy_result: bool = False):
     with _DB_LOCK:
         if key in _MEM_CACHE:
-            return copy.deepcopy(_MEM_CACHE[key])
+            val_cached = _MEM_CACHE[key]
+            return copy.deepcopy(val_cached) if deepcopy_result else val_cached
         sb_ok, sb_val = _supabase_rest_get(key)
         if sb_ok:
-            _MEM_CACHE[key] = copy.deepcopy(sb_val)
+            _MEM_CACHE[key] = sb_val
             try:
                 serialized_sb = json.dumps(sb_val, ensure_ascii=False)
                 _MEM_HASH_CACHE[key] = hashlib.md5(serialized_sb.encode("utf-8")).hexdigest()
                 with get_db_cursor() as cur:
                     cur.execute("INSERT INTO kv_store (key, val, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET val=excluded.val, updated_at=CURRENT_TIMESTAMP;", (key, serialized_sb))
             except Exception: pass
-            return copy.deepcopy(sb_val)
+            return copy.deepcopy(sb_val) if deepcopy_result else sb_val
         try:
             with get_db_cursor() as cur:
                 cur.execute("SELECT val FROM kv_store WHERE key = ?", (key,))
                 row = cur.fetchone()
                 if row:
                     val = json.loads(row[0])
-                    _MEM_CACHE[key] = copy.deepcopy(val)
+                    _MEM_CACHE[key] = val
                     _MEM_HASH_CACHE[key] = hashlib.md5(str(row[0]).encode("utf-8")).hexdigest()
                     if _get_supabase_config()[0]:
-                        threading.Thread(target=_supabase_rest_upsert, args=(key, val), daemon=True).start()
-                    return copy.deepcopy(val)
+                        threading.Thread(target=_supabase_rest_upsert, args=(key, copy.deepcopy(val)), daemon=True).start()
+                    return copy.deepcopy(val) if deepcopy_result else val
         except Exception as e: record_system_error(f"db_get:{key}", e)
         _MEM_CACHE[key] = copy.deepcopy(default_val)
         return copy.deepcopy(default_val)
@@ -545,17 +562,18 @@ def db_set(key: str, val):
         if new_hash and _MEM_HASH_CACHE.get(key) == new_hash:
             _MEM_CACHE[key] = copy.deepcopy(val)
             return
-        _MEM_CACHE[key] = copy.deepcopy(val)
+        val_copy = copy.deepcopy(val)
+        _MEM_CACHE[key] = val_copy
         if new_hash:
             _MEM_HASH_CACHE[key] = new_hash
         try:
-            payload_str = serialized if serialized is not None else json.dumps(val, ensure_ascii=False)
+            payload_str = serialized if serialized is not None else json.dumps(val_copy, ensure_ascii=False)
             with get_db_cursor() as cur:
                 cur.execute("INSERT INTO kv_store (key, val, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET val=excluded.val, updated_at=CURRENT_TIMESTAMP;", (key, payload_str))
         except Exception as e: record_system_error(f"db_set:{key}", e)
         try:
             if _get_supabase_config()[0]:
-                threading.Thread(target=_supabase_rest_upsert, args=(key, copy.deepcopy(val)), daemon=True).start()
+                threading.Thread(target=_supabase_rest_upsert, args=(key, copy.deepcopy(val_copy)), daemon=True).start()
         except Exception: pass
 
 def _derive_crypto_key(salt: bytes) -> bytes: return hashlib.pbkdf2_hmac("sha256", SECRET_KEY.encode(), salt, 60000, 32)
@@ -644,11 +662,11 @@ def save_llm_encrypted(model: str, api_key: str):
     db_set("llm", {"provider": "gemini", "gemini_model": clean_m, "enc_gemini_key": encrypt_secret_str(clean_api_k) if clean_api_k else ""})
     st.session_state["last_working_gemini_model"] = ""
 
-def load_sec(): return db_get("sec", {"banned_fps": {}, "banned_emails": {}, "banned_pins": {}, "banned_names": [], "spoof_logs": [], "device_bio_map": {}})
-def load_mail_db(): return db_get("mail", {"logs": [], "messages": []})
+def load_sec(): return db_get("sec", {"banned_fps": {}, "banned_emails": {}, "banned_pins": {}, "banned_names": [], "spoof_logs": [], "device_bio_map": {}}, deepcopy_result=True)
+def load_mail_db(): return db_get("mail", {"logs": [], "messages": []}, deepcopy_result=True)
 
 def load_mem():
-    db = db_get("mem", {})
+    db = db_get("mem", {}, deepcopy_result=True)
     if not isinstance(db, dict): db = {}
     adm = ADMIN_EMAIL.strip().lower()
     if adm and adm not in db:
@@ -667,20 +685,20 @@ def _normalize_boost_keys(raw_boosts) -> list:
 def _user_store_key(prefix: str, em: str) -> str: return f"{prefix}_{hashlib.md5(em.strip().lower().encode()).hexdigest()[:16]}" if em else ""
 def load_user_prefs(em: str) -> dict:
     if not em: return {}
-    p = db_get(_user_store_key("user_prefs", em), {"investment_style": "⚡ デイトレード (前場・後場の波及を狙う)", "active_boosts": ["core_vol", "core_inst", "core_mom"], "total_capital": 1000000, "risk_tolerance_pct": 2.0, "survival_cut_pct": 75})
+    p = db_get(_user_store_key("user_prefs", em), {"investment_style": "⚡ デイトレード (前場・後場の波及を狙う)", "active_boosts": ["core_vol", "core_inst", "core_mom"], "total_capital": 1000000, "risk_tolerance_pct": 2.0, "survival_cut_pct": 75}, deepcopy_result=True)
     if isinstance(p, dict): p["active_boosts"] = _normalize_boost_keys(p.get("active_boosts", ["core_vol", "core_inst", "core_mom"]))
     return p
 def save_user_prefs(em: str, p: dict):
     if em: db_set(_user_store_key("user_prefs", em), p)
 def load_watchlist(em: str) -> dict:
-    wl = db_get(_user_store_key("watchlist", em), {}) if em else {}
+    wl = db_get(_user_store_key("watchlist", em), {}, deepcopy_result=True) if em else {}
     return wl if isinstance(wl, dict) else {}
 def save_watchlist(em: str, wl: dict):
     if em: db_set(_user_store_key("watchlist", em), wl)
 
 def load_trade_journal(em: str) -> list:
     if not em: return []
-    j = db_get(_user_store_key("trade_journal", em), [])
+    j = db_get(_user_store_key("trade_journal", em), [], deepcopy_result=True)
     return j if isinstance(j, list) else []
 
 def save_trade_journal(em: str, entries: list):
@@ -724,7 +742,7 @@ def sync_dd_intel_from_session(fc: str):
         return
     fc_u = str(fc).strip().upper()
     intel_map = load_shared_ticker_intel()
-    prev = intel_map.get(fc_u) if isinstance(intel_map.get(fc_u), dict) else {}
+    prev = dict(intel_map.get(fc_u)) if isinstance(intel_map.get(fc_u), dict) else {}
     dd_latest = st.session_state.get("dd_latest_result")
     dd_in_hub = prev.get("dd_result")
     updated_dd = None
@@ -952,7 +970,8 @@ def render_biometric_bridge(mode="login", user_email="", bio_token=""):
             else: st.warning("⚠️ この端末は未登録です。初回は下のフォームから専用コードでログインしてください（次回から自動登録されます）。")
 
 def inject_css():
-    css = """@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Plus+Jakarta+Sans:wght@400;600;800&family=JetBrains+Mono:wght@500;700;800&display=swap');
+    font_links = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Plus+Jakarta+Sans:wght@400;600;800&family=JetBrains+Mono:wght@500;700;800&display=swap" media="print" onload="this.media=\'all\'">'
+    css = """
 html,body,[class*="css"]{font-family:'Plus Jakarta Sans',sans-serif;font-size:14px;background-color:#070b14;color:#e2e8f0;}
 [data-stale="true"], .stApp, [data-testid="stAppViewContainer"], section.main, [data-testid="stVerticalBlock"] { opacity: 1 !important; transition: none !important; filter: none !important; }
 [data-testid="stStatusWidget"]{opacity:0!important;pointer-events:none!important;}
@@ -1183,7 +1202,7 @@ div[data-testid="stPills"] button, div[data-testid="stRadio"] label{
 .svg-chart-wrap{background:#020617;border:1px solid rgba(56,189,248,0.32);border-radius:10px;padding:8px 10px;margin-top:8px;margin-bottom:8px;overflow-x:auto;}
 .manual-card{background:#0f172a;border:1px solid rgba(56,189,248,0.28);border-left:4px solid #38bdf8;border-radius:10px;padding:12px 14px;margin-bottom:10px;}
 @keyframes alert-pulse{0%{box-shadow:0 0 0 0 rgba(239,68,68,0.8);}70%{box-shadow:0 0 0 10px rgba(239,68,68,0);}100%{box-shadow:0 0 0 0 rgba(239,68,68,0);}}"""
-    st.markdown(f'<div id="page_top_anchor"></div><style>{css}</style>', unsafe_allow_html=True)
+    st.markdown(f'<div id="page_top_anchor"></div>{font_links}<style>{css}</style>', unsafe_allow_html=True)
 
 inject_css()
 
@@ -1843,12 +1862,28 @@ def fetch_jp_market_movers() -> list:
             except Exception as e_f:
                 record_system_error("fetch_jp_market_movers:future", e_f)
 
-    for fc in candidate_fcs[:16]:
+    top_cands = candidate_fcs[:16]
+    if not top_cands:
+        return movers
+
+    def _resolve_jp_item(fc_item: str):
         try:
-            meta = resolve_ticker_metadata(fc)
-            movers.append((fc, meta["name"], meta["genre"], "東証全市場ランキング急動意発掘", "JP_RANK"))
+            meta = resolve_ticker_metadata(fc_item)
+            return fc_item, (fc_item, meta["name"], meta["genre"], "東証全市場ランキング急動意発掘", "JP_RANK")
         except Exception as e_m:
-            record_system_error(f"fetch_jp_market_movers:meta:{fc}", e_m)
+            record_system_error(f"fetch_jp_market_movers:meta:{fc_item}", e_m)
+            return fc_item, None
+
+    resolved_map = {}
+    with ThreadPoolExecutor(max_workers=min(len(top_cands), 12)) as ex_m:
+        for f_m in as_completed([ex_m.submit(_resolve_jp_item, fc) for fc in top_cands]):
+            fc_k, res_tup = f_m.result()
+            if res_tup is not None:
+                resolved_map[fc_k] = res_tup
+
+    for fc in top_cands:
+        if fc in resolved_map:
+            movers.append(resolved_map[fc])
     return movers
 
 @st.cache_data(ttl=240)
@@ -2290,6 +2325,14 @@ def _get_bg_news_refresher():
                 except Exception:
                     pass
     def _news_daemon_loop():
+        time.sleep(0.8)
+        with state["lock"]:
+            need_warmup = (state.get("items") is None)
+        if need_warmup:
+            try:
+                _refresh_once()
+            except Exception as e:
+                record_system_error("_bg_news_refresher:warmup", e)
         while True:
             time.sleep(45.0)
             try:
@@ -4326,6 +4369,18 @@ def _fetch_macro_sync() -> dict:
 def _get_bg_macro_refresher():
     state = {"lock": threading.RLock(), "data": None, "updated_ts": 0.0, "started": False}
     def _macro_daemon_loop():
+        time.sleep(0.5)
+        with state["lock"]:
+            need_warmup = (state.get("data") is None)
+        if need_warmup:
+            try:
+                m_init = _fetch_macro_sync()
+                with state["lock"]:
+                    if state.get("data") is None:
+                        state["data"] = m_init
+                        state["updated_ts"] = time.time()
+            except Exception as e:
+                record_system_error("_bg_macro_refresher:warmup", e)
         while True:
             time.sleep(90.0)
             try:
@@ -5620,6 +5675,22 @@ def _fetch_raw_market_bundle(universe_tuple: tuple) -> dict:
 def _get_bg_market_refresher():
     state = {"lock": threading.RLock(), "snapshot": None, "universe": None, "started": False}
     def _daemon_loop():
+        time.sleep(1.2)
+        with state["lock"]:
+            need_init_snap = (state.get("snapshot") is None)
+            u_init = state.get("universe")
+        if need_init_snap:
+            try:
+                if not u_init:
+                    base_r = load_active_market_roster()
+                    u_init = tuple((it[0], it[1], it[2], it[3]) for it in base_r[:32] if len(it) >= 4)
+                if u_init:
+                    snap0 = _collect_raw_market_snapshot(u_init)
+                    with state["lock"]:
+                        if state.get("snapshot") is None:
+                            state["snapshot"] = snap0
+            except Exception as e:
+                record_system_error("_bg_market_refresher:warmup", e)
         while True:
             is_any_open = _is_market_open_now(True) or _is_market_open_now(False)
             time.sleep(100.0 if is_any_open else 300.0)
@@ -5716,7 +5787,7 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
                 ret_30m_list.append(float(((c_arr[-1] - c_arr[-7]) / c_arr[-7]) * 100.0))
     market_median_30m_ret = round(float(np.median(ret_30m_list)), 3) if ret_30m_list else 0.0
 
-    shared_ledger = db_get("daily_forward_ledger", {})
+    shared_ledger = db_get("daily_forward_ledger", {}, deepcopy_result=True)
     if not isinstance(shared_ledger, dict): shared_ledger = {}
     ledger_before_hash = hashlib.md5(json.dumps(shared_ledger, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     evaluated_all = []
@@ -5782,7 +5853,7 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
         promoted, purged = [x for x in survivors if x["full_code"] not in prev_codes_set], [it for it in base_roster if it[0] not in survivor_codes]
         db_set("active_market_roster", [[x["full_code"], x["name"], x["genre"], x["theme"]] for x in survivors])
         if promoted or purged:
-            now_s = now_jst().strftime("%Y-%m-%d %H:%M"); s_logs = db_get("market_survival_logs", [])
+            now_s = now_jst().strftime("%Y-%m-%d %H:%M"); s_logs = db_get("market_survival_logs", [], deepcopy_result=True)
             if not isinstance(s_logs, list): s_logs = []
             for p_it in promoted[:6]:
                 src_tag = p_it.get("origin_source") or "全市場自動発掘"
@@ -6312,247 +6383,259 @@ def _top5_eligibility_key(item: dict) -> tuple:
     exp_val = float(item.get("fusion_expect_pct", item.get("expect_pct", 0.0)))
     return (eligible, exp_val)
 
-cats = ["🏆 総合TOP5", "⚛️ ボラティリティ突破TOP10", "🏛️ 5分足需給ミクロTOP10", "🚨 重大ニュース＆連動株", "🎟️ 直近IPO・グロース実測分析", "🏦 BVC-VPIN・CLV資金フロー", "🔥 出来高サージ＆市場注目度", "📋 監視シート", "📓 トレード日誌＆AI監査"] + [f"📂 {g}" for g in DYNAMIC_GENRES]
-st.markdown(f'<div class="compact-bar-label"><span>📂 QUANTITATIVE STRATEGY ({investment_style.split(" ")[1]})</span></div>', unsafe_allow_html=True)
-if st.session_state.get("active_category") not in cats: st.session_state["active_category"] = "🏆 総合TOP5"
+def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int, investment_style: str, shared_intel_snapshot: dict, news_by_code_snapshot: dict, cu: str):
+    cats = ["🏆 総合TOP5", "⚛️ ボラティリティ突破TOP10", "🏛️ 5分足需給ミクロTOP10", "🚨 重大ニュース＆連動株", "🎟️ 直近IPO・グロース実測分析", "🏦 BVC-VPIN・CLV資金フロー", "🔥 出来高サージ＆市場注目度", "📋 監視シート", "📓 トレード日誌＆AI監査"] + [f"📂 {g}" for g in DYNAMIC_GENRES]
+    st.markdown(f'<div class="compact-bar-label"><span>📂 QUANTITATIVE STRATEGY ({investment_style.split(" ")[1]})</span></div>', unsafe_allow_html=True)
+    if st.session_state.get("active_category") not in cats:
+        st.session_state["active_category"] = "🏆 総合TOP5"
 
-def _on_cat_change():
-    nw = st.session_state.get("active_category_selector")
-    if nw and nw != st.session_state.get("last_cat"):
-        st.session_state["nav_history"].append(st.session_state["last_cat"])
-        st.session_state["last_cat"] = st.session_state["active_category"] = nw
+    def _on_cat_change():
+        nw = st.session_state.get("active_category_selector")
+        if nw and nw != st.session_state.get("last_cat"):
+            st.session_state["nav_history"].append(st.session_state["last_cat"])
+            st.session_state["last_cat"] = st.session_state["active_category"] = nw
 
-cat_idx = cats.index(st.session_state["active_category"])
-if hasattr(st, "pills"): st.pills("カテゴリ", cats, default=cats[cat_idx], selection_mode="single", label_visibility="collapsed", key="active_category_selector", on_change=_on_cat_change)
-else: st.radio("カテゴリ", cats, index=cat_idx, horizontal=True, label_visibility="collapsed", key="active_category_selector", on_change=_on_cat_change)
-
-sel_cat, surv = st.session_state.get("active_category"), cut_stocks(sorted(all_res, key=_top5_eligibility_key, reverse=True), survival_cut_pct)
-
-if sel_cat == "🏆 総合TOP5":
-    top5_sorted = sorted(surv, key=_top5_eligibility_key, reverse=True)[:5]
-    for i, r in enumerate(top5_sorted, 1): render_card(r, rank=i, kp="top5", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
-elif sel_cat == "⚛️ ボラティリティ突破TOP10":
-    for i, r in enumerate(sorted(surv, key=lambda x: x["q_score"], reverse=True)[:10], 1): render_card(r, rank=i, kp="qtop", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
-elif sel_cat == "🏛️ 5分足需給ミクロTOP10":
-    for i, r in enumerate(sorted(surv, key=lambda x: x["ms_score"], reverse=True)[:10], 1): render_card(r, rank=i, kp="mstop", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
-elif sel_cat == "🚨 重大ニュース＆連動株":
-    render_news_category_list()
-elif sel_cat == "🎟️ 直近IPO・グロース実測分析":
-    st.markdown('<div class="glass-header"><div style="font-size:16px;font-weight:800;color:#f8fafc;">🎟️ 2階建てIPO・グロース市場 マルチソース実測サバイバルターミナル</div><div style="font-size:11px;color:#94a3b8;margin-top:3px;">① 未上場・新規承認IPO監視候補 ＋ ② 既上場IPO・グロース実測サバイバルTOP10（取引所一次情報・実約定データ・金融ポータル・日英報道4系統クロス検証自動振り分け）</div><div style="margin-top:8px;"><a href="https://www.jpx.co.jp/listing/stocks/new/index.html" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#38bdf8;color:#7dd3fc;">🏛️ 日本取引所グループ(JPX) 新規上場会社情報</a><a href="https://www.sec.gov/edgar/searchedgar/companysearch" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#a855f7;color:#e9d5ff;">🇺🇸 SEC EDGAR (S-1 / 424B4検索)</a></div></div>', unsafe_allow_html=True)
-    with st.spinner("📡 取引所一次情報(JPX/SEC)・実市場データ・金融ポータル・日英報道の4系統クロス検証を実行中..."): ipo_bundle = fetch_real_ipo_growth_analysis()
-
-    promoted_cnt = int(ipo_bundle.get("promoted_count", 0)) if isinstance(ipo_bundle, dict) else 0
-    if promoted_cnt > 0:
-        st.info(f"⚡ マルチソース実態検証により、監視候補のうち **{promoted_cnt}銘柄** の市場上場・実約定データを確認したため、自動的に「② 既上場IPO・グロース実測サバイバル」へ昇格移動しました。")
-
-    st.markdown("### ① 上場予定・新規承認IPO 監視候補一覧（未上場確認済）")
-    upcoming_ipos = ipo_bundle.get("upcoming_ipos", []) if isinstance(ipo_bundle, dict) else []
-    if not upcoming_ipos:
-        st.info("現在、未上場の監視候補はすべて上場済へ昇格したか、新規承認待機中です。")
-    for idx_u, u_ipo in enumerate(upcoming_ipos, 1):
-        c_raw_u = str(u_ipo.get("code", "未定")).strip()
-        code_badge_u = f"証券コード: {c_raw_u}" if c_raw_u != "未定" else "コード未定（未上場・承認待ち）"
-        ld_disp = str(u_ipo.get("listing_date_disp", "マルチソース上場検証中"))
-        v_badge_u = str(u_ipo.get("verify_badge_text", "🔍 複数ソース検証済"))
-        st.markdown(
-            f'<div class="rank-card" style="border-left-color:#a855f7;background:linear-gradient(180deg,#160d2b 0%,#090d16 100%)!important;">'
-            f'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px;max-width:100%;overflow:hidden;">'
-            f'<span class="ipo-status-pill" style="background:rgba(16,185,129,0.24);border:1px solid #10b981;color:#6ee7b7;font-weight:900;font-family:\'JetBrains Mono\',monospace;">📅 {html.escape(ld_disp)}</span>'
-            f'<span class="pill-badge" style="background:#a855f7;color:#fff;font-weight:800;">{html.escape(str(u_ipo.get("stage_label", "上場注目企業")))}</span>'
-            f'<span class="quantum-badge">報道熱量 {int(u_ipo.get("heat_score", 60))}点</span>'
-            f'</div>'
-            f'<div style="background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);border-radius:5px;padding:4px 8px;margin-bottom:6px;font-size:10.5px;color:#7dd3fc;font-family:\'JetBrains Mono\',monospace;">{html.escape(v_badge_u)}</div>'
-            f'<div style="font-size:17.5px;font-weight:800;color:#f8fafc;">🏷️ {html.escape(str(u_ipo.get("name", "")))} <span style="font-size:12px;color:#38bdf8;font-family:\'JetBrains Mono\',monospace;">[{html.escape(code_badge_u)}]</span></div>'
-            f'<div style="font-size:11.5px;color:#cbd5e1;margin-top:4px;">🏛️ <b>上場市場:</b> {html.escape(str(u_ipo.get("market", "-")))} ｜ 🏦 <b>主幹事証券:</b> {html.escape(str(u_ipo.get("lead_underwriter", "-")))}</div>'
-            f'<div class="winrate-bar" style="margin-top:8px;text-align:left;padding:8px 10px;">'
-            f'<div><div style="font-size:9.5px;color:#fde047;">💰 想定価格 / 公開価格（仮条件）</div><div style="font-size:11.5px;font-weight:800;color:#f8fafc;">{html.escape(str(u_ipo.get("offer_info", "未公表 / 観測中")))}</div></div>'
-            f'<div><div style="font-size:9.5px;color:#38bdf8;">🗓️ ブックビルディング(BB) / 登録書類</div><div style="font-size:11.5px;font-weight:800;color:#e0f2fe;">{html.escape(str(u_ipo.get("bb_info", "スケジュール確認中")))}</div></div>'
-            f'<div><div style="font-size:9.5px;color:#c084fc;">📦 吸収金額規模・需給タイプ</div><div style="font-size:11.5px;font-weight:800;color:#f3e8ff;">{html.escape(str(u_ipo.get("absorption_scale", "-")))}</div></div>'
-            f'</div>'
-            f'<div style="background:rgba(15,23,42,0.88);border:1px solid rgba(56,189,248,0.28);border-radius:7px;padding:8px 10px;margin-top:7px;font-size:11.5px;line-height:1.65;color:#e2e8f0;">'
-            f'<b>🎯 事業内容・強み・注目ポイント（{html.escape(str(u_ipo.get("theme", "")))}）:</b><br>{html.escape(str(u_ipo.get("business_desc", "")))}'
-            f'</div>'
-            f'<div style="background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.38);border-radius:7px;padding:8px 10px;margin-top:6px;font-size:11.5px;line-height:1.65;color:#d1fae5;">'
-            f'<b>📊 初値・セカンダリー需給の見立て（クオンツ視点）:</b><br>{html.escape(str(u_ipo.get("supply_outlook", "")))}'
-            f'</div>'
-            f'<div style="background:rgba(2,6,23,0.75);border:1px solid rgba(168,85,247,0.3);border-radius:6px;padding:6px 10px;margin-top:6px;font-size:11.5px;color:#e9d5ff;">📰 <b>最新関連ニュース見出し:</b> {html.escape(str(u_ipo.get("latest_headline", "")))}</div>'
-            f'<div style="margin-top:8px;">'
-            f'<a href="{html.escape(str(u_ipo.get("jpx_ipo_url", "https://www.jpx.co.jp/listing/stocks/new/index.html")))}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#10b981;color:#6ee7b7;">🏛️ JPX/SEC公式</a>'
-            f'<a href="{html.escape(str(u_ipo.get("yahoo_url", "https://finance.yahoo.co.jp/stocks/ipo")))}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#38bdf8;color:#7dd3fc;">💹 Yahoo!ファイナンスIPO</a>'
-            f'<a href="{html.escape(str(u_ipo.get("kabutan_url", "https://kabutan.jp/")))}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn">📊 株探/EDGARリンク</a>'
-            f'</div></div>',
-            unsafe_allow_html=True
-        )
-        if re.match(r"^[1-9][0-9]{2}[0-9A-Z]$", c_raw_u):
-            st.button(f"🔵 {u_ipo['name']} ({c_raw_u}) の3階層MTF＆売買戦略を診断する", key=f"up_ipo_diag_{idx_u}_{c_raw_u}", use_container_width=True, on_click=_cb_open_ipo_diag, args=(f"{c_raw_u}.T",))
-
-    st.markdown("### ② 既上場IPO・グロース実測サバイバルTOP10（上場確認済・日米統合）")
-    survivors_ipo = ipo_bundle.get("survivors", []) if isinstance(ipo_bundle, dict) else []
-    if not survivors_ipo:
-        st.info("📡 現在既上場IPO銘柄の相場データを再取得中です。数秒後に再度お試しください。")
-    for ipo in survivors_ipo:
-        chg_col = "#10b981" if ipo["chg_pct"] >= 0 else "#ef4444"
-        lockup_badge = f'<span class="pill-badge" style="background:rgba(245,158,11,0.25);border-color:#f59e0b;color:#fde047;font-weight:900;">{html.escape(ipo.get("lockup_note", ""))}</span>' if ipo.get("lockup_alert") else ""
-        meta_note_html = f'<div style="font-size:10px;color:#6ee7b7;margin-top:3px;">{html.escape(ipo.get("ipo_meta_note", ""))}</div>' if ipo.get("ipo_meta_note") else ""
-        v_badge_s = str(ipo.get("verify_badge_text", "🔍 複数ソース検証済"))
-        t_unit = str(ipo.get("turnover_unit", "百万円"))
-        is_jp_s = str(ipo.get("full_code", "")).endswith(".T")
-        btn_lbl_1 = "📊 株探詳細" if is_jp_s else "🏛️ SEC EDGAR"
-        btn_lbl_3 = "🏛️ JPX新規上場情報" if is_jp_s else "🇺🇸 SEC提出書類検索"
-        ld_s_txt = f"{str(ipo.get('listing_date') or '実測特定済')} ({int(ipo.get('days_since_listing', 0)):,}日)"
-        st.markdown(
-            f'<div class="rank-card" style="border-left-color:#f59e0b;">'
-            f'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px;max-width:100%;overflow:hidden;">'
-            f'<span class="ipo-status-pill" style="background:rgba(16,185,129,0.24);border:1px solid #10b981;color:#6ee7b7;font-weight:900;font-family:\'JetBrains Mono\',monospace;">📅 {html.escape(ld_s_txt)}</span>'
-            f'{lockup_badge}'
-            f'</div>'
-            f'<div style="background:rgba(16,185,129,0.10);border:1px solid rgba(16,185,129,0.32);border-radius:5px;padding:4px 8px;margin-bottom:6px;font-size:10.5px;color:#6ee7b7;font-family:\'JetBrains Mono\',monospace;">{html.escape(v_badge_s)}</div>'
-            f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:4px;">'
-            f'<div><span class="pill-badge" style="background:#f59e0b;color:#0f172a;font-weight:900;">🏆 生存 第{ipo["rank"]}位</span><span class="pill-badge" style="background:rgba(250,204,21,0.2);color:#fde047;border-color:#facc15;">スコア {ipo["score"]}点</span></div>'
-            f'<div style="font-size:11px;color:#38bdf8;font-weight:700;">{html.escape(ipo["tier"])}</div>'
-            f'</div>'
-            f'<div><span style="font-size:18px;font-weight:800;color:#f8fafc;">{html.escape(ipo["name"])}</span> <span style="font-size:12px;color:#94a3b8;">({html.escape(str(ipo["code"]))} / {html.escape(ipo["market"])})</span></div>'
-            f'<div style="font-size:11px;color:#cbd5e1;margin-top:3px;">🎯 {html.escape(ipo["theme"])} ｜ 🏦 主幹事: {html.escape(str(ipo.get("lead_underwriter", "-")))} ｜ 📦 吸収規模: {html.escape(str(ipo.get("absorption_scale", "-")))}</div>'
-            f'<div class="winrate-bar" style="margin-top:8px;">'
-            f'<div><div style="font-size:9.5px;color:#94a3b8;">🏷️ 公開価格</div><div style="font-size:12px;font-weight:800;color:#e2e8f0;">{html.escape(str(ipo.get("offer_price_str", "-")))}</div></div>'
-            f'<div><div style="font-size:9.5px;color:#fde047;">🚀 初値 (公募比)</div><div style="font-size:12px;font-weight:800;color:#fde047;">{html.escape(str(ipo.get("initial_price_str", "-")))}</div></div>'
-            f'<div><div style="font-size:9.5px;color:#38bdf8;">💰 現在値 (前日比 / 初値比)</div><div style="font-size:12px;font-weight:800;">{html.escape(str(ipo["price"]))} (<span style="color:{chg_col};">{ipo["chg_pct"]:+.2f}%</span> / 初値比 <b style="color:#6ee7b7;">{html.escape(str(ipo.get("curr_vs_init_str", "-")))}</b>)</div></div>'
-            f'</div>'
-            f'<div class="trade-plan-box" style="margin-top:6px;">'
-            f'<div><div style="font-size:9.5px;color:#94a3b8;">📊 当日RVOL</div><div style="font-size:12px;font-weight:800;color:#fde047;">{ipo["rvol"]}倍</div></div>'
-            f'<div><div style="font-size:9.5px;color:#94a3b8;">📏 1ヶ月高安レンジ (高値乖離)</div><div style="font-size:11.5px;font-weight:700;">{html.escape(ipo["period_range"])} ({ipo["from_high_pct"]}%)</div></div>'
-            f'<div><div style="font-size:9.5px;color:#94a3b8;">💴 直近売買代金 / 年率Vol</div><div style="font-size:11.5px;font-weight:700;">{ipo["turnover_m_yen"]:,.1f}{html.escape(t_unit)} / {ipo["ann_vol"]}%</div></div>'
-            f'</div>{meta_note_html}'
-            f'<div style="background:rgba(2,6,23,0.75);border:1px solid rgba(245,158,11,0.28);border-radius:6px;padding:6px 10px;margin-top:6px;font-size:11.5px;color:#fef3c7;">📰 <b>最新ヘッドライン:</b> {html.escape(ipo["latest_headline"])}</div>'
-            f'<div style="margin-top:8px;"><a href="{html.escape(ipo["kabutan_url"])}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn">{btn_lbl_1}</a><a href="{html.escape(ipo["yahoo_url"])}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#38bdf8;color:#7dd3fc;">💹 Yahoo!ファイナンス</a><a href="{html.escape(ipo["jpx_ipo_url"])}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#10b981;color:#6ee7b7;">{btn_lbl_3}</a></div>'
-            f'</div>',
-            unsafe_allow_html=True
-        )
-        st.button(f"🔵 {ipo['name']} ({ipo['code']}) の実戦検証と売買戦略詳細を見る", key=f"ipo_diag_{ipo['code']}", use_container_width=True, on_click=_cb_open_ipo_diag, args=(ipo["full_code"],))
-elif sel_cat == "🏦 BVC-VPIN・CLV資金フロー":
-    for i, r in enumerate(sorted(surv, key=lambda x: x["inst_score"], reverse=True)[:10], 1): render_card(r, rank=i, kp="inst", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
-elif sel_cat == "🔥 出来高サージ＆市場注目度":
-    for i, r in enumerate(sorted(surv, key=lambda x: x["surge_attention_score"], reverse=True)[:10], 1): render_card(r, rank=i, kp="mom", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
-elif sel_cat == "📋 監視シート":
-    wl = st.session_state["watchlist"]
-    if len(wl) >= 2:
-        pf_diag = analyze_watchlist_portfolio_risk(wl)
-        if pf_diag.get("has_alert"):
-            if pf_diag.get("is_high_risk"):
-                st.markdown(
-                    f'<div class="rank-card" style="border-left-color:#ef4444;background:linear-gradient(180deg,#2a0d16 0%,#090d16 100%)!important;padding:12px 14px;">'
-                    f'<div style="font-size:13px;font-weight:900;color:#fca5a5;">🛡️ AEGIS リスク監査官：セクター集中・相関過多リスク警告（監視 {pf_diag["count"]}銘柄）</div>'
-                    f'<div style="font-size:11.5px;color:#fecdd3;margin-top:4px;line-height:1.6;">'
-                    f'・<b>直近60日平均相関係数:</b> <b style="color:#fde047;">{pf_diag["avg_corr"]:.2f}</b>（閾値 0.70） ｜ '
-                    f'<b>最大集中セクター:</b> <b style="color:#fde047;">{html.escape(pf_diag["top_genre"])} ({pf_diag["max_sector_pct"]:.1f}%)</b>（閾値 60%）<br>'
-                    f'💡 <b>分散推奨メッセージ:</b> 監視銘柄の値動きが強く連動しており、セクター急落時に同時被弾するリスクが高い状態です。ディフェンシブ大型（電力・銀行・商社）や別テーマ銘柄を組み入れて相関分散を図ってください。'
-                    f'</div></div>',
-                    unsafe_allow_html=True
-                )
-            else:
-                st.markdown(
-                    f'<div class="rank-card" style="border-left-color:#10b981;padding:10px 14px;">'
-                    f'<div style="font-size:12px;font-weight:800;color:#6ee7b7;">🛡️ AEGIS ポートフォリオ分散診断：良好（監視 {pf_diag["count"]}銘柄）</div>'
-                    f'<div style="font-size:11px;color:#d1fae5;margin-top:2px;">直近60日平均相関係数: <b>{pf_diag["avg_corr"]:.2f}</b> ｜ 最大セクター比率: <b>{html.escape(pf_diag["top_genre"])} ({pf_diag["max_sector_pct"]:.1f}%)</b> — 適切なリスク分散が維持されています。</div>'
-                    f'</div>',
-                    unsafe_allow_html=True
-                )
-    def _cb_register_top3_watchlist():
-        wl_cur_b = st.session_state["watchlist"]
-        for it in surv[:3]:
-            wl_cur_b[it["code"]] = _merge_dd_intel_into_lab_item(it, intel_map_override=shared_intel_snapshot)
-        cu_w = st.session_state.get("authenticated_user", "")
-        if cu_w:
-            save_watchlist(cu_w, wl_cur_b)
-        st.toast("⚡ 総合TOP3を監視シートへ一括登録しました")
-    st.button("⚡ 総合TOP3を一括登録", use_container_width=True, on_click=_cb_register_top3_watchlist)
-    for wc, wi in list(wl.items()): render_card(wi, kp=f"wl_{wc}", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
-elif sel_cat == "📓 トレード日誌＆AI監査":
-    st.markdown('<div class="glass-header"><div style="font-size:16px;font-weight:800;color:#f8fafc;">📓 実戦トレード日誌 ＆ クオンツ監査官（AEGIS・SENTINEL）振り返り採点</div><div style="font-size:11px;color:#94a3b8;margin-top:3px;">銘柄カードから記録したエントリープランの決済確定・損益集計・AI規律監査を実行します</div></div>', unsafe_allow_html=True)
-    cu_j = st.session_state.get("authenticated_user", "")
-    j_entries = load_trade_journal(cu_j)
-    if not j_entries:
-        st.info("まだトレード日誌に記録がありません。各銘柄カードの『📓 日誌』ボタンから登録してください。")
+    cat_idx = cats.index(st.session_state["active_category"])
+    if hasattr(st, "pills"):
+        st.pills("カテゴリ", cats, default=cats[cat_idx], selection_mode="single", label_visibility="collapsed", key="active_category_selector", on_change=_on_cat_change)
     else:
-        closed_j = [x for x in j_entries if x.get("status") == "CLOSED"]
-        def _is_entry_jp(it_j: dict) -> bool:
-            fc_val = str(it_j.get("full_code") or it_j.get("code") or "").strip().upper()
-            return (".T" in fc_val) or bool(re.match(r"^[0-9]{3}[0-9A-Z]$", fc_val))
-        closed_jp = [x for x in closed_j if _is_entry_jp(x)]
-        closed_us = [x for x in closed_j if not _is_entry_jp(x)]
-        tot_jp_pnl = sum(float(x.get("pnl_yen", 0.0)) for x in closed_jp)
-        tot_us_pnl = sum(float(x.get("pnl_yen", 0.0)) for x in closed_us)
-        win_j = sum(1 for x in closed_j if float(x.get("pnl_yen", 0.0)) > 0)
-        wr_j = round((win_j / len(closed_j)) * 100.0, 1) if closed_j else 0.0
-        us_pnl_fmt = f"{'+' if tot_us_pnl >= 0 else '-'}${abs(tot_us_pnl):,.2f}"
-        pnl_parts = []
-        if closed_jp or not closed_us:
-            pnl_parts.append(f'日本株 <b style="color:{"#10b981" if tot_jp_pnl>=0 else "#ef4444"};">{tot_jp_pnl:+,.0f}円</b>')
-        if closed_us or not closed_jp:
-            pnl_parts.append(f'米国株 <b style="color:{"#10b981" if tot_us_pnl>=0 else "#ef4444"};">{us_pnl_fmt}</b>')
-        pnl_summary_html = " ｜ ".join(pnl_parts)
-        st.markdown(f'<div class="forward-verify-bar" style="margin-bottom:10px;"><span>📊 <b>日誌通算成績:</b> 全{len(j_entries)}件（決済済 {len(closed_j)}件 / 保有中 {len(j_entries)-len(closed_j)}件）</span><span>勝率: <b style="color:#fde047;">{wr_j:.1f}%</b> ｜ 確定純損益: {pnl_summary_html}</span></div>', unsafe_allow_html=True)
+        st.radio("カテゴリ", cats, index=cat_idx, horizontal=True, label_visibility="collapsed", key="active_category_selector", on_change=_on_cat_change)
 
-        for idx_j, je in enumerate(j_entries):
-            jid = je.get("id", str(idx_j))
-            fc_j = str(je.get("full_code") or je.get("code") or "").strip().upper()
-            is_jp_j = _is_entry_jp(je)
-            ep_j = float(je.get("entry_price", 0.0))
-            tp_j = float(je.get("tp_price", 0.0))
-            sl_j = float(je.get("sl_price", 0.0))
-            sh_j = int(je.get("shares", 100))
-            side_j = je.get("side", "LONG")
-            st_j = je.get("status", "OPEN")
-            pnl_v_j = float(je.get("pnl_yen", 0.0))
-            pnl_amt_disp = f"{pnl_v_j:+,.0f}円" if is_jp_j else f"{'+' if pnl_v_j >= 0 else '-'}${abs(pnl_v_j):,.2f}"
-            border_c = "#38bdf8" if st_j == "OPEN" else ("#10b981" if pnl_v_j >= 0 else "#ef4444")
-            status_badge = '<span class="pill-badge" style="background:rgba(56,189,248,0.22);border-color:#38bdf8;color:#7dd3fc;font-weight:800;">⏳ 保有中 (OPEN)</span>' if st_j == "OPEN" else f'<span class="pill-badge" style="background:{"rgba(16,185,129,0.22)" if pnl_v_j>=0 else "rgba(239,68,68,0.22)"};border-color:{border_c};color:#f8fafc;font-weight:800;">✅ 決済済 ({float(je.get("pnl_pct",0)):+.2f}% / {pnl_amt_disp})</span>'
+    sel_cat, surv = st.session_state.get("active_category"), cut_stocks(sorted(all_res, key=_top5_eligibility_key, reverse=True), survival_cut_pct)
 
+    if sel_cat == "🏆 総合TOP5":
+        top5_sorted = sorted(surv, key=_top5_eligibility_key, reverse=True)[:5]
+        for i, r in enumerate(top5_sorted, 1): render_card(r, rank=i, kp="top5", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+    elif sel_cat == "⚛️ ボラティリティ突破TOP10":
+        for i, r in enumerate(sorted(surv, key=lambda x: x["q_score"], reverse=True)[:10], 1): render_card(r, rank=i, kp="qtop", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+    elif sel_cat == "🏛️ 5分足需給ミクロTOP10":
+        for i, r in enumerate(sorted(surv, key=lambda x: x["ms_score"], reverse=True)[:10], 1): render_card(r, rank=i, kp="mstop", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+    elif sel_cat == "🚨 重大ニュース＆連動株":
+        render_news_category_list()
+    elif sel_cat == "🎟️ 直近IPO・グロース実測分析":
+        st.markdown('<div class="glass-header"><div style="font-size:16px;font-weight:800;color:#f8fafc;">🎟️ 2階建てIPO・グロース市場 マルチソース実測サバイバルターミナル</div><div style="font-size:11px;color:#94a3b8;margin-top:3px;">① 未上場・新規承認IPO監視候補 ＋ ② 既上場IPO・グロース実測サバイバルTOP10（取引所一次情報・実約定データ・金融ポータル・日英報道4系統クロス検証自動振り分け）</div><div style="margin-top:8px;"><a href="https://www.jpx.co.jp/listing/stocks/new/index.html" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#38bdf8;color:#7dd3fc;">🏛️ 日本取引所グループ(JPX) 新規上場会社情報</a><a href="https://www.sec.gov/edgar/searchedgar/companysearch" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#a855f7;color:#e9d5ff;">🇺🇸 SEC EDGAR (S-1 / 424B4検索)</a></div></div>', unsafe_allow_html=True)
+        with st.spinner("📡 取引所一次情報(JPX/SEC)・実市場データ・金融ポータル・日英報道の4系統クロス検証を実行中..."): ipo_bundle = fetch_real_ipo_growth_analysis()
+
+        promoted_cnt = int(ipo_bundle.get("promoted_count", 0)) if isinstance(ipo_bundle, dict) else 0
+        if promoted_cnt > 0:
+            st.info(f"⚡ マルチソース実態検証により、監視候補のうち **{promoted_cnt}銘柄** の市場上場・実約定データを確認したため、自動的に「② 既上場IPO・グロース実測サバイバル」へ昇格移動しました。")
+
+        st.markdown("### ① 上場予定・新規承認IPO 監視候補一覧（未上場確認済）")
+        upcoming_ipos = ipo_bundle.get("upcoming_ipos", []) if isinstance(ipo_bundle, dict) else []
+        if not upcoming_ipos:
+            st.info("現在、未上場の監視候補はすべて上場済へ昇格したか、新規承認待機中です。")
+        for idx_u, u_ipo in enumerate(upcoming_ipos, 1):
+            c_raw_u = str(u_ipo.get("code", "未定")).strip()
+            code_badge_u = f"証券コード: {c_raw_u}" if c_raw_u != "未定" else "コード未定（未上場・承認待ち）"
+            ld_disp = str(u_ipo.get("listing_date_disp", "マルチソース上場検証中"))
+            v_badge_u = str(u_ipo.get("verify_badge_text", "🔍 複数ソース検証済"))
             st.markdown(
-                f'<div class="rank-card" style="border-left-color:{border_c};margin-bottom:10px;">'
-                f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">'
-                f'<div><b>{html.escape(je.get("name",""))} [{html.escape(je.get("code",""))}]</b> <span style="font-size:11px;color:#94a3b8;">({html.escape(je.get("style",""))} / {side_j} / {sh_j:,}株)</span></div>'
-                f'<div>{status_badge}</div></div>'
-                f'<div style="font-size:11px;color:#cbd5e1;margin-top:4px;">記録日時: {html.escape(str(je.get("created_at","")))} ｜ 約定値: <b>{fmt_px(ep_j, is_jp_j, fc_j)}</b> ｜ 計画TP: <b style="color:#10b981;">{fmt_px(tp_j, is_jp_j, fc_j)}</b> ｜ 計画SL: <b style="color:#f87171;">{fmt_px(sl_j, is_jp_j, fc_j)}</b></div>'
+                f'<div class="rank-card" style="border-left-color:#a855f7;background:linear-gradient(180deg,#160d2b 0%,#090d16 100%)!important;">'
+                f'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px;max-width:100%;overflow:hidden;">'
+                f'<span class="ipo-status-pill" style="background:rgba(16,185,129,0.24);border:1px solid #10b981;color:#6ee7b7;font-weight:900;font-family:\'JetBrains Mono\',monospace;">📅 {html.escape(ld_disp)}</span>'
+                f'<span class="pill-badge" style="background:#a855f7;color:#fff;font-weight:800;">{html.escape(str(u_ipo.get("stage_label", "上場注目企業")))}</span>'
+                f'<span class="quantum-badge">報道熱量 {int(u_ipo.get("heat_score", 60))}点</span>'
+                f'</div>'
+                f'<div style="background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);border-radius:5px;padding:4px 8px;margin-bottom:6px;font-size:10.5px;color:#7dd3fc;font-family:\'JetBrains Mono\',monospace;">{html.escape(v_badge_u)}</div>'
+                f'<div style="font-size:17.5px;font-weight:800;color:#f8fafc;">🏷️ {html.escape(str(u_ipo.get("name", "")))} <span style="font-size:12px;color:#38bdf8;font-family:\'JetBrains Mono\',monospace;">[{html.escape(code_badge_u)}]</span></div>'
+                f'<div style="font-size:11.5px;color:#cbd5e1;margin-top:4px;">🏛️ <b>上場市場:</b> {html.escape(str(u_ipo.get("market", "-")))} ｜ 🏦 <b>主幹事証券:</b> {html.escape(str(u_ipo.get("lead_underwriter", "-")))}</div>'
+                f'<div class="winrate-bar" style="margin-top:8px;text-align:left;padding:8px 10px;">'
+                f'<div><div style="font-size:9.5px;color:#fde047;">💰 想定価格 / 公開価格（仮条件）</div><div style="font-size:11.5px;font-weight:800;color:#f8fafc;">{html.escape(str(u_ipo.get("offer_info", "未公表 / 観測中")))}</div></div>'
+                f'<div><div style="font-size:9.5px;color:#38bdf8;">🗓️ ブックビルディング(BB) / 登録書類</div><div style="font-size:11.5px;font-weight:800;color:#e0f2fe;">{html.escape(str(u_ipo.get("bb_info", "スケジュール確認中")))}</div></div>'
+                f'<div><div style="font-size:9.5px;color:#c084fc;">📦 吸収金額規模・需給タイプ</div><div style="font-size:11.5px;font-weight:800;color:#f3e8ff;">{html.escape(str(u_ipo.get("absorption_scale", "-")))}</div></div>'
+                f'</div>'
+                f'<div style="background:rgba(15,23,42,0.88);border:1px solid rgba(56,189,248,0.28);border-radius:7px;padding:8px 10px;margin-top:7px;font-size:11.5px;line-height:1.65;color:#e2e8f0;">'
+                f'<b>🎯 事業内容・強み・注目ポイント（{html.escape(str(u_ipo.get("theme", "")))}）:</b><br>{html.escape(str(u_ipo.get("business_desc", "")))}'
+                f'</div>'
+                f'<div style="background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.38);border-radius:7px;padding:8px 10px;margin-top:6px;font-size:11.5px;line-height:1.65;color:#d1fae5;">'
+                f'<b>📊 初値・セカンダリー需給の見立て（クオンツ視点）:</b><br>{html.escape(str(u_ipo.get("supply_outlook", "")))}'
+                f'</div>'
+                f'<div style="background:rgba(2,6,23,0.75);border:1px solid rgba(168,85,247,0.3);border-radius:6px;padding:6px 10px;margin-top:6px;font-size:11.5px;color:#e9d5ff;">📰 <b>最新関連ニュース見出し:</b> {html.escape(str(u_ipo.get("latest_headline", "")))}</div>'
+                f'<div style="margin-top:8px;">'
+                f'<a href="{html.escape(str(u_ipo.get("jpx_ipo_url", "https://www.jpx.co.jp/listing/stocks/new/index.html")))}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#10b981;color:#6ee7b7;">🏛️ JPX/SEC公式</a>'
+                f'<a href="{html.escape(str(u_ipo.get("yahoo_url", "https://finance.yahoo.co.jp/stocks/ipo")))}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#38bdf8;color:#7dd3fc;">💹 Yahoo!ファイナンスIPO</a>'
+                f'<a href="{html.escape(str(u_ipo.get("kabutan_url", "https://kabutan.jp/")))}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn">📊 株探/EDGARリンク</a>'
+                f'</div></div>',
+                unsafe_allow_html=True
+            )
+            if re.match(r"^[1-9][0-9]{2}[0-9A-Z]$", c_raw_u):
+                st.button(f"🔵 {u_ipo['name']} ({c_raw_u}) の3階層MTF＆売買戦略を診断する", key=f"up_ipo_diag_{idx_u}_{c_raw_u}", use_container_width=True, on_click=_cb_open_ipo_diag, args=(f"{c_raw_u}.T",))
+
+        st.markdown("### ② 既上場IPO・グロース実測サバイバルTOP10（上場確認済・日米統合）")
+        survivors_ipo = ipo_bundle.get("survivors", []) if isinstance(ipo_bundle, dict) else []
+        if not survivors_ipo:
+            st.info("📡 現在既上場IPO銘柄の相場データを再取得中です。数秒後に再度お試しください。")
+        for ipo in survivors_ipo:
+            chg_col = "#10b981" if ipo["chg_pct"] >= 0 else "#ef4444"
+            lockup_badge = f'<span class="pill-badge" style="background:rgba(245,158,11,0.25);border-color:#f59e0b;color:#fde047;font-weight:900;">{html.escape(ipo.get("lockup_note", ""))}</span>' if ipo.get("lockup_alert") else ""
+            meta_note_html = f'<div style="font-size:10px;color:#6ee7b7;margin-top:3px;">{html.escape(ipo.get("ipo_meta_note", ""))}</div>' if ipo.get("ipo_meta_note") else ""
+            v_badge_s = str(ipo.get("verify_badge_text", "🔍 複数ソース検証済"))
+            t_unit = str(ipo.get("turnover_unit", "百万円"))
+            is_jp_s = str(ipo.get("full_code", "")).endswith(".T")
+            btn_lbl_1 = "📊 株探詳細" if is_jp_s else "🏛️ SEC EDGAR"
+            btn_lbl_3 = "🏛️ JPX新規上場情報" if is_jp_s else "🇺🇸 SEC提出書類検索"
+            ld_s_txt = f"{str(ipo.get('listing_date') or '実測特定済')} ({int(ipo.get('days_since_listing', 0)):,}日)"
+            st.markdown(
+                f'<div class="rank-card" style="border-left-color:#f59e0b;">'
+                f'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px;max-width:100%;overflow:hidden;">'
+                f'<span class="ipo-status-pill" style="background:rgba(16,185,129,0.24);border:1px solid #10b981;color:#6ee7b7;font-weight:900;font-family:\'JetBrains Mono\',monospace;">📅 {html.escape(ld_s_txt)}</span>'
+                f'{lockup_badge}'
+                f'</div>'
+                f'<div style="background:rgba(16,185,129,0.10);border:1px solid rgba(16,185,129,0.32);border-radius:5px;padding:4px 8px;margin-bottom:6px;font-size:10.5px;color:#6ee7b7;font-family:\'JetBrains Mono\',monospace;">{html.escape(v_badge_s)}</div>'
+                f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:4px;">'
+                f'<div><span class="pill-badge" style="background:#f59e0b;color:#0f172a;font-weight:900;">🏆 生存 第{ipo["rank"]}位</span><span class="pill-badge" style="background:rgba(250,204,21,0.2);color:#fde047;border-color:#facc15;">スコア {ipo["score"]}点</span></div>'
+                f'<div style="font-size:11px;color:#38bdf8;font-weight:700;">{html.escape(ipo["tier"])}</div>'
+                f'</div>'
+                f'<div><span style="font-size:18px;font-weight:800;color:#f8fafc;">{html.escape(ipo["name"])}</span> <span style="font-size:12px;color:#94a3b8;">({html.escape(str(ipo["code"]))} / {html.escape(ipo["market"])})</span></div>'
+                f'<div style="font-size:11px;color:#cbd5e1;margin-top:3px;">🎯 {html.escape(ipo["theme"])} ｜ 🏦 主幹事: {html.escape(str(ipo.get("lead_underwriter", "-")))} ｜ 📦 吸収規模: {html.escape(str(ipo.get("absorption_scale", "-")))}</div>'
+                f'<div class="winrate-bar" style="margin-top:8px;">'
+                f'<div><div style="font-size:9.5px;color:#94a3b8;">🏷️ 公開価格</div><div style="font-size:12px;font-weight:800;color:#e2e8f0;">{html.escape(str(ipo.get("offer_price_str", "-")))}</div></div>'
+                f'<div><div style="font-size:9.5px;color:#fde047;">🚀 初値 (公募比)</div><div style="font-size:12px;font-weight:800;color:#fde047;">{html.escape(str(ipo.get("initial_price_str", "-")))}</div></div>'
+                f'<div><div style="font-size:9.5px;color:#38bdf8;">💰 現在値 (前日比 / 初値比)</div><div style="font-size:12px;font-weight:800;">{html.escape(str(ipo["price"]))} (<span style="color:{chg_col};">{ipo["chg_pct"]:+.2f}%</span> / 初値比 <b style="color:#6ee7b7;">{html.escape(str(ipo.get("curr_vs_init_str", "-")))}</b>)</div></div>'
+                f'</div>'
+                f'<div class="trade-plan-box" style="margin-top:6px;">'
+                f'<div><div style="font-size:9.5px;color:#94a3b8;">📊 当日RVOL</div><div style="font-size:12px;font-weight:800;color:#fde047;">{ipo["rvol"]}倍</div></div>'
+                f'<div><div style="font-size:9.5px;color:#94a3b8;">📏 1ヶ月高安レンジ (高値乖離)</div><div style="font-size:11.5px;font-weight:700;">{html.escape(ipo["period_range"])} ({ipo["from_high_pct"]}%)</div></div>'
+                f'<div><div style="font-size:9.5px;color:#94a3b8;">💴 直近売買代金 / 年率Vol</div><div style="font-size:11.5px;font-weight:700;">{ipo["turnover_m_yen"]:,.1f}{html.escape(t_unit)} / {ipo["ann_vol"]}%</div></div>'
+                f'</div>{meta_note_html}'
+                f'<div style="background:rgba(2,6,23,0.75);border:1px solid rgba(245,158,11,0.28);border-radius:6px;padding:6px 10px;margin-top:6px;font-size:11.5px;color:#fef3c7;">📰 <b>最新ヘッドライン:</b> {html.escape(ipo["latest_headline"])}</div>'
+                f'<div style="margin-top:8px;"><a href="{html.escape(ipo["kabutan_url"])}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn">{btn_lbl_1}</a><a href="{html.escape(ipo["yahoo_url"])}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#38bdf8;color:#7dd3fc;">💹 Yahoo!ファイナンス</a><a href="{html.escape(ipo["jpx_ipo_url"])}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#10b981;color:#6ee7b7;">{btn_lbl_3}</a></div>'
                 f'</div>',
                 unsafe_allow_html=True
             )
-            if st_j == "OPEN":
-                jc_a, jc_b, jc_c = st.columns([2.2, 1.3, 1.0])
-                exit_in = jc_a.number_input("決済価格", min_value=0.01, value=max(0.01, ep_j), step=1.0 if is_jp_j else 0.1, key=f"j_exit_px_{jid}", label_visibility="collapsed")
-                if jc_b.button("💰 決済確定＆AI監査", key=f"j_close_{jid}", use_container_width=True, type="primary"):
-                    pnl_rate = ((exit_in - ep_j) / max(ep_j, 1e-4)) if side_j == "LONG" else ((ep_j - exit_in) / max(ep_j, 1e-4))
-                    je["exit_price"] = float(exit_in)
-                    je["closed_at"] = now_jst().strftime("%Y-%m-%d %H:%M")
-                    je["status"] = "CLOSED"
-                    je["pnl_pct"] = round(pnl_rate * 100.0, 2)
-                    je["pnl_yen"] = round(ep_j * sh_j * pnl_rate, 2)
-                    with st.spinner("🛡️ AEGIS＆SENTINELがトレード規律を監査中..."):
-                        je["ai_feedback"] = evaluate_journal_trade_audit(je, all_res)
-                    j_entries[idx_j] = je
-                    save_trade_journal(cu_j, j_entries)
-                    st.rerun()
-                if jc_c.button("🗑️ 削除", key=f"j_del_{jid}", use_container_width=True):
-                    del j_entries[idx_j]
-                    save_trade_journal(cu_j, j_entries)
-                    st.rerun()
-            else:
-                fb_txt = str(je.get("ai_feedback", ""))
-                if fb_txt:
-                    st.markdown(f'<div class="beginner-action-box" style="margin-top:-4px;margin-bottom:12px;">{html.escape(fb_txt).replace(chr(10), "<br>")}</div>', unsafe_allow_html=True)
-                jb1, jb2 = st.columns([3, 1])
-                if jb1.button("🔄 AI監査を再実行", key=f"j_reaudit_{jid}", use_container_width=True):
-                    with st.spinner("🛡️ クオンツ監査官が再採点中..."):
-                        je["ai_feedback"] = evaluate_journal_trade_audit(je, all_res)
-                    j_entries[idx_j] = je
-                    save_trade_journal(cu_j, j_entries)
-                    st.rerun()
-                if jb2.button("🗑️ 削除", key=f"j_del_c_{jid}", use_container_width=True):
-                    del j_entries[idx_j]
-                    save_trade_journal(cu_j, j_entries)
-                    st.rerun()
-elif sel_cat.startswith("📂 "):
-    for i, r in enumerate(cut_stocks(g_res.get(sel_cat.replace("📂 ", ""), []), survival_cut_pct), 1): render_card(r, rank=i, kp=f"g_{sel_cat}", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+            st.button(f"🔵 {ipo['name']} ({ipo['code']}) の実戦検証と売買戦略詳細を見る", key=f"ipo_diag_{ipo['code']}", use_container_width=True, on_click=_cb_open_ipo_diag, args=(ipo["full_code"],))
+    elif sel_cat == "🏦 BVC-VPIN・CLV資金フロー":
+        for i, r in enumerate(sorted(surv, key=lambda x: x["inst_score"], reverse=True)[:10], 1): render_card(r, rank=i, kp="inst", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+    elif sel_cat == "🔥 出来高サージ＆市場注目度":
+        for i, r in enumerate(sorted(surv, key=lambda x: x["surge_attention_score"], reverse=True)[:10], 1): render_card(r, rank=i, kp="mom", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+    elif sel_cat == "📋 監視シート":
+        wl = st.session_state["watchlist"]
+        if len(wl) >= 2:
+            pf_diag = analyze_watchlist_portfolio_risk(wl)
+            if pf_diag.get("has_alert"):
+                if pf_diag.get("is_high_risk"):
+                    st.markdown(
+                        f'<div class="rank-card" style="border-left-color:#ef4444;background:linear-gradient(180deg,#2a0d16 0%,#090d16 100%)!important;padding:12px 14px;">'
+                        f'<div style="font-size:13px;font-weight:900;color:#fca5a5;">🛡️ AEGIS リスク監査官：セクター集中・相関過多リスク警告（監視 {pf_diag["count"]}銘柄）</div>'
+                        f'<div style="font-size:11.5px;color:#fecdd3;margin-top:4px;line-height:1.6;">'
+                        f'・<b>直近60日平均相関係数:</b> <b style="color:#fde047;">{pf_diag["avg_corr"]:.2f}</b>（閾値 0.70） ｜ '
+                        f'<b>最大集中セクター:</b> <b style="color:#fde047;">{html.escape(pf_diag["top_genre"])} ({pf_diag["max_sector_pct"]:.1f}%)</b>（閾値 60%）<br>'
+                        f'💡 <b>分散推奨メッセージ:</b> 監視銘柄の値動きが強く連動しており、セクター急落時に同時被弾するリスクが高い状態です。ディフェンシブ大型（電力・銀行・商社）や別テーマ銘柄を組み入れて相関分散を図ってください。'
+                        f'</div></div>',
+                        unsafe_allow_html=True
+                    )
+                else:
+                    st.markdown(
+                        f'<div class="rank-card" style="border-left-color:#10b981;padding:10px 14px;">'
+                        f'<div style="font-size:12px;font-weight:800;color:#6ee7b7;">🛡️ AEGIS ポートフォリオ分散診断：良好（監視 {pf_diag["count"]}銘柄）</div>'
+                        f'<div style="font-size:11px;color:#d1fae5;margin-top:2px;">直近60日平均相関係数: <b>{pf_diag["avg_corr"]:.2f}</b> ｜ 最大セクター比率: <b>{html.escape(pf_diag["top_genre"])} ({pf_diag["max_sector_pct"]:.1f}%)</b> — 適切なリスク分散が維持されています。</div>'
+                        f'</div>',
+                        unsafe_allow_html=True
+                    )
+        def _cb_register_top3_watchlist():
+            wl_cur_b = st.session_state["watchlist"]
+            for it in surv[:3]:
+                wl_cur_b[it["code"]] = _merge_dd_intel_into_lab_item(it, intel_map_override=shared_intel_snapshot)
+            if cu:
+                save_watchlist(cu, wl_cur_b)
+            st.toast("⚡ 総合TOP3を監視シートへ一括登録しました")
+        st.button("⚡ 総合TOP3を一括登録", use_container_width=True, on_click=_cb_register_top3_watchlist)
+        for wc, wi in list(wl.items()): render_card(wi, kp=f"wl_{wc}", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+    elif sel_cat == "📓 トレード日誌＆AI監査":
+        st.markdown('<div class="glass-header"><div style="font-size:16px;font-weight:800;color:#f8fafc;">📓 実戦トレード日誌 ＆ クオンツ監査官（AEGIS・SENTINEL）振り返り採点</div><div style="font-size:11px;color:#94a3b8;margin-top:3px;">銘柄カードから記録したエントリープランの決済確定・損益集計・AI規律監査を実行します</div></div>', unsafe_allow_html=True)
+        j_entries = load_trade_journal(cu)
+        if not j_entries:
+            st.info("まだトレード日誌に記録がありません。各銘柄カードの『📓 日誌』ボタンから登録してください。")
+        else:
+            closed_j = [x for x in j_entries if x.get("status") == "CLOSED"]
+            def _is_entry_jp(it_j: dict) -> bool:
+                fc_val = str(it_j.get("full_code") or it_j.get("code") or "").strip().upper()
+                return (".T" in fc_val) or bool(re.match(r"^[0-9]{3}[0-9A-Z]$", fc_val))
+            closed_jp = [x for x in closed_j if _is_entry_jp(x)]
+            closed_us = [x for x in closed_j if not _is_entry_jp(x)]
+            tot_jp_pnl = sum(float(x.get("pnl_yen", 0.0)) for x in closed_jp)
+            tot_us_pnl = sum(float(x.get("pnl_yen", 0.0)) for x in closed_us)
+            win_j = sum(1 for x in closed_j if float(x.get("pnl_yen", 0.0)) > 0)
+            wr_j = round((win_j / len(closed_j)) * 100.0, 1) if closed_j else 0.0
+            us_pnl_fmt = f"{'+' if tot_us_pnl >= 0 else '-'}${abs(tot_us_pnl):,.2f}"
+            pnl_parts = []
+            if closed_jp or not closed_us:
+                pnl_parts.append(f'日本株 <b style="color:{"#10b981" if tot_jp_pnl>=0 else "#ef4444"};">{tot_jp_pnl:+,.0f}円</b>')
+            if closed_us or not closed_jp:
+                pnl_parts.append(f'米国株 <b style="color:{"#10b981" if tot_us_pnl>=0 else "#ef4444"};">{us_pnl_fmt}</b>')
+            pnl_summary_html = " ｜ ".join(pnl_parts)
+            st.markdown(f'<div class="forward-verify-bar" style="margin-bottom:10px;"><span>📊 <b>日誌通算成績:</b> 全{len(j_entries)}件（決済済 {len(closed_j)}件 / 保有中 {len(j_entries)-len(closed_j)}件）</span><span>勝率: <b style="color:#fde047;">{wr_j:.1f}%</b> ｜ 確定純損益: {pnl_summary_html}</span></div>', unsafe_allow_html=True)
+
+            for idx_j, je in enumerate(j_entries):
+                jid = je.get("id", str(idx_j))
+                fc_j = str(je.get("full_code") or je.get("code") or "").strip().upper()
+                is_jp_j = _is_entry_jp(je)
+                ep_j = float(je.get("entry_price", 0.0))
+                tp_j = float(je.get("tp_price", 0.0))
+                sl_j = float(je.get("sl_price", 0.0))
+                sh_j = int(je.get("shares", 100))
+                side_j = je.get("side", "LONG")
+                st_j = je.get("status", "OPEN")
+                pnl_v_j = float(je.get("pnl_yen", 0.0))
+                pnl_amt_disp = f"{pnl_v_j:+,.0f}円" if is_jp_j else f"{'+' if pnl_v_j >= 0 else '-'}${abs(pnl_v_j):,.2f}"
+                border_c = "#38bdf8" if st_j == "OPEN" else ("#10b981" if pnl_v_j >= 0 else "#ef4444")
+                status_badge = '<span class="pill-badge" style="background:rgba(56,189,248,0.22);border-color:#38bdf8;color:#7dd3fc;font-weight:800;">⏳ 保有中 (OPEN)</span>' if st_j == "OPEN" else f'<span class="pill-badge" style="background:{"rgba(16,185,129,0.22)" if pnl_v_j>=0 else "rgba(239,68,68,0.22)"};border-color:{border_c};color:#f8fafc;font-weight:800;">✅ 決済済 ({float(je.get("pnl_pct",0)):+.2f}% / {pnl_amt_disp})</span>'
+
+                st.markdown(
+                    f'<div class="rank-card" style="border-left-color:{border_c};margin-bottom:10px;">'
+                    f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;">'
+                    f'<div><b>{html.escape(je.get("name",""))} [{html.escape(je.get("code",""))}]</b> <span style="font-size:11px;color:#94a3b8;">({html.escape(je.get("style",""))} / {side_j} / {sh_j:,}株)</span></div>'
+                    f'<div>{status_badge}</div></div>'
+                    f'<div style="font-size:11px;color:#cbd5e1;margin-top:4px;">記録日時: {html.escape(str(je.get("created_at","")))} ｜ 約定値: <b>{fmt_px(ep_j, is_jp_j, fc_j)}</b> ｜ 計画TP: <b style="color:#10b981;">{fmt_px(tp_j, is_jp_j, fc_j)}</b> ｜ 計画SL: <b style="color:#f87171;">{fmt_px(sl_j, is_jp_j, fc_j)}</b></div>'
+                    f'</div>',
+                    unsafe_allow_html=True
+                )
+                if st_j == "OPEN":
+                    jc_a, jc_b, jc_c = st.columns([2.2, 1.3, 1.0])
+                    exit_in = jc_a.number_input("決済価格", min_value=0.01, value=max(0.01, ep_j), step=1.0 if is_jp_j else 0.1, key=f"j_exit_px_{jid}", label_visibility="collapsed")
+                    if jc_b.button("💰 決済確定＆AI監査", key=f"j_close_{jid}", use_container_width=True, type="primary"):
+                        pnl_rate = ((exit_in - ep_j) / max(ep_j, 1e-4)) if side_j == "LONG" else ((ep_j - exit_in) / max(ep_j, 1e-4))
+                        je["exit_price"] = float(exit_in)
+                        je["closed_at"] = now_jst().strftime("%Y-%m-%d %H:%M")
+                        je["status"] = "CLOSED"
+                        je["pnl_pct"] = round(pnl_rate * 100.0, 2)
+                        je["pnl_yen"] = round(ep_j * sh_j * pnl_rate, 2)
+                        with st.spinner("🛡️ AEGIS＆SENTINELがトレード規律を監査中..."):
+                            je["ai_feedback"] = evaluate_journal_trade_audit(je, all_res)
+                        j_entries[idx_j] = je
+                        save_trade_journal(cu, j_entries)
+                        st.rerun()
+                    if jc_c.button("🗑️ 削除", key=f"j_del_{jid}", use_container_width=True):
+                        del j_entries[idx_j]
+                        save_trade_journal(cu, j_entries)
+                        st.rerun()
+                else:
+                    fb_txt = str(je.get("ai_feedback", ""))
+                    if fb_txt:
+                        st.markdown(f'<div class="beginner-action-box" style="margin-top:-4px;margin-bottom:12px;">{html.escape(fb_txt).replace(chr(10), "<br>")}</div>', unsafe_allow_html=True)
+                    jb1, jb2 = st.columns([3, 1])
+                    if jb1.button("🔄 AI監査を再実行", key=f"j_reaudit_{jid}", use_container_width=True):
+                        with st.spinner("🛡️ クオンツ監査官が再採点中..."):
+                            je["ai_feedback"] = evaluate_journal_trade_audit(je, all_res)
+                        j_entries[idx_j] = je
+                        save_trade_journal(cu, j_entries)
+                        st.rerun()
+                    if jb2.button("🗑️ 削除", key=f"j_del_c_{jid}", use_container_width=True):
+                        del j_entries[idx_j]
+                        save_trade_journal(cu, j_entries)
+                        st.rerun()
+    elif sel_cat.startswith("📂 "):
+        for i, r in enumerate(cut_stocks(g_res.get(sel_cat.replace("📂 ", ""), []), survival_cut_pct), 1): render_card(r, rank=i, kp=f"g_{sel_cat}", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+
+    if st.session_state.get("focused_stock_item") or st.session_state.get("custom_search_code") or st.session_state.get("navigation_page") != "TOP":
+        _app_rerun()
+
+if hasattr(st, "fragment"):
+    render_category_hub = st.fragment(_render_category_hub_impl)
+else:
+    render_category_hub = _render_category_hub_impl
+
+render_category_hub(all_res, g_res, survival_cut_pct, investment_style, shared_intel_snapshot, news_by_code_snapshot, cu)
 
 st.markdown('<div class="disclaimer-banner"><b>⚖️ 重要免責事項・法的表示</b><br>本システム「YAMASHISHI LAB」が提供するすべての指標（ボラティリティ突破指数・WKB統計近似モデル、5分足60日OHLCV需給ミクロ構造近似、日足2年中期トレンド・MAパーフェクトオーダー・MACD・52週位置・日足ATR14・価格帯別出来高Volume Profile(LVN上値真空/HVNしこり壁)・対ベンチマークRSα・30分イントラデイRS先行度、過去10年週足大局アルゴリズム・10年POC価格帯別出来高解析、BVC-VPIN・Kyle-λ統計近似、WRVヒゲ拒絶ベクトル、OR15分初動レンジ判定・時間帯補正RVOL・3階層MTF5条件執行品質ゲート、VWAP±1σ/2σ動的バンド過熱判定・PDH/PDL前日高値安値・機関オーダーブロック(OB)支持帯検出・東証値幅制限(ストップ高/ストップ安)自動キャップ、決算跨ぎリスク遮断ゲート、監視ポートフォリオ相関＆セクター集中リスク診断、5大セクター資金ローテーション・ヒートマップ、当日実測寄付きギャップ／理論寄付き試算値、期待度パーセンテージ、LAB×DEEP DIVE双方向統合予測・同期判定、リークフリー検証統計(勝率/PF/SQN/平均R/最大DD/エクイティカーブ/時間帯別勝率)、スマホ即発注用OCOオーダーチケットBOX、Geminiクオンツ監査合議ログ、トレード日誌AI監査、および買い・空売り双方の売買プラン）は、過去の5分足・日足・週足四本値および出来高(OHLCV)データと数理アルゴリズムに基づく研究シミュレーション・情報提供を目的としたものであり、実際の板情報（Tick）やPTS実勢値に基づくものではなく、特定の有価証券の売買推奨や投資助言（投資助言・代理業等）を行うものではありません。株式投資（特に信用取引・空売り）には元本割れや元本超過損・市場変動のリスクが伴います。最終的な投資判断および資金配分は、必ず利用者ご自身の自己責任にて行っていただけますようお願い申し上げます。</div>', unsafe_allow_html=True)
 # === PART 5/5 END ===
