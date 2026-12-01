@@ -2519,7 +2519,8 @@ def _render_price_ladder(curr_px: float, is_jp: bool, ref_lv: dict, traj: dict, 
     if curr_px <= 0:
         return
     cands = []
-    la = traj.get# === PART 3 / 5 ===
+    la = traj.get
+# === PART 3 / 5 ===
 # =========================================================================
 # 4. マーケット・ニュース・株主・1分足データ取得（Static層並列化 / Live層分離）
 # =========================================================================
