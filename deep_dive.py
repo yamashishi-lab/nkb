@@ -1791,8 +1791,6 @@ def _render_echarts(
       var osOrientationLocked=false;
       var wakeLockSentinel=null;
       var fsVerifyTimer=null;
-      var lastFsTargetW=0;
-      var lastFsTargetH=0;
       var el=document.getElementById('c'),wrap=document.getElementById('wrap'),btn=document.getElementById('fs-btn');
       var chart=echarts.init(el,'dark',{{renderer:'canvas',devicePixelRatio:Math.min(window.devicePixelRatio||2,3)}}),opt={opt_json};
       opt.animationDuration=220;opt.animationDurationUpdate=180;opt.animationEasing='cubicOut';
@@ -1841,6 +1839,24 @@ def _render_echarts(
         }}
         return {{w: Math.round(w), h: Math.round(h)}};
       }}
+      function computeFsTargetDims(topH){{
+        var sb=getFullscreenBox(),w=sb.w,h=sb.h;
+        var longSide=Math.max(w,h),shortSide=Math.min(w,h);
+        var scrLong=Math.max(window.screen.width||0,window.screen.height||0);
+        var scrShort=Math.min(window.screen.width||sb.w,window.screen.height||sb.h);
+        if(scrLong>0 && longSide < scrLong*0.72){{
+          longSide=Math.max(longSide,scrLong);
+          shortSide=scrShort>0?scrShort:shortSide;
+        }}
+        return {{
+          w:w,
+          h:h,
+          longSide:longSide,
+          shortSide:shortSide,
+          targetW:longSide,
+          targetH:Math.max(shortSide-topH,120)
+        }};
+      }}
       function setParentIframeFS(enable){{
         try{{
           if(enable && isNativeFullscreen()) return;
@@ -1872,33 +1888,38 @@ def _render_echarts(
             stopFsVerifyLoop();
             return;
           }}
-          var cw = chart.getWidth();
-          var ch = chart.getHeight();
-          if(lastFsTargetW > 0 && lastFsTargetH > 0){{
-            if(Math.abs(cw - lastFsTargetW) > 12 || Math.abs(ch - lastFsTargetH) > 12){{
-              applyLayout(true);
-            }}else{{
-              stopFsVerifyLoop();
-              return;
-            }}
+          var topH=document.getElementById('top-bar')?26:0;
+          var dims=computeFsTargetDims(topH);
+          var targetW=dims.targetW;
+          var targetH=dims.targetH;
+          var cw=chart.getWidth();
+          var ch=chart.getHeight();
+          var cvs=el?el.querySelector('canvas'):null;
+          var cvsMismatch=Boolean(cvs && Math.abs(cvs.clientWidth - targetW) > 8);
+          var wrapMismatch=Boolean(wrap && Math.abs(wrap.clientWidth - targetW) > 8);
+          var chartMismatch=(Math.abs(cw - targetW) > 8 || Math.abs(ch - targetH) > 8);
+          if(chartMismatch || cvsMismatch || wrapMismatch){{
+            applyLayout(true);
+          }}else if(attempts >= 5){{
+            stopFsVerifyLoop();
+            return;
           }}
-          if(attempts >= 6){{
+          if(attempts >= 8){{
             stopFsVerifyLoop();
           }}
-        }}, 150);
+        }}, 120);
       }}
       function applyLayout(isFS){{
         var topH=document.getElementById('top-bar')?26:0;
         if(!isFS){{
           stopFsVerifyLoop();
-          lastFsTargetW = 0;
-          lastFsTargetH = 0;
           setParentIframeFS(false);
           if(wrap){{
             wrap.classList.remove('is-fs','force-landscape');
             wrap.style.cssText='display:flex;flex-direction:column;width:100%;height:100%;background:#050811;overflow:hidden;';
           }}
           if(el){{
+            el.style.flex='1';
             el.style.width='100%';
             el.style.height='';
           }}
@@ -1910,12 +1931,10 @@ def _render_echarts(
           setParentIframeFS(true);
         }}
         if(wrap)wrap.classList.add('is-fs');
-        var sb=getFullscreenBox(),w=sb.w,h=sb.h;
-        var longSide=Math.max(w,h),shortSide=Math.min(w,h);
-        var targetW=longSide;
-        var targetH=Math.max(shortSide-topH,120);
-        lastFsTargetW=targetW;
-        lastFsTargetH=targetH;
+        var dims=computeFsTargetDims(topH);
+        var w=dims.w,h=dims.h,longSide=dims.longSide,shortSide=dims.shortSide;
+        var targetW=dims.targetW;
+        var targetH=dims.targetH;
         if(!osOrientationLocked && h>w){{
           if(wrap){{
             wrap.classList.add('force-landscape');
@@ -1934,6 +1953,7 @@ def _render_echarts(
           }}
         }}
         if(el){{
+          el.style.flex='none';
           el.style.width=targetW+'px';
           el.style.height=targetH+'px';
         }}
