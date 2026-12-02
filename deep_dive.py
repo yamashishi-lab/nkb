@@ -1956,6 +1956,21 @@ def _render_echarts(
           chart.dispatchAction({{type:'dataZoom',start:0,end:100}});
         }}
       }}
+      function forceResetNormalView(){{
+        try{{sessionStorage.removeItem(STORAGE_KEY);}}catch(e){{}}
+        var xt=IS_DUAL?[0,1]:0;
+        if(opt.dataZoom){{
+          chart.setOption({{
+            grid:origGridNormal,
+            dataZoom:[
+              {{type:'inside',xAxisIndex:xt,filterMode:'none',throttle:16,start:0,end:100}},
+              {{type:'slider',show:false,xAxisIndex:xt,filterMode:'none',throttle:16,start:0,end:100}}
+            ]
+          }},{{notMerge:false,lazyUpdate:false}});
+        }}
+        applyLayout(false);
+        try{{chart.dispatchAction({{type:'dataZoom',start:0,end:100}});}}catch(e){{}}
+      }}
       function triggerDoubleRafFsLayout(){{
         requestAnimationFrame(function(){{
           requestAnimationFrame(function(){{
@@ -2002,11 +2017,12 @@ def _render_echarts(
           if(isNativeFullscreen()){{
             var ex=d.exitFullscreen||d.webkitExitFullscreen;
             if(ex)ex.call(d);
+          }}else{{
+            if(btn)btn.textContent='⛶ 横拡大';
+            forceResetNormalView();
+            setTimeout(forceResetNormalView,140);
           }}
           if(screen.orientation&&screen.orientation.unlock)try{{screen.orientation.unlock();}}catch(e){{}}
-          updateZoomMode(false);
-          applyLayout(false);
-          if(btn)btn.textContent='⛶ 横拡大';
         }}
       }}
       function onFSChange(){{
@@ -2016,15 +2032,15 @@ def _render_echarts(
           stopFsVerifyLoop();
           releaseScreenWakeLock();
           setParentIframeFS(false);
+          if(btn)btn.textContent='⛶ 横拡大';
+          forceResetNormalView();
+          setTimeout(forceResetNormalView,120);
+          setTimeout(forceResetNormalView,320);
         }}else{{
           requestScreenWakeLock();
-        }}
-        if(btn)btn.textContent=isFS?'✕ 戻す':'⛶ 横拡大';
-        updateZoomMode(isFS);
-        if(isFS){{
+          if(btn)btn.textContent='✕ 戻す';
+          updateZoomMode(true);
           triggerDoubleRafFsLayout();
-        }}else{{
-          applyLayout(false);
         }}
       }}
       var rt=null;
