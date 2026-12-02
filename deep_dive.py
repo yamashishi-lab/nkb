@@ -1812,21 +1812,44 @@ def _render_echarts(
           }}
         }}catch(e){{}}
       }}
+      function setParentIframeFS(enable){{
+        try{{
+          var fe=window.frameElement;
+          if(!fe)return;
+          if(enable){{
+            if(fe.dataset.origStyle===undefined)fe.dataset.origStyle=fe.getAttribute('style')||'';
+            fe.style.cssText='position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;z-index:2147483647!important;margin:0!important;padding:0!important;border:none!important;background:#050811!important;';
+          }}else{{
+            if(fe.dataset.origStyle!==undefined){{
+              fe.setAttribute('style',fe.dataset.origStyle);
+            }}
+          }}
+        }}catch(e){{}}
+      }}
       function applyLayout(isFS){{
         var topH=document.getElementById('top-bar')?26:0;
         if(!isFS){{
+          setParentIframeFS(false);
           if(wrap){{wrap.classList.remove('is-fs','force-landscape');wrap.style.cssText='display:flex;flex-direction:column;width:100%;height:100%;background:#050811;overflow:hidden;';}}
           var wN=wrap?wrap.clientWidth:el.clientWidth,hN=wrap?Math.max(wrap.clientHeight-topH,80):el.clientHeight;
           wN>0&&hN>0?chart.resize({{width:wN,height:hN}}):chart.resize();
           return;
         }}
+        setParentIframeFS(true);
         if(wrap)wrap.classList.add('is-fs');
-        var w=window.innerWidth,h=window.innerHeight;
+        var w=Math.max(window.innerWidth,document.documentElement.clientWidth||0);
+        var h=Math.max(window.innerHeight,document.documentElement.clientHeight||0);
+        try{{
+          if(window.parent&&window.parent.innerWidth){{
+            w=window.parent.innerWidth;
+            h=window.parent.innerHeight;
+          }}
+        }}catch(e){{}}
         if(!osOrientationLocked && h>w){{
           if(wrap){{wrap.classList.add('force-landscape');wrap.style.width=h+'px';wrap.style.height=w+'px';}}
           chart.resize({{width:h,height:Math.max(w-topH,100)}});
         }}else{{
-          if(wrap){{wrap.classList.remove('force-landscape');wrap.style.width='100%';wrap.style.height='100%';}}
+          if(wrap){{wrap.classList.remove('force-landscape');wrap.style.width=w+'px';wrap.style.height=h+'px';}}
           chart.resize({{width:w,height:Math.max(h-topH,100)}});
         }}
       }}
@@ -1838,6 +1861,7 @@ def _render_echarts(
       function toggleFS(){{
         if(!ENABLE_FS)return;var d=document,isFS=!!(d.fullscreenElement||d.webkitFullscreenElement);
         if(!isFS){{
+          setParentIframeFS(true);
           var t=d.documentElement,rq=t.requestFullscreen||t.webkitRequestFullscreen;
           if(rq)Promise.resolve(rq.call(t)).then(function(){{
             requestScreenWakeLock();
@@ -1854,10 +1878,14 @@ def _render_echarts(
             }}
             setTimeout(function(){{applyLayout(true);}},160);
             setTimeout(function(){{applyLayout(true);}},380);
-          }}).catch(function(){{}});
+          }}).catch(function(){{
+            osOrientationLocked=false;
+            applyLayout(true);
+          }});
         }}else{{
           osOrientationLocked=false;
           releaseScreenWakeLock();
+          setParentIframeFS(false);
           var ex=d.exitFullscreen||d.webkitExitFullscreen;
           if(ex)ex.call(d);
           if(screen.orientation&&screen.orientation.unlock)try{{screen.orientation.unlock();}}catch(e){{}}
@@ -1868,7 +1896,9 @@ def _render_echarts(
         if(!isFS){{
           osOrientationLocked=false;
           releaseScreenWakeLock();
+          setParentIframeFS(false);
         }}else{{
+          setParentIframeFS(true);
           requestScreenWakeLock();
         }}
         if(btn)btn.textContent=isFS?'✕ 戻す':'⛶ 横拡大';
@@ -4751,9 +4781,26 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
 
         def _render_tabs_body(cur_snap: dict):
             cur_news_r = cur_snap.get("news_res") or news_res
-            t1, t2, t3, t4 = st.tabs(["翌営業日 1日軌道", "マクロβ・曜日", "財務・大口株主", "リスク・AIメモ"])
+            tab_opts = ["翌営業日 1日軌道", "マクロβ・曜日", "財務・大口株主", "リスク・AIメモ"]
+            if hasattr(st, "segmented_control"):
+                active_tab = st.segmented_control(
+                    "表示セクション",
+                    tab_opts,
+                    default=tab_opts[0],
+                    label_visibility="collapsed",
+                    key=f"dd_main_sec_{fc}",
+                ) or tab_opts[0]
+            else:
+                active_tab = st.radio(
+                    "表示セクション",
+                    tab_opts,
+                    index=0,
+                    horizontal=True,
+                    label_visibility="collapsed",
+                    key=f"dd_main_sec_{fc}",
+                )
 
-            with t1:
+            if active_tab == "翌営業日 1日軌道":
                 if st.session_state.get("dd_last_style_tf") != in_style:
                     st.session_state["dd_last_style_tf"] = in_style
                     st.session_state["dd_tf_mode"] = "1分足(直近90分ズーム)" if (in_style == "スキャルピング" and cur_snap["z1_pay"].get("valid")) else "5分足(1日全体)"
@@ -5375,7 +5422,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                     _render_command_dock("mob", rerun_on_pos=True)
                     _render_chart_column_core(415)
 
-            with t2:
+            elif active_tab == "マクロβ・曜日":
                 d_cells = "".join(f'<div class="dd-dow-cell" style="{"border:1.5px solid #fde047;background:rgba(250,204,21,.10);" if d["dow"]==next_wd else ""}"><div style="font-size:9.8px;color:{"#fde047" if d["dow"]==next_wd else "#94a3b8"};font-weight:800;">{d["label"]}曜 {"★対象" if d["dow"]==next_wd else ""}</div><div style="font-family:JetBrains Mono,monospace;font-size:12px;font-weight:800;color:{"#10b981" if d["avg"]>=0 else "#ef4444"};margin-top:2px;">{d["avg"]:+.2f}%</div><div style="font-size:9.2px;color:#cbd5e1;">勝率 {d["wr"]}%</div></div>' for d in dow_stats)
                 st.markdown(f'<div class="dd-dark-box"><b>DAY-OF-WEEK EDGE // 曜日別アノマリー（過去1年実測・対象日={cur_snap["traj"]["target_date"]}）</b><div class="dd-dow-grid">{d_cells}</div></div>', unsafe_allow_html=True)
                 if (hm := _compute_dow_intraday_heatmap(cur_snap["df_5m"], is_jp)).get("valid"):
@@ -5400,7 +5447,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                         st.markdown("##### 決算PEAD（翌日ギャップ％ vs 決算後5日累計リターン％）")
                         _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "axis", "backgroundColor": "rgba(5,8,17,.94)", "borderColor": "rgba(56,189,248,.45)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": ["翌日ギャップ%", "5日累計%"], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 30, "bottom": 20, "left": 6, "right": 14, "containLabel": True}, "xAxis": {"type": "category", "data": pead["dates"], "axisLabel": {"color": "#94a3b8", "fontSize": 9.5, "hideOverlap": True}}, "yAxis": {"type": "value", "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.06)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "formatter": "{value}%"}}, "series": [{"name": "翌日ギャップ%", "type": "bar", "data": [{"value": g, "itemStyle": {"color": "rgba(16,185,129,.75)" if g >= 0 else "rgba(239,68,68,.75)"}} for g in pead["gaps"]], "barMaxWidth": 20}, {"name": "5日累計%", "type": "line", "data": pead["drifts5"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 2.2}, "symbol": "circle", "symbolSize": 7}]}, 205, chart_key=f"dd_pead_{fc}")
 
-            with t3:
+            elif active_tab == "財務・大口株主":
                 st.markdown("##### 大口投資家・大株主 Top 10 ランキング")
                 if inst_h := data_st["inst_holders"]:
                     revh = sorted(inst_h, key=lambda x: x["pct"], reverse=True)[:10][::-1]
@@ -5440,7 +5487,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                         iser = [{"name": "日足終値", "type": "line", "data": d1c, "itemStyle": {"color": "#94a3b8"}, "lineStyle": {"color": "#94a3b8", "width": 1.6}, "showSymbol": False}] + ([{"name": "役員買付▲", "type": "scatter", "symbol": "triangle", "symbolSize": 10, "itemStyle": {"color": "#10b981"}, "data": bpts}] if bpts else []) + ([{"name": "役員売却▼", "type": "scatter", "symbol": "diamond", "symbolSize": 9, "itemStyle": {"color": "#ef4444"}, "data": spts}] if spts else [])
                         _render_echarts({"backgroundColor": "#050811", "tooltip": {"trigger": "item", "backgroundColor": "rgba(5,8,17,.94)", "textStyle": {"color": "#f8fafc", "fontSize": 10}}, "legend": {"type": "scroll", "data": [s["name"] for s in iser], "textStyle": {"color": "#cbd5e1", "fontSize": 9.5}, "top": 2}, "grid": {"top": 28, "bottom": 20, "left": 6, "right": 14, "containLabel": True}, "xAxis": {"type": "category", "data": [d[5:] for d in d1d], "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}, "yAxis": {"type": "value", "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.05)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, "series": iser}, 205, chart_key=f"dd_ins_{fc}")
 
-            with t4:
+            else:
                 _render_echarts({"backgroundColor": "#050811", "series": [{"type": "gauge", "startAngle": 180, "endAngle": 0, "min": 0, "max": 100, "splitNumber": 5, "center": ["50%", "74%"], "radius": "112%", "axisLine": {"lineStyle": {"width": 16, "color": [[0.2, "#dc2626"], [0.4, "#f97316"], [0.6, "#38bdf8"], [0.8, "#10b981"], [1.0, "#059669"]]}}, "pointer": {"icon": "path://M12.8,0.7l12,40.1H0.7L12.8,0.7z", "length": "52%", "width": 10, "offsetCenter": [0, "-12%"], "itemStyle": {"color": "#f8fafc", "shadowBlur": 8, "shadowColor": "rgba(56,189,248,.8)"}}, "anchor": {"show": True, "showAbove": True, "size": 14, "itemStyle": {"color": "#38bdf8", "borderWidth": 2, "borderColor": "#fff"}}, "axisTick": {"length": 6, "lineStyle": {"color": "auto", "width": 1.5}}, "splitLine": {"length": 12, "lineStyle": {"color": "auto", "width": 2.5}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9.5, "distance": -36}, "title": {"offsetCenter": [0, "18%"], "fontSize": 10.5, "color": "#7dd3fc", "fontWeight": "bold"}, "detail": {"fontSize": 26, "fontWeight": "bold", "offsetCenter": [0, "-3%"], "valueAnimation": True, "color": "#ffffff", "formatter": "{value}"}, "data": [{"value": comp_score, "name": meter_lbl}]}]}, 225, chart_key=f"dd_gg_{fc}")
 
                 st.markdown(f'<div class="dd-memo-box"><div style="font-size:9.5px;color:#7dd3fc;font-weight:800;margin-bottom:5px;">{html.escape(m_src)}</div>{html.escape(m_txt).replace(chr(10), "<br>")}</div>', unsafe_allow_html=True)
