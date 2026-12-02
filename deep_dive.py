@@ -46,7 +46,7 @@ DEFAULT_WEIGHTS_EVOLUTION = {
 
 
 # =========================================================================
-# 1. DEEP DIVE v22.0 専用CSS（スマホ横並び最適化・高密度プロ端末デザイン）
+# 1. DEEP DIVE v22.1 専用CSS（プロ端末カラーシステム・引き算デザイン）
 # =========================================================================
 def _inject_dd_css():
     font_links = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&family=JetBrains+Mono:wght@500;700;800&display=swap" media="print" onload="this.media=\'all\'">'
@@ -55,118 +55,122 @@ def _inject_dd_css():
         '[data-stale="true"],[data-stale="false"]{opacity:1!important;transition:none!important;}'
         '[data-testid="stStatusWidget"]{display:none!important;}'
         'iframe{background-color:#050811!important;}'
-        '.block-container{padding-top:0.55rem!important;padding-bottom:1.2rem!important;padding-left:0.65rem!important;padding-right:0.65rem!important;max-width:1440px!important;}'
-        '.element-container{margin-bottom:0.22rem!important;}'
-        # 横並びカラム制御（コンパクト操作行は1行維持・入力/スライダー行はスマホ幅で2列折り返し）
+        '.block-container{padding-top:0.50rem!important;padding-bottom:1.1rem!important;padding-left:0.60rem!important;padding-right:0.60rem!important;max-width:1440px!important;}'
+        '.element-container{margin-bottom:0.20rem!important;}'
+        # 横並びカラム制御
         '[data-testid="stHorizontalBlock"]{display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;align-items:center!important;gap:5px!important;width:100%!important;}'
         '[data-testid="stHorizontalBlock"]>[data-testid="stColumn"]{min-width:0!important;flex-shrink:1!important;}'
-        # タイトルヘッダー（洗練された発光アクセント）
-        '.dd-cmd-header{background:linear-gradient(135deg,#0b1120 0%,#0f172a 100%);border:1px solid rgba(56,189,248,.22);border-left:3.5px solid #38bdf8;border-radius:8px;padding:7px 10px;display:flex;flex-direction:column;justify-content:center;min-height:42px;box-sizing:border-box;}'
-        '.dd-cmd-title{font-family:"JetBrains Mono",monospace;font-size:14px;font-weight:900;letter-spacing:.05em;color:#f8fafc;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'
+        # タイトルヘッダー
+        '.dd-cmd-header{background:linear-gradient(135deg,#0b1120 0%,#0f172a 100%);border:1px solid rgba(56,189,248,.22);border-left:3.5px solid #38bdf8;border-radius:8px;padding:6px 10px;display:flex;flex-direction:column;justify-content:center;min-height:40px;box-sizing:border-box;}'
+        '.dd-cmd-title{font-family:"JetBrains Mono",monospace;font-size:13.5px;font-weight:900;letter-spacing:.05em;color:#f8fafc;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'
         '.dd-cmd-title span{color:#38bdf8;font-weight:800;margin-left:4px;}'
-        '.dd-cmd-sub{font-size:9px;color:#94a3b8;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'
-        # 上部ボタン刷新（操作ガイド / LABへ戻る：スリム・モダン）
-        'div[data-testid="stPopover"]>button{height:38px!important;min-height:38px!important;padding:0 8px!important;border-radius:8px!important;font-family:"JetBrains Mono",sans-serif!important;font-size:10.5px!important;font-weight:700!important;letter-spacing:.02em!important;background:rgba(15,23,42,.92)!important;color:#cbd5e1!important;border:1px solid rgba(148,163,184,.22)!important;box-shadow:none!important;transition:all .15s ease!important;white-space:nowrap!important;}'
-        'div[data-testid="stPopover"]>button:hover{background:#1e293b!important;border-color:rgba(56,189,248,.48)!important;color:#f8fafc!important;}'
+        '.dd-cmd-sub{font-size:8.8px;color:#64748b;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'
+        # 上部ボタン
+        'div[data-testid="stPopover"]>button{height:36px!important;min-height:36px!important;padding:0 8px!important;border-radius:8px!important;font-family:"JetBrains Mono",sans-serif!important;font-size:10.5px!important;font-weight:700!important;letter-spacing:.02em!important;background:#0b1120!important;color:#cbd5e1!important;border:1px solid rgba(148,163,184,.18)!important;box-shadow:none!important;transition:all .15s ease!important;white-space:nowrap!important;}'
+        'div[data-testid="stPopover"]>button:hover{background:#111827!important;border-color:rgba(56,189,248,.48)!important;color:#f8fafc!important;}'
         'div[data-testid="stPopover"]>button svg{display:none!important;}'
-        '.st-key-dd_back_to_lab_btn button[kind="secondary"]{height:38px!important;min-height:38px!important;padding:0 8px!important;border-radius:8px!important;font-family:"JetBrains Mono",sans-serif!important;font-size:10.5px!important;font-weight:800!important;letter-spacing:.02em!important;background:linear-gradient(135deg,rgba(14,165,233,.16),rgba(56,189,248,.08))!important;border:1px solid rgba(56,189,248,.52)!important;color:#38bdf8!important;box-shadow:0 0 10px rgba(56,189,248,.12)!important;transition:all .15s ease!important;white-space:nowrap!important;}'
+        '.st-key-dd_back_to_lab_btn button[kind="secondary"]{height:36px!important;min-height:36px!important;padding:0 8px!important;border-radius:8px!important;font-family:"JetBrains Mono",sans-serif!important;font-size:10.5px!important;font-weight:800!important;letter-spacing:.02em!important;background:linear-gradient(135deg,rgba(14,165,233,.16),rgba(56,189,248,.08))!important;border:1px solid rgba(56,189,248,.48)!important;color:#38bdf8!important;box-shadow:none!important;transition:all .15s ease!important;white-space:nowrap!important;}'
         '.st-key-dd_back_to_lab_btn button[kind="secondary"]:hover{background:rgba(56,189,248,.24)!important;border-color:#38bdf8!important;color:#ffffff!important;}'
-        # モダン・ピルトグルスイッチ（15s自動 / PC表示：コンパクト1行）
-        '[data-testid="stToggle"]{background:#0b1120;border:1px solid rgba(148,163,184,.14);border-radius:7px;padding:0 6px!important;height:34px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;}'
+        # モダン・ピルトグルスイッチ
+        '[data-testid="stToggle"]{background:#0b1120;border:1px solid rgba(148,163,184,.12);border-radius:7px;padding:0 6px!important;height:33px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;}'
         '[data-testid="stToggle"] label{gap:4px!important;margin:0!important;align-items:center!important;}'
-        '[data-testid="stToggle"] label p{font-family:"JetBrains Mono",sans-serif!important;font-size:9.8px!important;font-weight:700!important;color:#cbd5e1!important;white-space:nowrap!important;}'
-        '[data-testid="stToggle"] input:checked + div{background-color:#0284c7!important;box-shadow:0 0 8px rgba(56,189,248,.50)!important;}'
-        # ワンタップ・オーバーレイ切替チップ（横スクロール1行・高密度）
+        '[data-testid="stToggle"] label p{font-family:"JetBrains Mono",sans-serif!important;font-size:9.6px!important;font-weight:700!important;color:#cbd5e1!important;white-space:nowrap!important;}'
+        '[data-testid="stToggle"] input:checked + div{background-color:#0284c7!important;box-shadow:0 0 8px rgba(56,189,248,.45)!important;}'
+        # ワンタップ・オーバーレイ切替チップ
         '.dd-quick-ovl-bar [data-testid="stButtonGroup"],.dd-quick-ovl-bar [role="group"]{display:flex!important;flex-wrap:nowrap!important;overflow-x:auto!important;gap:4px!important;padding:1px 0 2px 0!important;scrollbar-width:none!important;}'
         '.dd-quick-ovl-bar [data-testid="stButtonGroup"]::-webkit-scrollbar,.dd-quick-ovl-bar [role="group"]::-webkit-scrollbar{display:none!important;}'
-        '.dd-quick-ovl-bar button{flex-shrink:0!important;height:24px!important;min-height:24px!important;padding:0 8px!important;border-radius:5px!important;font-family:"JetBrains Mono",sans-serif!important;font-size:9.3px!important;font-weight:700!important;background:#0b1120!important;color:#94a3b8!important;border:1px solid rgba(148,163,184,.16)!important;white-space:nowrap!important;line-height:1!important;}'
-        '.dd-quick-ovl-bar button[aria-pressed="true"],.dd-quick-ovl-bar button[kind="primary"]{background:rgba(56,189,248,.16)!important;border-color:rgba(56,189,248,.50)!important;color:#7dd3fc!important;font-weight:800!important;}'
-        # 入力欄＆セレクトボックスのスリム化
-        '[data-testid="stTextInput"] input,[data-testid="stSelectbox"]>div>div{background:#0b1120!important;border:1px solid rgba(148,163,184,.16)!important;border-radius:7px!important;min-height:34px!important;height:34px!important;font-family:"JetBrains Mono",monospace!important;font-size:11px!important;color:#f8fafc!important;padding-top:0!important;padding-bottom:0!important;}'
-        # バッジ＆ストリップ
-        '.pill-badge{display:inline-flex;align-items:center;gap:4px;font-family:"JetBrains Mono",monospace;font-size:9px;font-weight:700;padding:1.5px 6px;border-radius:4px;background:#111827;border:1px solid rgba(148,163,184,.12);color:#94a3b8;margin-right:4px;}'
+        '.dd-quick-ovl-bar button{flex-shrink:0!important;height:23px!important;min-height:23px!important;padding:0 8px!important;border-radius:5px!important;font-family:"JetBrains Mono",sans-serif!important;font-size:9.2px!important;font-weight:700!important;background:#0b1120!important;color:#94a3b8!important;border:1px solid rgba(148,163,184,.14)!important;white-space:nowrap!important;line-height:1!important;}'
+        '.dd-quick-ovl-bar button[aria-pressed="true"],.dd-quick-ovl-bar button[kind="primary"]{background:rgba(56,189,248,.16)!important;border-color:rgba(56,189,248,.48)!important;color:#7dd3fc!important;font-weight:800!important;}'
+        # 入力欄＆セレクトボックス
+        '[data-testid="stTextInput"] input,[data-testid="stSelectbox"]>div>div{background:#0b1120!important;border:1px solid rgba(148,163,184,.14)!important;border-radius:7px!important;min-height:33px!important;height:33px!important;font-family:"JetBrains Mono",monospace!important;font-size:11px!important;color:#f8fafc!important;padding-top:0!important;padding-bottom:0!important;}'
+        # バッジ＆ストリップ（引き算トーン）
+        '.pill-badge{display:inline-flex;align-items:center;gap:4px;font-family:"JetBrains Mono",monospace;font-size:8.8px;font-weight:700;padding:1px 5.5px;border-radius:4px;background:#111827;border:1px solid rgba(148,163,184,.10);color:#94a3b8;margin-right:4px;}'
         '.dd-led-dot{width:5px;height:5px;border-radius:50%;display:inline-block;flex-shrink:0;}'
         '.dd-macro-strip,.dd-status-strip,.dd-inst-ribbon,.dd-chip-ribbon{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:4px;scrollbar-width:none;}'
         '.dd-macro-strip::-webkit-scrollbar,.dd-status-strip::-webkit-scrollbar,.dd-inst-ribbon::-webkit-scrollbar,.dd-chip-ribbon::-webkit-scrollbar,.dd-mtf-bar::-webkit-scrollbar{display:none;}'
-        '.dd-macro-strip{padding:1px 0 2px 0;margin-bottom:2px;}'
-        '.dd-macro-chip{flex-shrink:0;background:#0b1120;border:1px solid rgba(148,163,184,.10);border-radius:5px;padding:2px 6px;font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;font-size:9.5px;display:inline-flex;align-items:center;gap:4px;}'
-        '.dd-status-strip{padding:1px 0 2px 0;}'
-        '.dd-st-pill{flex-shrink:0;font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:5px;background:#0b1120;border:1px solid rgba(148,163,184,.12);color:#cbd5e1;display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums;}'
-        # スリム・ヒーローカード
-        '.dd-hero-card{background:#0b1120;border:1px solid rgba(148,163,184,.12);border-left:3px solid #38bdf8;border-radius:8px;padding:7px 10px;margin:2px 0 4px 0;}'
-        '.dd-winrate-bar{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:#050811;border:1px solid rgba(148,163,184,.10);border-radius:6px;padding:4px 5px;margin-top:5px;text-align:center;}'
-        '.dd-metric-val{font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;font-size:11.5px;font-weight:800;color:#f8fafc;margin-top:1px;}'
-        '.dd-metric-lbl{font-size:8.6px;color:#64748b;font-weight:700;letter-spacing:.02em;}'
-        '.dd-range-track{width:100%;height:3px;background:rgba(148,163,184,.14);border-radius:99px;position:relative;margin:3px 0 1px 0;}'
+        '.dd-macro-strip{padding:1px 0 1px 0;margin-bottom:2px;}'
+        '.dd-macro-chip{flex-shrink:0;background:#0b1120;border:1px solid rgba(148,163,184,.09);border-radius:5px;padding:1.5px 6px;font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;font-size:9.2px;display:inline-flex;align-items:center;gap:4px;}'
+        '.dd-status-strip{padding:1px 0 1px 0;}'
+        '.dd-st-pill{flex-shrink:0;font-size:9.2px;font-weight:700;padding:1.5px 6.5px;border-radius:5px;background:#0b1120;border:1px solid rgba(148,163,184,.09);color:#cbd5e1;display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums;}'
+        # スリム・ヒーローカード（フラット4列バー・縦仕切り線）
+        '.dd-hero-card{background:#0b1120;border:1px solid rgba(148,163,184,.10);border-left:3px solid #38bdf8;border-radius:8px;padding:6px 9px;margin:2px 0 4px 0;}'
+        '.dd-winrate-bar{display:grid;grid-template-columns:repeat(4,1fr);background:#111827;border:1px solid rgba(148,163,184,.08);border-radius:6px;padding:4px 0;margin-top:4px;text-align:center;}'
+        '.dd-winrate-bar>div{padding:0 4px;border-right:1px solid rgba(148,163,184,.10);}'
+        '.dd-winrate-bar>div:last-child{border-right:none;}'
+        '.dd-metric-val{font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;font-size:11px;font-weight:800;color:#f8fafc;margin-top:1px;}'
+        '.dd-metric-lbl{font-size:8.4px;color:#64748b;font-weight:700;letter-spacing:.02em;}'
+        '.dd-range-track{width:100%;height:3px;background:rgba(148,163,184,.12);border-radius:99px;position:relative;margin:2px 0 1px 0;}'
         '.dd-range-dot{width:7px;height:7px;background:#38bdf8;border:1.5px solid #050811;border-radius:50%;position:absolute;top:-2px;transform:translateX(-50%);}'
-        # コマンドドック（1行4分割セグメントバー）
-        '.dd-dock-wrap{background:#0b1120;border:1px solid rgba(148,163,184,.12);border-radius:8px;padding:6px 8px;margin:3px 0 5px 0;}'
-        '.dd-dock-head{font-family:"JetBrains Mono",monospace;font-size:9px;font-weight:700;color:#64748b;letter-spacing:.05em;margin-bottom:4px;display:flex;justify-content:space-between;align-items:center;}'
-        '.dd-dock-nav [data-testid="stRadio"]>div{display:grid!important;grid-template-columns:repeat(4,1fr)!important;gap:3px!important;background:#050811!important;padding:3px!important;border-radius:6px!important;border:1px solid rgba(148,163,184,.10)!important;width:100%!important;}'
-        '.dd-dock-nav [data-testid="stRadio"] label{margin:0!important;padding:0!important;height:28px!important;min-height:28px!important;display:flex!important;align-items:center!important;justify-content:center!important;border-radius:5px!important;background:transparent!important;cursor:pointer!important;transition:all .15s ease!important;border:1px solid transparent!important;}'
+        # コマンドドック
+        '.dd-dock-wrap{background:#0b1120;border:1px solid rgba(148,163,184,.09);border-radius:8px;padding:6px 8px;margin:3px 0 5px 0;}'
+        '.dd-dock-head{font-family:"JetBrains Mono",monospace;font-size:8.8px;font-weight:700;color:#64748b;letter-spacing:.05em;margin-bottom:4px;display:flex;justify-content:space-between;align-items:center;}'
+        '.dd-dock-nav [data-testid="stRadio"]>div{display:grid!important;grid-template-columns:repeat(4,1fr)!important;gap:3px!important;background:#050811!important;padding:3px!important;border-radius:6px!important;border:1px solid rgba(148,163,184,.09)!important;width:100%!important;}'
+        '.dd-dock-nav [data-testid="stRadio"] label{margin:0!important;padding:0!important;height:27px!important;min-height:27px!important;display:flex!important;align-items:center!important;justify-content:center!important;border-radius:5px!important;background:transparent!important;cursor:pointer!important;transition:all .15s ease!important;border:1px solid transparent!important;}'
         '.dd-dock-nav [data-testid="stRadio"] label>div:first-child{display:none!important;}'
-        '.dd-dock-nav [data-testid="stRadio"] label p{font-family:"JetBrains Mono",sans-serif!important;font-size:11px!important;font-weight:700!important;color:#94a3b8!important;white-space:nowrap!important;margin:0!important;line-height:1!important;}'
+        '.dd-dock-nav [data-testid="stRadio"] label p{font-family:"JetBrains Mono",sans-serif!important;font-size:10.8px!important;font-weight:700!important;color:#94a3b8!important;white-space:nowrap!important;margin:0!important;line-height:1!important;}'
         '.dd-dock-nav [data-testid="stRadio"] label:has(input:checked){background:rgba(56,189,248,.16)!important;border-color:rgba(56,189,248,.45)!important;}'
         '.dd-dock-nav [data-testid="stRadio"] label:has(input:checked) p{color:#38bdf8!important;font-weight:800!important;}'
-        # 各種カード（低ノイズ・階調統一）
-        '.dd-fusion-cmd-card{background:#111827;border:1px solid rgba(56,189,248,.22);border-left:2.5px solid #38bdf8;border-radius:7px;padding:7px 9px;margin-bottom:5px;font-variant-numeric:tabular-nums;}'
+        # 各種カード（枠線統一・左発光は即時判断カードのみ）
+        '.dd-fusion-cmd-card{background:#111827;border:1px solid rgba(148,163,184,.09);border-radius:8px;padding:7px 9px;margin-bottom:5px;font-variant-numeric:tabular-nums;}'
         '.dd-fusion-grid,.dd-pos-grid,.dd-ev-pulse-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:5px;}'
-        '.dd-fusion-cell,.dd-pos-cell,.dd-ev-cell{background:#050811;border:1px solid rgba(148,163,184,.09);border-radius:5px;padding:4px 5px;}'
-        '.dd-pos-hud{background:#111827;border:1px solid rgba(148,163,184,.12);border-left:2.5px solid #10b981;border-radius:7px;padding:7px 9px;margin:4px 0 5px 0;font-variant-numeric:tabular-nums;}'
+        '.dd-fusion-cell,.dd-pos-cell,.dd-ev-cell{background:#0b1120;border:1px solid rgba(148,163,184,.08);border-radius:5px;padding:4px 5px;}'
+        '.dd-pos-hud{background:#111827;border:1px solid rgba(148,163,184,.10);border-left:3px solid #10b981;border-radius:8px;padding:7px 9px;margin:4px 0 5px 0;font-variant-numeric:tabular-nums;}'
         '.dd-pos-hud.loss{border-left-color:#ef4444;}'
-        '.dd-ev-pulse{background:#111827;border:1px solid rgba(148,163,184,.11);border-left:2.5px solid #38bdf8;border-radius:7px;padding:6px 8px;margin:4px 0 5px 0;font-variant-numeric:tabular-nums;}'
-        '.dd-canary-banner{background:#111827;border:1px solid rgba(16,185,129,.25);border-left:2.5px solid #10b981;border-radius:6px;padding:5px 8px;margin-bottom:5px;font-size:10.5px;line-height:1.45;color:#d1fae5;}'
-        '.dd-canary-banner.bear{border-color:rgba(239,68,68,.25);border-left-color:#ef4444;color:#fecaca;}'
+        '.dd-ev-pulse{background:#111827;border:1px solid rgba(148,163,184,.10);border-left:3px solid #38bdf8;border-radius:8px;padding:6px 8px;margin:4px 0 5px 0;font-variant-numeric:tabular-nums;}'
+        '.dd-canary-banner{background:#111827;border:1px solid rgba(148,163,184,.09);border-left:2.5px solid #10b981;border-radius:8px;padding:5px 8px;margin-bottom:5px;font-size:10.3px;line-height:1.45;color:#d1fae5;}'
+        '.dd-canary-banner.bear{border-left-color:#ef4444;color:#fecaca;}'
         '.dd-cockpit-right .dd-dark-box,.dd-cockpit-right .dd-memo-box{padding:7px 9px;margin-bottom:6px;font-size:10.8px;line-height:1.52;}'
-        '.dd-mtf-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;overflow-x:auto;gap:4px;background:#111827;border:1px solid rgba(148,163,184,.11);border-radius:6px;padding:4px 7px;margin-bottom:5px;scrollbar-width:none;}'
+        '.dd-mtf-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;overflow-x:auto;gap:4px;background:#111827;border:1px solid rgba(148,163,184,.09);border-radius:8px;padding:4px 7px;margin-bottom:5px;scrollbar-width:none;}'
         '.dd-mtf-pills{display:inline-flex;align-items:center;gap:4px;flex-shrink:0;}'
-        '.dd-mtf-led{font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;font-size:9.3px;font-weight:800;padding:1.5px 5.5px;border-radius:4px;border:1px solid rgba(148,163,184,.14);background:#050811;display:inline-flex;align-items:center;gap:4px;flex-shrink:0;}'
-        '.dd-mtf-sum{font-family:"JetBrains Mono",monospace;font-size:9.3px;font-weight:800;padding:1.5px 6px;border-radius:4px;background:#050811;border:1px solid rgba(148,163,184,.14);flex-shrink:0;}'
+        '.dd-mtf-led{font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;font-size:9.2px;font-weight:800;padding:1.5px 5.5px;border-radius:4px;border:1px solid rgba(148,163,184,.10);background:#0b1120;display:inline-flex;align-items:center;gap:4px;flex-shrink:0;}'
+        '.dd-mtf-sum{font-family:"JetBrains Mono",monospace;font-size:9.2px;font-weight:800;padding:1.5px 6px;border-radius:4px;background:#0b1120;border:1px solid rgba(148,163,184,.10);flex-shrink:0;}'
         '.dd-inst-ribbon{gap:4px;padding:2px 0 4px 0;margin-bottom:4px;}'
-        '.dd-inst-pill-card{flex:1 0 116px;background:#111827;border:1px solid rgba(148,163,184,.10);border-radius:6px;padding:4.5px 7px;text-align:left;}'
-        '.dd-ladder-wrap{background:#050811;border:1px solid rgba(148,163,184,.10);border-radius:6px;padding:5px 7px;font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;}'
+        '.dd-inst-pill-card{flex:1 0 116px;background:#111827;border:1px solid rgba(148,163,184,.09);border-radius:8px;padding:4.5px 7px;text-align:left;}'
+        '.dd-ladder-wrap{background:#0b1120;border:1px solid rgba(148,163,184,.09);border-radius:8px;padding:5px 7px;font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;}'
         '.dd-lad-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2.5px 6px;border-radius:4px;font-size:10px;margin-bottom:2px;background:#111827;}'
-        '.dd-lad-now{display:flex;align-items:center;justify-content:space-between;padding:4px 7px;margin:3px 0;border-radius:4px;background:#111827;border:1px solid rgba(56,189,248,.35);font-size:10.5px;font-weight:800;color:#fff;}'
+        '.dd-lad-now{display:flex;align-items:center;justify-content:space-between;padding:4px 7px;margin:3px 0;border-radius:5px;background:#111827;border:1px solid rgba(56,189,248,.35);font-size:10.5px;font-weight:800;color:#fff;}'
         '.dd-lad-bar-bg{width:46px;height:3.5px;background:rgba(148,163,184,.14);border-radius:99px;overflow:hidden;flex-shrink:0;}'
-        '.dd-breaking-ticker{display:flex;align-items:center;gap:6px;background:#111827;border:1px solid rgba(239,68,68,.28);border-left:2.5px solid #ef4444;border-radius:5px;padding:3px 8px;margin-bottom:4px;font-size:10.2px;color:#fecaca;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'
-        '.dd-breaking-ticker.bull{border-color:rgba(16,185,129,.28);border-left-color:#10b981;color:#d1fae5;}'
+        '.dd-breaking-ticker{display:flex;align-items:center;gap:6px;background:#111827;border:1px solid rgba(148,163,184,.10);border-left:2.5px solid #ef4444;border-radius:6px;padding:3px 8px;margin-bottom:4px;font-size:10.2px;color:#fecaca;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}'
+        '.dd-breaking-ticker.bull{border-left-color:#10b981;color:#d1fae5;}'
         '.dd-sc-stack{display:grid;grid-template-columns:1fr;gap:6px;margin:5px 0 7px 0;}'
-        '.dd-sc-card{background:#111827;border:1px solid rgba(148,163,184,.10);border-radius:7px;padding:7px 9px;display:flex;flex-direction:column;justify-content:space-between;}'
+        '.dd-sc-card{background:#111827;border:1px solid rgba(148,163,184,.09);border-radius:8px;padding:7px 9px;display:flex;flex-direction:column;justify-content:space-between;}'
         '.dd-sc-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;}'
         '.dd-sc-price{font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;font-size:14px;font-weight:800;color:#f8fafc;line-height:1.15;}'
         '.dd-sc-pct{font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;font-size:10.2px;font-weight:700;margin-top:2px;}'
         '.dd-sc-bar-bg{width:100%;height:3px;background:rgba(148,163,184,.12);border-radius:99px;margin-top:5px;overflow:hidden;}'
         '.dd-sc-bar-fill{height:100%;border-radius:99px;transition:width .3s ease;}'
-        '.dd-3way-strip{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;background:#0b1120;border:1px solid rgba(148,163,184,.12);border-radius:6px;padding:4px 8px;margin:3px 0 4px 0;font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;font-size:10.2px;}'
-        '.dd-legend-panel{background:#0b1120;border:1px solid rgba(148,163,184,.10);border-radius:7px;padding:5px 8px;margin:3px 0 5px 0;}'
-        '.dd-trans-banner{font-size:10.3px;font-weight:700;line-height:1.4;padding:4px 7px;border-radius:4px;margin-bottom:4px;border-left:2.5px solid #38bdf8;background:#111827;color:#e2e8f0;}'
-        '.dd-trans-banner.exp-up{border-left-color:#10b981;color:#d1fae5;}'
-        '.dd-trans-banner.exp-down{border-left-color:#ef4444;color:#fecaca;}'
+        # チャート下部・統合インサイトカード（3分岐 + 500本MC配分 + 翻訳バナー + 凡例チップを1枚へ統合）
+        '.dd-chart-footer-card{background:#0b1120;border:1px solid rgba(148,163,184,.09);border-radius:8px;padding:6px 9px;margin:4px 0 5px 0;}'
+        '.dd-cf-sec{padding:4px 0;border-bottom:1px solid rgba(148,163,184,.08);}'
+        '.dd-cf-sec:first-child{padding-top:0;}'
+        '.dd-cf-sec:last-child{padding-bottom:0;border-bottom:none;}'
+        '.dd-3way-row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;font-size:10px;}'
+        '.dd-trans-banner{font-size:10.2px;font-weight:700;line-height:1.4;padding:3px 6px;border-radius:4px;margin-bottom:4px;background:#111827;color:#e2e8f0;}'
+        '.dd-trans-banner.exp-up{color:#d1fae5;}'
+        '.dd-trans-banner.exp-down{color:#fecaca;}'
         '.dd-chip-ribbon{gap:4px;padding:1px 0;}'
-        '.dd-leg-pill{flex-shrink:0;display:inline-flex;align-items:center;gap:4px;background:#111827;border:1px solid rgba(148,163,184,.12);border-radius:4px;padding:1.5px 6.5px;font-size:9.2px;font-weight:700;color:#94a3b8;}'
+        '.dd-leg-pill{flex-shrink:0;display:inline-flex;align-items:center;gap:4px;background:#111827;border:1px solid rgba(148,163,184,.09);border-radius:4px;padding:1.5px 6px;font-size:9px;font-weight:700;color:#94a3b8;}'
         '.dd-legend-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;}'
-        '.dd-leg-card{background:#111827;border:1px solid rgba(148,163,184,.10);border-radius:5px;padding:5px 7px;display:flex;flex-direction:column;gap:2px;}'
+        '.dd-leg-card{background:#111827;border:1px solid rgba(148,163,184,.09);border-radius:6px;padding:5px 7px;display:flex;flex-direction:column;gap:2px;}'
         '.dd-leg-head{display:flex;align-items:center;gap:6px;font-size:9.8px;font-weight:800;color:#f8fafc;}'
-        '.dd-leg-desc{font-size:9px;color:#94a3b8;line-height:1.3;}'
-        '.dd-prob-meter{background:#0b1120;border:1px solid rgba(148,163,184,.10);border-radius:7px;padding:6px 9px;margin:3px 0 6px 0;}'
-        '.dd-prob-stack{display:flex;width:100%;height:6px;border-radius:99px;overflow:hidden;background:#050811;margin:4px 0 5px 0;border:1px solid rgba(148,163,184,.10);}'
-        '.dd-prob-legend{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;font-size:9.3px;text-align:center;}'
+        '.dd-leg-desc{font-size:9px;color:#64748b;line-height:1.3;}'
+        '.dd-prob-stack{display:flex;width:100%;height:5px;border-radius:99px;overflow:hidden;background:#050811;margin:4px 0 4px 0;border:1px solid rgba(148,163,184,.09);}'
+        '.dd-prob-legend{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;font-family:"JetBrains Mono",monospace;font-variant-numeric:tabular-nums;font-size:9.2px;text-align:center;}'
         '.dd-dow-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:5px;}'
-        '.dd-dow-cell{background:#111827;border:1px solid rgba(148,163,184,.10);border-radius:5px;padding:5px 4px;text-align:center;font-variant-numeric:tabular-nums;}'
-        '.dd-dark-box{background:#0b1120;border:1px solid rgba(148,163,184,.10);padding:8px 10px;border-radius:7px;margin-bottom:7px;font-size:11px;line-height:1.58;color:#cbd5e1;}'
-        '.dd-warn-box{background:#111827;border:1px solid rgba(239,68,68,.26);border-left:2.5px solid #ef4444;padding:7px 10px;border-radius:7px;margin-bottom:6px;font-size:11px;line-height:1.55;color:#fecaca;}'
-        '.dd-quant-box{background:#111827;border:1px solid rgba(16,185,129,.24);border-left:2.5px solid #10b981;padding:7px 10px;border-radius:7px;margin-bottom:6px;font-size:11px;line-height:1.55;color:#d1fae5;}'
-        '.dd-sync-warn{background:#111827;border:1px solid rgba(245,158,11,.26);border-left:2.5px solid #f59e0b;padding:7px 10px;border-radius:7px;margin-bottom:6px;font-size:11px;line-height:1.55;color:#fef3c7;}'
-        '.dd-guide-box{background:#111827;border:1px solid rgba(56,189,248,.22);border-left:2.5px solid #38bdf8;padding:8px 10px;border-radius:7px;font-size:10.8px;line-height:1.6;color:#e0f2fe;}'
-        '.dd-memo-box{background:#0b1120;border:1px solid rgba(148,163,184,.12);border-left:2.5px solid #38bdf8;padding:9px 11px;border-radius:7px;margin-bottom:8px;font-size:11.3px;line-height:1.68;color:#f1f5f9;}'
+        '.dd-dow-cell{background:#111827;border:1px solid rgba(148,163,184,.09);border-radius:6px;padding:5px 4px;text-align:center;font-variant-numeric:tabular-nums;}'
+        '.dd-dark-box{background:#0b1120;border:1px solid rgba(148,163,184,.09);padding:8px 10px;border-radius:8px;margin-bottom:7px;font-size:11px;line-height:1.58;color:#cbd5e1;}'
+        '.dd-warn-box{background:#111827;border:1px solid rgba(148,163,184,.10);border-left:3px solid #ef4444;padding:7px 10px;border-radius:8px;margin-bottom:6px;font-size:11px;line-height:1.55;color:#fecaca;}'
+        '.dd-quant-box{background:#111827;border:1px solid rgba(148,163,184,.10);border-left:3px solid #10b981;padding:7px 10px;border-radius:8px;margin-bottom:6px;font-size:11px;line-height:1.55;color:#d1fae5;}'
+        '.dd-sync-warn{background:#111827;border:1px solid rgba(148,163,184,.10);border-left:3px solid #f59e0b;padding:7px 10px;border-radius:8px;margin-bottom:6px;font-size:11px;line-height:1.55;color:#fef3c7;}'
+        '.dd-guide-box{background:#111827;border:1px solid rgba(148,163,184,.10);border-left:3px solid #38bdf8;padding:8px 10px;border-radius:8px;font-size:10.8px;line-height:1.6;color:#e0f2fe;}'
+        '.dd-memo-box{background:#0b1120;border:1px solid rgba(148,163,184,.09);padding:9px 11px;border-radius:8px;margin-bottom:8px;font-size:11.3px;line-height:1.68;color:#f1f5f9;}'
         '.dd-factor-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid rgba(148,163,184,.08);font-size:10.8px;font-variant-numeric:tabular-nums;}'
         '.dd-factor-row:last-child{border-bottom:none;padding-top:5px;font-weight:800;}'
         '.dd-ev-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:6px;}'
         '.dd-val-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:5px;margin:6px 0;}'
-        '.dd-val-card{background:#111827;border:1px solid rgba(148,163,184,.10);border-radius:6px;padding:6px 8px;font-variant-numeric:tabular-nums;}'
+        '.dd-val-card{background:#111827;border:1px solid rgba(148,163,184,.09);border-radius:8px;padding:6px 8px;font-variant-numeric:tabular-nums;}'
         '.dd-val-track{width:100%;height:4px;background:rgba(148,163,184,.14);border-radius:99px;position:relative;margin-top:4px;}'
         '.dd-val-fill{height:100%;border-radius:99px;}'
-        '.dd-ws-badge{display:flex;align-items:center;justify-content:space-between;background:#0b1120;border:1px solid rgba(56,189,248,.24);border-left:2.5px solid #38bdf8;border-radius:5px;padding:2.5px 8px;margin:1px 0 3px 0;font-family:"JetBrains Mono",monospace;font-size:9.5px;color:#7dd3fc;}'
         'iframe[height="0"]{display:none!important;height:0!important;margin:0!important;padding:0!important;}'
         '@media (min-width:768px){.dd-sc-stack{grid-template-columns:repeat(3,1fr);}}'
         '@media (max-width:640px){'
@@ -712,7 +716,7 @@ def _render_copy_toolbar(items: list, height: int = 34):
         btns.append(
             f'<button class="cp-btn" id="cpb_{idx}" '
             f'onclick=\'doCopy("cpb_{idx}", {raw_v})\' '
-            f'style="border-color:rgba(148,163,184,0.16);color:{col};">'
+            f'style="border-color:rgba(148,163,184,0.14);color:{col};">'
             f'<span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:{col};margin-right:4px;"></span>'
             f'{lbl}: <b>{disp}</b></button>'
         )
@@ -1776,6 +1780,9 @@ def _render_echarts(
       var isUserHovering=false;
       var osOrientationLocked=false;
       var wakeLockSentinel=null;
+      var fsVerifyTimer=null;
+      var lastFsTargetW=0;
+      var lastFsTargetH=0;
       var el=document.getElementById('c'),wrap=document.getElementById('wrap'),btn=document.getElementById('fs-btn');
       var chart=echarts.init(el,'dark',{{renderer:'canvas',devicePixelRatio:Math.min(window.devicePixelRatio||2,3)}}),opt={opt_json};
       opt.animationDuration=220;opt.animationDurationUpdate=180;opt.animationEasing='cubicOut';
@@ -1812,25 +1819,26 @@ def _render_echarts(
           }}
         }}catch(e){{}}
       }}
-      function getScreenBox(){{
-        var w=window.innerWidth||document.documentElement.clientWidth||360;
-        var h=window.innerHeight||document.documentElement.clientHeight||640;
-        try{{
-          if(window.parent){{
-            var vp=window.parent.visualViewport;
-            if(vp&&vp.width>0&&vp.height>0){{w=vp.width;h=vp.height;}}
-            else if(window.parent.innerWidth>0){{w=window.parent.innerWidth;h=window.parent.innerHeight;}}
-          }}
-        }}catch(e){{}}
-        return {{w:Math.round(w),h:Math.round(h)}};
+      function isNativeFullscreen(){{
+        return !!(document.fullscreenElement || document.webkitFullscreenElement);
+      }}
+      function getFullscreenBox(){{
+        var w = window.innerWidth || document.documentElement.clientWidth || 0;
+        var h = window.innerHeight || document.documentElement.clientHeight || 0;
+        if(w <= 0 || h <= 0){{
+          w = (window.screen && window.screen.width) ? window.screen.width : 360;
+          h = (window.screen && window.screen.height) ? window.screen.height : 640;
+        }}
+        return {{w: Math.round(w), h: Math.round(h)}};
       }}
       function setParentIframeFS(enable){{
         try{{
+          if(enable && isNativeFullscreen()) return;
           var fe=window.frameElement;
           if(!fe)return;
           if(enable){{
             if(fe.dataset.origStyle===undefined)fe.dataset.origStyle=fe.getAttribute('style')||'';
-            var sb=getScreenBox();
+            var sb=getFullscreenBox();
             fe.style.cssText='position:fixed!important;top:0!important;left:0!important;width:'+sb.w+'px!important;height:'+sb.h+'px!important;max-width:none!important;max-height:none!important;z-index:2147483647!important;margin:0!important;padding:0!important;border:none!important;background:#050811!important;';
           }}else{{
             if(fe.dataset.origStyle!==undefined){{
@@ -1839,36 +1847,87 @@ def _render_echarts(
           }}
         }}catch(e){{}}
       }}
+      function stopFsVerifyLoop(){{
+        if(fsVerifyTimer){{
+          clearInterval(fsVerifyTimer);
+          fsVerifyTimer = null;
+        }}
+      }}
+      function startFsVerifyLoop(){{
+        stopFsVerifyLoop();
+        var attempts = 0;
+        fsVerifyTimer = setInterval(function(){{
+          attempts++;
+          if(!isNativeFullscreen() && !(wrap && wrap.classList.contains('is-fs'))){{
+            stopFsVerifyLoop();
+            return;
+          }}
+          var cw = chart.getWidth();
+          var ch = chart.getHeight();
+          if(lastFsTargetW > 0 && lastFsTargetH > 0){{
+            if(Math.abs(cw - lastFsTargetW) > 12 || Math.abs(ch - lastFsTargetH) > 12){{
+              applyLayout(true);
+            }}else{{
+              stopFsVerifyLoop();
+              return;
+            }}
+          }}
+          if(attempts >= 6){{
+            stopFsVerifyLoop();
+          }}
+        }}, 150);
+      }}
       function applyLayout(isFS){{
         var topH=document.getElementById('top-bar')?26:0;
         if(!isFS){{
+          stopFsVerifyLoop();
+          lastFsTargetW = 0;
+          lastFsTargetH = 0;
           setParentIframeFS(false);
-          if(wrap){{wrap.classList.remove('is-fs','force-landscape');wrap.style.cssText='display:flex;flex-direction:column;width:100%;height:100%;background:#050811;overflow:hidden;';}}
+          if(wrap){{
+            wrap.classList.remove('is-fs','force-landscape');
+            wrap.style.cssText='display:flex;flex-direction:column;width:100%;height:100%;background:#050811;overflow:hidden;';
+          }}
+          if(el){{
+            el.style.width='100%';
+            el.style.height='';
+          }}
           var wN=wrap?wrap.clientWidth:el.clientWidth,hN=wrap?Math.max(wrap.clientHeight-topH,80):el.clientHeight;
-          wN>0&&hN>0?chart.resize({{width:wN,height:hN}}):chart.resize();
+          wN>0&&hN>0?chart.resize({{width:wN,height:hN,silent:false}}):chart.resize();
           return;
         }}
-        setParentIframeFS(true);
+        if(!isNativeFullscreen()){{
+          setParentIframeFS(true);
+        }}
         if(wrap)wrap.classList.add('is-fs');
-        var sb=getScreenBox(),w=sb.w,h=sb.h;
+        var sb=getFullscreenBox(),w=sb.w,h=sb.h;
         var longSide=Math.max(w,h),shortSide=Math.min(w,h);
+        var targetW=longSide;
+        var targetH=Math.max(shortSide-topH,120);
+        lastFsTargetW=targetW;
+        lastFsTargetH=targetH;
         if(!osOrientationLocked && h>w){{
           if(wrap){{
             wrap.classList.add('force-landscape');
             wrap.style.left=w+'px';
+            wrap.style.top='0px';
             wrap.style.width=longSide+'px';
             wrap.style.height=shortSide+'px';
           }}
-          chart.resize({{width:longSide,height:Math.max(shortSide-topH,100)}});
         }}else{{
           if(wrap){{
             wrap.classList.remove('force-landscape');
             wrap.style.left='0px';
-            wrap.style.width=longSide+'px';
-            wrap.style.height=shortSide+'px';
+            wrap.style.top='0px';
+            wrap.style.width='100vw';
+            wrap.style.height='100vh';
           }}
-          chart.resize({{width:longSide,height:Math.max(shortSide-topH,100)}});
         }}
+        if(el){{
+          el.style.width=targetW+'px';
+          el.style.height=targetH+'px';
+        }}
+        chart.resize({{width:targetW,height:targetH,silent:false}});
       }}
       function updateZoomMode(isFS){{
         if(!opt.dataZoom)return;
@@ -1887,68 +1946,117 @@ def _render_echarts(
           chart.dispatchAction({{type:'dataZoom',start:0,end:100}});
         }}
       }}
-      function toggleFS(){{
-        if(!ENABLE_FS)return;var d=document,isFS=!!(d.fullscreenElement||d.webkitFullscreenElement);
-        if(!isFS){{
-          setParentIframeFS(true);
-          var t=d.documentElement,rq=t.requestFullscreen||t.webkitRequestFullscreen;
-          if(rq)Promise.resolve(rq.call(t)).then(function(){{
-            requestScreenWakeLock();
-            if(screen.orientation&&screen.orientation.lock){{
-              screen.orientation.lock('landscape').then(function(){{
-                osOrientationLocked=true;
-                applyLayout(true);
-              }}).catch(function(){{
-                osOrientationLocked=false;
-                applyLayout(true);
-              }});
-            }}else{{
-              osOrientationLocked=false;
-            }}
-            setTimeout(function(){{applyLayout(true);}},160);
-            setTimeout(function(){{applyLayout(true);}},380);
-          }}).catch(function(){{
-            osOrientationLocked=false;
+      function triggerDoubleRafFsLayout(){{
+        requestAnimationFrame(function(){{
+          requestAnimationFrame(function(){{
             applyLayout(true);
+            startFsVerifyLoop();
           }});
+        }});
+      }}
+      function toggleFS(){{
+        if(!ENABLE_FS)return;
+        var d=document,isFS=isNativeFullscreen()||(wrap&&wrap.classList.contains('is-fs'));
+        if(!isFS){{
+          var t=d.documentElement,rq=t.requestFullscreen||t.webkitRequestFullscreen;
+          if(rq){{
+            Promise.resolve(rq.call(t)).then(function(){{
+              requestScreenWakeLock();
+              if(screen.orientation&&screen.orientation.lock){{
+                screen.orientation.lock('landscape').then(function(){{
+                  osOrientationLocked=true;
+                  triggerDoubleRafFsLayout();
+                }}).catch(function(){{
+                  osOrientationLocked=false;
+                  triggerDoubleRafFsLayout();
+                }});
+              }}else{{
+                osOrientationLocked=false;
+                triggerDoubleRafFsLayout();
+              }}
+            }}).catch(function(){{
+              osOrientationLocked=false;
+              setParentIframeFS(true);
+              triggerDoubleRafFsLayout();
+            }});
+          }}else{{
+            osOrientationLocked=false;
+            setParentIframeFS(true);
+            triggerDoubleRafFsLayout();
+          }}
         }}else{{
           osOrientationLocked=false;
+          stopFsVerifyLoop();
           releaseScreenWakeLock();
           setParentIframeFS(false);
-          var ex=d.exitFullscreen||d.webkitExitFullscreen;
-          if(ex)ex.call(d);
+          if(isNativeFullscreen()){{
+            var ex=d.exitFullscreen||d.webkitExitFullscreen;
+            if(ex)ex.call(d);
+          }}
           if(screen.orientation&&screen.orientation.unlock)try{{screen.orientation.unlock();}}catch(e){{}}
+          updateZoomMode(false);
+          applyLayout(false);
+          if(btn)btn.textContent='⛶ 横拡大';
         }}
       }}
       function onFSChange(){{
-        var isFS=!!(document.fullscreenElement||document.webkitFullscreenElement);
+        var isFS=isNativeFullscreen();
         if(!isFS){{
           osOrientationLocked=false;
+          stopFsVerifyLoop();
           releaseScreenWakeLock();
           setParentIframeFS(false);
         }}else{{
-          setParentIframeFS(true);
           requestScreenWakeLock();
         }}
         if(btn)btn.textContent=isFS?'✕ 戻す':'⛶ 横拡大';
         updateZoomMode(isFS);
-        [0,120,350,650].forEach(function(ms){{setTimeout(function(){{applyLayout(isFS);}},ms);}});
+        if(isFS){{
+          triggerDoubleRafFsLayout();
+        }}else{{
+          applyLayout(false);
+        }}
       }}
-      var rt=null;function scheduleResize(){{if(rt)clearTimeout(rt);rt=setTimeout(function(){{applyLayout(!!(document.fullscreenElement||document.webkitFullscreenElement));}},60);}}
-      window.addEventListener('resize',scheduleResize);if(typeof ResizeObserver!=='undefined')new ResizeObserver(scheduleResize).observe(wrap||el);
+      var rt=null;
+      function scheduleResize(fromObserver){{
+        var isFS=isNativeFullscreen()||(wrap&&wrap.classList.contains('is-fs'));
+        if(fromObserver && isFS) return;
+        if(rt)clearTimeout(rt);
+        rt=setTimeout(function(){{
+          var curFs=isNativeFullscreen()||(wrap&&wrap.classList.contains('is-fs'));
+          applyLayout(curFs);
+          if(curFs) startFsVerifyLoop();
+        }},60);
+      }}
+      window.addEventListener('resize',function(){{scheduleResize(false);}});
+      if(window.visualViewport){{
+        window.visualViewport.addEventListener('resize',function(){{scheduleResize(false);}});
+      }}
+      if(typeof ResizeObserver!=='undefined'){{
+        new ResizeObserver(function(){{scheduleResize(true);}}).observe(wrap||el);
+      }}
       if(ENABLE_FS){{
         document.addEventListener('fullscreenchange',onFSChange);
         document.addEventListener('webkitfullscreenchange',onFSChange);
-        window.addEventListener('orientationchange',function(){{setTimeout(function(){{applyLayout(!!(document.fullscreenElement||document.webkitFullscreenElement));}},220);}});
+        window.addEventListener('orientationchange',function(){{
+          var isFS=isNativeFullscreen()||(wrap&&wrap.classList.contains('is-fs'));
+          if(isFS){{
+            setTimeout(function(){{triggerDoubleRafFsLayout();}},180);
+          }}else{{
+            scheduleResize(false);
+          }}
+        }});
       }}
       // マルチタスク復帰時のブラックアウト即復旧＆WSサイレント再接続
       document.addEventListener('visibilitychange',function(){{
         if(document.visibilityState==='visible'){{
+          var isFS=isNativeFullscreen()||(wrap&&wrap.classList.contains('is-fs'));
           requestAnimationFrame(function(){{
-            applyLayout(!!(document.fullscreenElement||document.webkitFullscreenElement));
+            applyLayout(isFS);
+            if(isFS) startFsVerifyLoop();
             try{{chart.setOption({{}},{{notMerge:false,lazyUpdate:false}});}}catch(e){{}}
           }});
-          if(document.fullscreenElement||document.webkitFullscreenElement){{
+          if(isFS){{
             requestScreenWakeLock();
           }}
           if(HAS_WS_CONN && typeof connectFinnhubWS==='function' && (!ws || ws.readyState===WebSocket.CLOSED || ws.readyState===WebSocket.CLOSING)){{
@@ -1956,16 +2064,18 @@ def _render_echarts(
           }}
         }}
       }});
-      setTimeout(scheduleResize,70);setTimeout(scheduleResize,280);
+      setTimeout(function(){{scheduleResize(false);}},70);
+      setTimeout(function(){{scheduleResize(false);}},280);
       {sound_and_ws_js}
     </script></body></html>"""
     components.html(html_code, height=height + 2)
 
 
-def _render_live_clock(sync_interval: int = 15, active: bool = True):
-    dot_col, st_lbl, b_col, l_col = ("#10b981", "LIVE SYNC", "rgba(16,185,129,.22)", "#6ee7b7") if active else ("#64748b", "STATIC HOLD", "rgba(148,163,184,.12)", "#94a3b8")
+def _render_live_clock(sync_interval: int = 15, active: bool = True, ws_badge_html: str = ""):
+    dot_col, st_lbl, b_col, l_col = ("#10b981", "LIVE SYNC", "rgba(16,185,129,.22)", "#6ee7b7") if active else ("#64748b", "STATIC HOLD", "rgba(148,163,184,.10)", "#94a3b8")
     r_html = f'PATCH <span id="cd" class="cnt">{sync_interval}s</span>' if active else '<span>手動同期モード</span>'
-    components.html(f"""<!DOCTYPE html><html><head><meta charset="UTF-8"><style>html,body{{width:100%;margin:0;padding:0;background:#050811;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;}}.bar{{display:flex;justify-content:space-between;align-items:center;background:#0b1120;border:1px solid {b_col};border-radius:6px;padding:2px 8px;font-size:9.3px;color:#e2e8f0;}}.dot{{width:5px;height:5px;background:{dot_col};border-radius:50%;display:inline-block;margin-right:5px;}}.left{{display:flex;align-items:center;color:{l_col};font-weight:700;}}.right{{color:#64748b;font-size:8.8px;}}.cnt{{color:#38bdf8;font-weight:700;}}</style></head><body><div class="bar"><div class="left"><span class="dot"></span>{st_lbl} <span id="clk" style="margin-left:6px;color:#f8fafc;">--:--:--</span> JST</div><div class="right">{r_html}</div></div><script>var rem={sync_interval},act={'true' if active else 'false'};window.addEventListener('message',function(ev){{try{{if(ev&&ev.data&&ev.data.type==='DD_CLOCK_RESET'){{rem=Number(ev.data.interval)||15;var cd=document.getElementById('cd');if(cd&&act)cd.textContent=rem+'s';}}}}catch(e){{}}}});function tick(){{var n=new Date(),j=new Date(n.getTime()+(n.getTimezoneOffset()+540)*60000);document.getElementById('clk').textContent=String(j.getHours()).padStart(2,'0')+':'+String(j.getMinutes()).padStart(2,'0')+':'+String(j.getSeconds()).padStart(2,'0');if(act){{var cd=document.getElementById('cd');if(cd)cd.textContent=rem+'s';rem=rem>1?rem-1:{sync_interval};}}}}tick();setInterval(tick,1000);</script></body></html>""", height=22)
+    mid_html = f'<div class="mid">{ws_badge_html}</div>' if ws_badge_html else ''
+    components.html(f"""<!DOCTYPE html><html><head><meta charset="UTF-8"><style>html,body{{width:100%;margin:0;padding:0;background:#050811;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;}}.bar{{height:22px;box-sizing:border-box;display:flex;justify-content:space-between;align-items:center;gap:6px;background:#0b1120;border:1px solid {b_col};border-radius:6px;padding:0 8px;font-size:9.2px;color:#e2e8f0;}}.dot{{width:5px;height:5px;background:{dot_col};border-radius:50%;display:inline-block;margin-right:5px;}}.left{{display:flex;align-items:center;color:{l_col};font-weight:700;white-space:nowrap;}}.mid{{display:flex;align-items:center;color:#7dd3fc;font-size:8.8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}}.right{{color:#64748b;font-size:8.8px;white-space:nowrap;}}.cnt{{color:#38bdf8;font-weight:700;}}</style></head><body><div class="bar"><div class="left"><span class="dot"></span>{st_lbl} <span id="clk" style="margin-left:6px;color:#f8fafc;">--:--:--</span> JST</div>{mid_html}<div class="right">{r_html}</div></div><script>var rem={sync_interval},act={'true' if active else 'false'};window.addEventListener('message',function(ev){{try{{if(ev&&ev.data&&ev.data.type==='DD_CLOCK_RESET'){{rem=Number(ev.data.interval)||15;var cd=document.getElementById('cd');if(cd&&act)cd.textContent=rem+'s';}}}}catch(e){{}}}});function tick(){{var n=new Date(),j=new Date(n.getTime()+(n.getTimezoneOffset()+540)*60000);document.getElementById('clk').textContent=String(j.getHours()).padStart(2,'0')+':'+String(j.getMinutes()).padStart(2,'0')+':'+String(j.getSeconds()).padStart(2,'0');if(act){{var cd=document.getElementById('cd');if(cd)cd.textContent=rem+'s';rem=rem>1?rem-1:{sync_interval};}}}}tick();setInterval(tick,1000);</script></body></html>""", height=22)
 
 
 def _build_spark_svg(prices: np.ndarray) -> str:
@@ -2017,7 +2127,29 @@ def _build_trans_banner_info(traj: dict, exp_reg: dict, active_dip_time: str, ac
         return "dd-trans-banner", f"寄り前待機モード → 想定始値 {_fmt_cur(traj['est_open_px'], is_jp)} からの押し目候補 {active_dip_time}・高値想定 {active_peak_time} を事前チェック"
 
 
-def _render_chart_legend_panel(traj: dict, chart_mode: str, opt_lines: list, short_3way: dict, exp_reg: dict, active_dip_time: str, active_peak_time: str, cur_vwap_now, curr_px: float, is_jp: bool, active_lab, is_1m_zoom: bool = False, zoom_1m_data: dict = None, lvn_zones: list = None, open_anchor_info: dict = None, disp_locked_p15: list = None, disp_locked_p85: list = None):
+def _render_chart_footer_and_legend(
+    traj: dict,
+    chart_mode: str,
+    opt_lines: list,
+    short_3way: dict,
+    exp_reg: dict,
+    active_dip_time: str,
+    active_peak_time: str,
+    cur_vwap_now,
+    curr_px: float,
+    is_jp: bool,
+    active_lab,
+    scen_probs: dict,
+    use_live_basis: bool,
+    shock_ext_pct: float,
+    is_1m_zoom: bool = False,
+    zoom_1m_data: dict = None,
+    lvn_zones: list = None,
+    open_anchor_info: dict = None,
+    disp_locked_p15: list = None,
+    disp_locked_p85: list = None,
+    mode_desc_note: str = "",
+):
     exp_active = bool(exp_reg.get("active"))
     sw_l = lambda c, st="solid", w=2: f'<span style="display:inline-block;width:12px;height:0;border-top:{w}px {st} {c};flex-shrink:0;"></span>'
     sw_b = lambda bg, bd: f'<span style="display:inline-block;width:12px;height:7px;background:{bg};border:1px solid {bd};border-radius:2px;flex-shrink:0;"></span>'
@@ -2053,10 +2185,67 @@ def _render_chart_legend_panel(traj: dict, chart_mode: str, opt_lines: list, sho
         if active_lab and "LAB TP/SL" in opt_lines: cards.append((sw_l("#10b981", "dashed"), "LAB TP/SL", "LAB上位足が算出した利確・損切り線"))
         cards.append((sw_l("#22d3ee"), "下段 出来高&CVD", "陽線/陰線出来高と買い売り累積差"))
 
+    # セクション①: 短期3分岐確率
+    sec1_html = ""
+    if is_1m_zoom and isinstance(zoom_1m_data, dict) and zoom_1m_data.get("valid"):
+        sec1_html = (
+            f'<div class="dd-cf-sec"><div class="dd-3way-row">'
+            f'<span style="color:#7dd3fc;font-weight:800;">1分足・直近10分3分岐:</span>'
+            f'<span><span id="dd-3w-up" style="color:#6ee7b7;font-weight:800;">▲上昇 {zoom_1m_data["p_up"]}%</span> / '
+            f'<span id="dd-3w-fl" style="color:#cbd5e1;font-weight:800;">▶横ばい {zoom_1m_data["p_flat"]}%</span> / '
+            f'<span id="dd-3w-dn" style="color:#fca5a5;font-weight:800;">▼下落 {zoom_1m_data["p_down"]}%</span></span>'
+            f'</div></div>'
+        )
+    elif "場中30分・3分岐点線（スコア比%）" in opt_lines and short_3way.get("active"):
+        mlb = f' <span style="background:#111827;border:1px solid rgba(168,85,247,.38);color:#cbd5e1;padding:1px 5px;border-radius:4px;font-size:8.6px;">ML学習(N={short_3way["ml_samples"]})</span>' if short_3way.get("ml_used") else ""
+        sec1_html = (
+            f'<div class="dd-cf-sec"><div class="dd-3way-row">'
+            f'<span style="color:#7dd3fc;font-weight:800;">短期{short_3way["horizon"]*5}分3分岐:{mlb}</span>'
+            f'<span><span id="dd-3w-up" style="color:#6ee7b7;font-weight:800;">▲上昇 {short_3way["p_up"]}%</span> / '
+            f'<span id="dd-3w-fl" style="color:#cbd5e1;font-weight:800;">▶横ばい {short_3way["p_flat"]}%</span> / '
+            f'<span id="dd-3w-dn" style="color:#fca5a5;font-weight:800;">▼下落 {short_3way["p_down"]}%</span></span>'
+            f'</div></div>'
+        )
+
+    # セクション②: 500本MCシナリオ配分バー
+    basis_txt = "ライブ連動" if use_live_basis else "朝ロック基準"
+    shk_txt = f" / 衝撃波{shock_ext_pct:+.2f}%" if abs(shock_ext_pct) > 0.01 else ""
+    sec2_html = (
+        f'<div class="dd-cf-sec">'
+        f'<div style="display:flex;justify-content:space-between;align-items:center;font-size:9px;">'
+        f'<span style="font-weight:800;color:#64748b;">SCENARIO ALLOCATION // 500本MC配分</span>'
+        f'<span style="font-family:JetBrains Mono,monospace;color:#64748b;font-size:8.6px;">{basis_txt}{shk_txt}</span>'
+        f'</div>'
+        f'<div class="dd-prob-stack">'
+        f'<div id="dd-prob-bar-bull" style="width:{scen_probs["bull"]}%;background:#10b981;"></div>'
+        f'<div id="dd-prob-bar-range" style="width:{scen_probs["range"]}%;background:#38bdf8;"></div>'
+        f'<div id="dd-prob-bar-fade" style="width:{scen_probs["fade"]}%;background:#f59e0b;"></div>'
+        f'<div id="dd-prob-bar-bear" style="width:{scen_probs["bear"]}%;background:#ef4444;"></div>'
+        f'</div>'
+        f'<div class="dd-prob-legend">'
+        f'<div style="color:#6ee7b7;">● 上振れ突破 <b id="dd-prob-txt-bull">{scen_probs["bull"]:.1f}%</b></div>'
+        f'<div style="color:#7dd3fc;">● 標準レンジ <b id="dd-prob-txt-range">{scen_probs["range"]:.1f}%</b></div>'
+        f'<div style="color:#fde047;">● 窓埋め反転 <b id="dd-prob-txt-fade">{scen_probs["fade"]:.1f}%</b></div>'
+        f'<div style="color:#fca5a5;">● 下振れ崩壊 <b id="dd-prob-txt-bear">{scen_probs["bear"]:.1f}%</b></div>'
+        f'</div>'
+        f'</div>'
+    )
+
+    # セクション③: 翻訳バナー ＋ 凡例チップリボン
     pills_html = "".join(f'<span class="dd-leg-pill">{sw}<span>{html.escape(nm)}</span></span>' for sw, nm, _ in cards)
+    sec3_html = (
+        f'<div class="dd-cf-sec">'
+        f'<div id="dd-trans-banner" class="{b_cls}">{html.escape(b_txt)}</div>'
+        f'<div class="dd-chip-ribbon">{pills_html}</div>'
+        f'</div>'
+    )
+
+    st.markdown(f'<div class="dd-chart-footer-card">{sec1_html}{sec2_html}{sec3_html}</div>', unsafe_allow_html=True)
+
     cards_html = "".join(f'<div class="dd-leg-card"><div class="dd-leg-head">{sw}<span>{html.escape(nm)}</span></div><div class="dd-leg-desc">{html.escape(d)}</div></div>' for sw, nm, d in cards)
-    st.markdown(f'<div class="dd-legend-panel"><div id="dd-trans-banner" class="{b_cls}">{html.escape(b_txt)}</div><div class="dd-chip-ribbon">{pills_html}</div></div>', unsafe_allow_html=True)
     with st.expander("アクティブ凡例の詳細 ＆ 専門指標クイック辞典", expanded=False):
+        if mode_desc_note:
+            st.markdown(f'<div style="font-size:10px;color:#7dd3fc;margin-bottom:6px;padding:4px 7px;background:#111827;border-radius:5px;border:1px solid rgba(148,163,184,.09);">{html.escape(mode_desc_note)}</div>', unsafe_allow_html=True)
         st.markdown(f'<div class="dd-legend-grid" style="margin-bottom:8px;">{cards_html}</div>', unsafe_allow_html=True)
         st.markdown('<div style="font-size:10.5px;line-height:1.6;color:#cbd5e1;">・<b>非破壊リアルタイム同期：</b> 15s自動ON時はチャートフレームを破棄せず最新データのみを注入するため、横向き大画面でも画面戻りや点滅が起きません。<br>・<b>音声＆電子音トリガー監視官：</b> チャート右上「🔇 音声OFF」をONにすると、Entry到達・+1.0R到達・TP到達・SL接近・速報重要ニュース検知を電子音と音声で即時通知します。<br>・<b>LVN真空帯（流動性真空地帯）：</b> 28分割出来高プロファイルで商いが極端に薄い価格帯。レジスタンス抜けやサポート割れ時に価格が一気に走りやすいエアポケットです。<br>・<b>二壁FPT到達確率：</b> 大引けまでに「損切りライン(SL)へ先に触れずに利確目標(TP)へ到達する」500本モンテカルロ確率モデルに基づく物理確率です。</div>', unsafe_allow_html=True)
 # === PART 3 / 5 ===
@@ -4179,7 +4368,7 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
     }
 # === PART 5 / 5 ===
 # =========================================================================
-# 8. 実測5軸レーダー・AIメモ生成・LAB共有・メイン関数（v22.0 完全版）
+# 8. 実測5軸レーダー・AIメモ生成・LAB共有・メイン関数（v22.1 完全版）
 # =========================================================================
 def _compute_real_5axis(info: dict, ovh_pct: float, gov_cnt: int) -> tuple:
     axes, vals, miss = [], [], []
@@ -4206,7 +4395,7 @@ def _render_valuation_gauges(info: dict, is_jp: bool):
     if (hi := info.get("heldPercentInstitutions")) is not None and float(hi) > 0:
         v = float(hi) * 100.0 if float(hi) <= 1.0 else float(hi); gs.append(("機関投資家保有率", f"{v:.1f}%", float(np.clip(v, 5.0, 100.0)), "#c084fc", "大口フロー影響度"))
     if not gs: return
-    cards = "".join(f'<div class="dd-val-card"><div style="display:flex;justify-content:space-between;align-items:baseline;"><span style="font-size:10px;font-weight:700;color:#cbd5e1;">{html.escape(l)}</span><span style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{c};">{html.escape(v)}</span></div><div class="dd-val-track"><div class="dd-val-fill" style="width:{p:.1f}%;background:{c};"></div></div><div style="font-size:8.8px;color:#94a3b8;margin-top:2px;">{html.escape(s)}</div></div>' for l, v, p, c, s in gs)
+    cards = "".join(f'<div class="dd-val-card"><div style="display:flex;justify-content:space-between;align-items:baseline;"><span style="font-size:10px;font-weight:700;color:#cbd5e1;">{html.escape(l)}</span><span style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{c};">{html.escape(v)}</span></div><div class="dd-val-track"><div class="dd-val-fill" style="width:{p:.1f}%;background:{c};"></div></div><div style="font-size:8.8px;color:#64748b;margin-top:2px;">{html.escape(s)}</div></div>' for l, v, p, c, s in gs)
     st.markdown(f'<div class="dd-val-grid">{cards}</div>', unsafe_allow_html=True)
 
 
@@ -4304,11 +4493,11 @@ def _format_lab_deep_context(lab_full: dict, lab_council: dict) -> str:
 
 
 def _render_unified_guide():
-    st.markdown('<div class="dd-guide-box"><b>v22.0 クオンツ＆プロ端末 操作ガイド</b><br>1. <b>非破壊15秒完全同期:</b> 「15s自動」ON時は重い過去計算とDB通信を完全分離・キャッシュ化し、チャートフレーム・マクロ帯・シナリオ配分・HUD・速報ティッカーを点滅ゼロで同期します。<br>2. <b>紫線（朝ロック）の始値アンカー補正:</b> チャート設定内の「紫線を始値に合わせる」ON（初期値OFF・生ロック基準）で、寄付Gap誤差を切り離し日中波形の精度を直感的に比較できます。<br>3. <b>音声＆電子音トリガー監視官:</b> チャート右上の「🔇 音声OFF」をONにすると、Entry到達・+1.0R到達・TP到達・SL接近・速報重要ニュース検知を電子音と音声で即時通知します。<br>4. <b>リアルタイムEV＆二壁FPT脈拍ゲージ:</b> 現在価格（成行基準）での「物理的二壁FPT勝率 vs 損益分岐勝率」とRR比を500本モンテカルロで常時算出し、好機・待機・飛びつき禁止を即断できます。<br>5. <b>1行コマンドドック（執行 / レーダー / シナリオ / 計算）:</b> チャート直下（PC表示時は右カラム）の4切替バーで執行管理と市場解析を瞬時に切り替えられます。</div>', unsafe_allow_html=True)
+    st.markdown('<div class="dd-guide-box"><b>v22.1 クオンツ＆プロ端末 操作ガイド</b><br>1. <b>非破壊15秒完全同期:</b> 「15s自動」ON時は重い過去計算とDB通信を完全分離・キャッシュ化し、チャートフレーム・マクロ帯・シナリオ配分・HUD・速報ティッカーを点滅ゼロで同期します。<br>2. <b>Cleanデフォルト＆ワンタップ重ね合わせ:</b> 場中は「実測・ライブ軌道・朝ロック・NOWピル・3分岐・VWAP・CVD」の最小コア表示に研ぎ澄まし、予測ファン・LAB TP/SL・LVN・節目はチャート直上チップから1タップで瞬時に重ねられます。<br>3. <b>横拡大フルスクリーン自己修復エンジン:</b> 「⛶ 横拡大」押下時にキャンバス寸法を直接固定＆自己修復監視ループで検証し、スマホ横持ちでも確実に画面いっぱいに描画します。<br>4. <b>音声＆電子音トリガー監視官:</b> チャート右上「🔇 音声OFF」をONにすると、Entry到達・+1.0R到達・TP到達・SL接近・速報重要ニュース検知を電子音と音声で即時通知します。<br>5. <b>1行コマンドドック（執行 / レーダー / シナリオ / 計算）:</b> チャート直下（PC表示時は右カラム）の4切替バーで執行管理と市場解析を瞬時に切り替えられます。</div>', unsafe_allow_html=True)
 
 
 # =========================================================================
-# 9. メインエントリ関数（YAMASHISHI DEEP DIVE v22.0 完全版）
+# 9. メインエントリ関数（YAMASHISHI DEEP DIVE v22.1 完全版）
 # =========================================================================
 def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイトレード", gemini_api_key: str = "", lab_ctx: dict = None):
     _inject_dd_css()
@@ -4321,7 +4510,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
 
     # 1行目：タイトル（左）＋ 操作ガイド ＋ LABへ戻る
     h1, h2, h3 = st.columns([2.25, 0.85, 0.90])
-    h1.markdown('<div class="dd-cmd-header"><div class="dd-cmd-title">YAMASHISHI DEEP DIVE<span>v22.0</span></div><div class="dd-cmd-sub">非破壊15s完全同期・500本MC確率・音声監視・速報検知</div></div>', unsafe_allow_html=True)
+    h1.markdown('<div class="dd-cmd-header"><div class="dd-cmd-title">YAMASHISHI DEEP DIVE<span>v22.1</span></div><div class="dd-cmd-sub">非破壊15s完全同期・500本MC確率・音声監視・速報検知</div></div>', unsafe_allow_html=True)
     with h2:
         with (st.popover("操作ガイド", use_container_width=True) if hasattr(st, "popover") else st.expander("操作ガイド")):
             _render_unified_guide()
@@ -4696,9 +4885,9 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             den = max(n_sl_tot - 1 - la_idx, 1)
             return [None if v is None else (round(float(v), 2) if i <= la_idx else round(float(v) * (1.0 + (shock_ext_pct / 100.0) * ((i - la_idx) / den)), 2)) for i, v in enumerate(arr)]
 
-        _render_live_clock(sync_interval=15, active=auto_sync)
-        if ws_active_us:
-            st.markdown(f'<div class="dd-ws-badge"><span>● <b>Finnhub WS 接続構成</b> ({html.escape(fc)})</span><span style="color:#94a3b8;font-size:8.8px;">接続状態はチャート内表示</span></div>', unsafe_allow_html=True)
+        # テレメトリーバー統合（時計 ＋ 米国株WS READY を高さ22pxの1行に統合）
+        ws_inline_badge = f'<span style="color:#38bdf8;font-weight:800;">● WS READY</span>&nbsp;<span style="color:#64748b;">({html.escape(fc)})</span>' if ws_active_us else ""
+        _render_live_clock(sync_interval=15, active=auto_sync, ws_badge_html=ws_inline_badge)
 
         if macro_data:
             chips = "".join(f'<div class="dd-macro-chip"><span style="color:#64748b;">{macro_data[k]["label"]}{"⚡" if macro_data[k].get("is_rt") else ""}</span><span id="dd-mac-{k}" style="color:{"#10b981" if macro_data[k]["diff_pct"]>=0 else "#ef4444"};font-weight:700;">{macro_data[k]["diff_pct"]:+.2f}%</span></div>' for k in ["SOX", "SP500", "NQ_FUT", "ES_FUT", "NK_FUT", "USDJPY", "US10Y", "OIL", "VIX"] if k in macro_data)
@@ -5043,15 +5232,16 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                     sel_preset = (p_col.pills("表示プリセット", cur_snap["presets"], default="📈 今の予測", selection_mode="single", label_visibility="collapsed", key="dd_preset_sel") or "📈 今の予測") if hasattr(p_col, "pills") else p_col.radio("表示プリセット", cur_snap["presets"], index=0, horizontal=True, label_visibility="collapsed", key="dd_preset_sel")
                     sel_tf = tf_col.selectbox("表示足", ["5分足(1日全体)", "1分足(直近90分ズーム)"], label_visibility="collapsed", key="dd_tf_mode")
 
-                    # Cleanデフォルト（本当に必要な5要素に厳選し初期ノイズを削減）
+                    # Cleanデフォルト最適化（場中は実測・ライブ修正・朝ロック・NOW・3分岐・VWAP・CVDの最小コア構成）
                     if sel_preset == "📈 今の予測":
-                        pmi, prl = 2, ["場中30分・3分岐点線（スコア比%）", "予測レンジ帯（ファン）", "VWAP", "出来高"] + (["LAB TP/SL"] if active_lab else [])
+                        pmi, prl = 2, ["場中30分・3分岐点線（スコア比%）", "VWAP", "出来高"]
                     elif sel_preset == "🔍 朝の答え合わせ":
                         pmi, prl = 1, ["場中30分・3分岐点線（スコア比%）", "予測レンジ帯（ファン）", "寄り30分高安（ORB）", "出来高"]
                     else:
                         pmi, prl = 0, ["場中30分・3分岐点線（スコア比%）", "流動性真空帯（LVN加速ゾーン）", "VWAP", "VWAP±σ", "前日/当日高安（PDH/PDL/HOD/LOD）", "心理的キリ番節目", "出来高"] + (["LAB×DD 統合エントリー帯/+1.0R", "LAB TP/SL"] if active_lab else [])
 
                     quick_chip_map = [
+                        ("予測ファン", "予測レンジ帯（ファン）"),
                         ("類似Top-1", "類似実測波形（Top-1）"),
                         ("LVN真空帯", "流動性真空帯（LVN加速ゾーン）"),
                         ("高ボラ帯", "高ボラ狩り場帯"),
@@ -5064,7 +5254,8 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                         ("ORB", "寄り30分高安（ORB）"),
                     ]
                     if active_lab:
-                        quick_chip_map.insert(0, ("統合Entry/+1R", "LAB×DD 統合エントリー帯/+1.0R"))
+                        quick_chip_map.insert(1, ("LAB TP/SL", "LAB TP/SL"))
+                        quick_chip_map.insert(2, ("統合Entry/+1R", "LAB×DD 統合エントリー帯/+1.0R"))
 
                     chip_labels = [c[0] for c in quick_chip_map]
                     opt_to_lbl = {v: k for k, v in quick_chip_map}
@@ -5105,6 +5296,11 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                                 next_list.append(opt_nm)
                         st.session_state["dd_opt_lines"] = next_list
 
+                    med_info = cur_snap["traj"].get("medoid_analog")
+                    med_cap = f" ｜ 最類似実測: {med_info['date']} (Gap {med_info['gap_pct']:+.2f}% / ATR補正×{med_info.get('amp_scale',1.0):.2f})" if ("類似実測波形（Top-1）" in (st.session_state.get("dd_opt_lines") or []) and isinstance(med_info, dict) and med_info.get("date")) else ""
+                    pdesc = {"📈 今の予測": "ライブ修正軌道（固有波動合成）＋ 場中30分3分岐 ＋ VWAP ＋ 下段CVD同期（Clean最小コア表示）", "🔍 朝の答え合わせ": "寄り前ロック予測 vs 当日実測 ＋ 分位点ファン ＋ 寄り30分高安 ＋ 下段CVD同期", "🏦 大口・節目": "VWAP±σ ＋ PDH/PDL/HOD/LOD ＋ キリ番 ＋ LVN真空帯 ＋ 下段CVD"}
+                    mode_desc_full = f"表示中: {pdesc.get(sel_preset, '')}{med_cap}"
+
                     with cfg_col:
                         with (st.popover("設定", use_container_width=True) if hasattr(st, "popover") else st.expander("設定")):
                             chart_mode = st.radio("軌道モード", cur_snap["modes"], index=pmi, key="dd_chart_mode")
@@ -5112,6 +5308,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                             opt_lines = st.multiselect("表示レイヤー", line_opts, key="dd_opt_lines", on_change=_on_opt_lines_change)
                             if not is_jp:
                                 st.text_input("Finnhub APIキー (米国株WS用)", type="password", key="dd_finnhub_key_input", placeholder="secrets未設定時に一時入力")
+                            st.caption(mode_desc_full)
 
                     # チャート直上のワンタップ・オーバーレイ切替チップ（設定ポップオーバーと双方向同期）
                     st.markdown('<div class="dd-quick-ovl-bar">', unsafe_allow_html=True)
@@ -5224,18 +5421,20 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                         ]
                         for _s in s_1m:
                             _s.setdefault("id", _s["name"])
-                        ws_1m_note = "（WS接続時は最新1分足のみティック追従）" if ws_live_sym else ""
-                        st.caption(f"表示中: 1分足マイクロ・ズーム（{z1['target_date']} 直近90本 ＋ 9/20EMA ＋ VWAP ＋ 10分3分岐 ＋ 下段CVD）{ws_1m_note}")
                         _render_echarts(
                             {"backgroundColor": "#050811", "legend": {"show": False}, "axisPointer": {"link": [{"xAxisIndex": "all"}]}, "grid": [{"top": 12, "height": "65%", "left": 6, "right": rp1, "containLabel": False}, {"top": "77%", "height": "17%", "left": 6, "right": rp1, "containLabel": False}], "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1], "filterMode": "none"}], "xAxis": [{"type": "category", "gridIndex": 0, "boundaryGap": True, "data": z1["times"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"show": False}}, {"type": "category", "gridIndex": 1, "boundaryGap": True, "data": z1["times"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}], "yAxis": [{"type": "value", "gridIndex": 0, "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.04)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "gridIndex": 1, "show": False, "axisPointer": {"show": False}}, {"type": "value", "gridIndex": 1, "position": "right", "scale": True, "splitLine": {"show": False}, "axisLabel": {"color": "#22d3ee", "fontSize": 8}}], "series": s_1m},
                             height=chart_h, use_hud_tooltip=True, is_jp=is_jp, enable_fullscreen=True, is_dual_grid=True, chart_key=f"dd_1m_{fc}",
                             finnhub_key=finnhub_k_now, live_symbol=ws_live_sym, is_1m_mode=True, pos_ctx=pos_state, alert_ctx=alert_payload,
                         )
-                        st.markdown(f'<div class="dd-3way-strip"><span style="color:#7dd3fc;font-weight:800;">1分足・直近10分3分岐:</span><span><span id="dd-3w-up" style="color:#6ee7b7;font-weight:800;">▲上昇 {z1["p_up"]}%</span> / <span id="dd-3w-fl" style="color:#cbd5e1;font-weight:800;">▶横ばい {z1["p_flat"]}%</span> / <span id="dd-3w-dn" style="color:#fca5a5;font-weight:800;">▼下落 {z1["p_down"]}%</span></span></div>', unsafe_allow_html=True)
-                        _render_chart_legend_panel(tr_c, chart_mode, opt_lines, cur_snap["short_3way"], cur_snap["exp_reg"], cur_snap["active_dip_time"], cur_snap["active_peak_time"], cur_snap["cur_vwap_now"], cp_c, is_jp, active_lab, True, z1, cur_snap["lvn_zones"], cur_snap["open_anchor_info"], cur_snap["disp_locked_p15"], cur_snap["disp_locked_p85"])
+                        _render_chart_footer_and_legend(
+                            tr_c, chart_mode, opt_lines, cur_snap["short_3way"], cur_snap["exp_reg"],
+                            cur_snap["active_dip_time"], cur_snap["active_peak_time"], cur_snap["cur_vwap_now"], cp_c,
+                            is_jp, active_lab, cur_snap["scen_probs"], cur_snap["use_live_basis"], cur_snap["shock_ext_pct"],
+                            True, z1, cur_snap["lvn_zones"], cur_snap["open_anchor_info"],
+                            cur_snap["disp_locked_p15"], cur_snap["disp_locked_p85"],
+                            mode_desc_note=f"1分足マイクロ・ズーム（{z1['target_date']} 直近90本 ＋ 9/20EMA ＋ VWAP ＋ 10分3分岐 ＋ 下段CVD）",
+                        )
                     else:
-                        med_info = tr_c.get("medoid_analog")
-                        med_cap = f" ｜ 最類似実測: {med_info['date']} (Gap {med_info['gap_pct']:+.2f}% / ATR補正×{med_info.get('amp_scale',1.0):.2f})" if ("類似実測波形（Top-1）" in opt_lines and isinstance(med_info, dict) and med_info.get("date")) else ""
                         oa_cap = f" ｜ 紫線始値補正ON (寄付Gap誤差 {cur_snap['open_anchor_info']['gap_err_pct']:+.2f}%)" if (cur_snap["open_anchor_info"].get("applied") and chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね")) else ""
                         ml_data = _ref_ml(cur_snap["ref_levels"], cp_c)
                         if tr_c["lunch_idx"] is not None: ml_data.append({"xAxis": tr_c["slots"][tr_c["lunch_idx"]], "lineStyle": {"color": "rgba(148,163,184,.28)", "type": "dashed", "width": 1.0}, "label": _vb("昼休", "#94a3b8")})
@@ -5276,8 +5475,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
 
                         cdi, cpi = (tr_c["live_dip_idx"], tr_c["live_peak_idx"]) if cur_snap["use_live_basis"] else (tr_c["locked_dip_idx"], tr_c["locked_peak_idx"])
                         ml_cfg = {"symbol": ["none", "none"], "data": _declutter_marklines(ml_data, cp_c, 0.85, bool(cdi <= 6 or cpi <= 6))} if ml_data else {}
-                        pdesc = {"📈 今の予測": "ライブ修正軌道（固有波動合成）＋ 分位点ファン ＋ 場中30分3分岐 ＋ 下段CVD同期", "🔍 朝の答え合わせ": "寄り前ロック予測 vs 当日実測 ＋ 寄り30分高安 ＋ 下段CVD同期", "🏦 大口・節目": "VWAP±σ ＋ PDH/PDL/HOD/LOD ＋ キリ番 ＋ 出来高急増 ＋ 下段CVD"}
-                        st.caption(f"表示中: {pdesc.get(sel_preset, '')}{med_cap}{oa_cap}{' ※LAB TP/SLの一部は現在値±12%外のため非表示' if lab_tpsl_hidden else ''}")
+                        full_mode_note = f"{mode_desc_full}{oa_cap}{' ※LAB TP/SLの一部は現在値±12%外のため非表示' if lab_tpsl_hidden else ''}"
 
                         if chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね"):
                             if tr_c["verify"]["has_verify"]:
@@ -5438,14 +5636,14 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                             finnhub_key=finnhub_k_now, live_symbol=ws_live_sym, is_1m_mode=False, pos_ctx=pos_state, alert_ctx=alert_payload,
                         )
 
-                        if show_3w:
-                            mlb = f' <span style="background:#111827;border:1px solid rgba(168,85,247,.38);color:#cbd5e1;padding:1px 5px;border-radius:4px;font-size:8.8px;">ML学習(N={s3w_c["ml_samples"]})</span>' if s3w_c.get("ml_used") else ""
-                            st.markdown(f'<div class="dd-3way-strip"><span style="color:#7dd3fc;font-weight:800;">短期{s3w_c["horizon"]*5}分3分岐:{mlb}</span><span><span id="dd-3w-up" style="color:#6ee7b7;font-weight:800;">▲上昇 {s3w_c["p_up"]}%</span> / <span id="dd-3w-fl" style="color:#cbd5e1;font-weight:800;">▶横ばい {s3w_c["p_flat"]}%</span> / <span id="dd-3w-dn" style="color:#fca5a5;font-weight:800;">▼下落 {s3w_c["p_down"]}%</span></span></div>', unsafe_allow_html=True)
-                        _render_chart_legend_panel(tr_c, chart_mode, opt_lines, s3w_c, cur_snap["exp_reg"], cur_snap["active_dip_time"], cur_snap["active_peak_time"], cur_snap["cur_vwap_now"], cp_c, is_jp, active_lab, False, None, cur_snap["lvn_zones"], cur_snap["open_anchor_info"], cur_snap["disp_locked_p15"], cur_snap["disp_locked_p85"])
-
-                    basis_txt = "ライブ連動" if cur_snap["use_live_basis"] else "朝ロック基準"
-                    shk_txt = f" / 衝撃波{cur_snap['shock_ext_pct']:+.2f}%" if abs(cur_snap["shock_ext_pct"]) > 0.01 else ""
-                    st.markdown(f'<div class="dd-prob-meter"><div style="display:flex;justify-content:space-between;align-items:center;font-size:9.5px;"><span style="font-weight:800;color:#94a3b8;">SCENARIO ALLOCATION // 500本MC・シナリオ配分（物理確率%）</span><span style="font-family:JetBrains Mono,monospace;color:#64748b;font-size:8.8px;">{basis_txt}{shk_txt}</span></div><div class="dd-prob-stack"><div id="dd-prob-bar-bull" style="width:{cur_snap["scen_probs"]["bull"]}%;background:#10b981;"></div><div id="dd-prob-bar-range" style="width:{cur_snap["scen_probs"]["range"]}%;background:#38bdf8;"></div><div id="dd-prob-bar-fade" style="width:{cur_snap["scen_probs"]["fade"]}%;background:#f59e0b;"></div><div id="dd-prob-bar-bear" style="width:{cur_snap["scen_probs"]["bear"]}%;background:#ef4444;"></div></div><div class="dd-prob-legend"><div style="color:#6ee7b7;">● 上振れ突破 <b id="dd-prob-txt-bull">{cur_snap["scen_probs"]["bull"]:.1f}%</b></div><div style="color:#7dd3fc;">● 標準レンジ <b id="dd-prob-txt-range">{cur_snap["scen_probs"]["range"]:.1f}%</b></div><div style="color:#fde047;">● 窓埋め反転 <b id="dd-prob-txt-fade">{cur_snap["scen_probs"]["fade"]:.1f}%</b></div><div style="color:#fca5a5;">● 下振れ崩壊 <b id="dd-prob-txt-bear">{cur_snap["scen_probs"]["bear"]:.1f}%</b></div></div></div>', unsafe_allow_html=True)
+                        _render_chart_footer_and_legend(
+                            tr_c, chart_mode, opt_lines, s3w_c, cur_snap["exp_reg"],
+                            cur_snap["active_dip_time"], cur_snap["active_peak_time"], cur_snap["cur_vwap_now"], cp_c,
+                            is_jp, active_lab, cur_snap["scen_probs"], cur_snap["use_live_basis"], cur_snap["shock_ext_pct"],
+                            False, None, cur_snap["lvn_zones"], cur_snap["open_anchor_info"],
+                            cur_snap["disp_locked_p15"], cur_snap["disp_locked_p85"],
+                            mode_desc_note=full_mode_note,
+                        )
 
                 if pc_cockpit:
                     left_col, right_col = st.columns([1.85, 1.0], gap="medium")
@@ -5456,8 +5654,9 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                     with left_col:
                         _render_chart_column_core(480)
                 else:
+                    # スマホ表示：チャート最優先動線（Hero → Chart → Command Dock）
+                    _render_chart_column_core(420)
                     _render_command_dock("mob", rerun_on_pos=True)
-                    _render_chart_column_core(415)
 
             elif active_tab == "マクロβ・曜日":
                 d_cells = "".join(f'<div class="dd-dow-cell" style="{"border:1.5px solid #fde047;background:rgba(250,204,21,.10);" if d["dow"]==next_wd else ""}"><div style="font-size:9.8px;color:{"#fde047" if d["dow"]==next_wd else "#94a3b8"};font-weight:800;">{d["label"]}曜 {"★対象" if d["dow"]==next_wd else ""}</div><div style="font-family:JetBrains Mono,monospace;font-size:12px;font-weight:800;color:{"#10b981" if d["avg"]>=0 else "#ef4444"};margin-top:2px;">{d["avg"]:+.2f}%</div><div style="font-size:9.2px;color:#cbd5e1;">勝率 {d["wr"]}%</div></div>' for d in dow_stats)
@@ -5545,7 +5744,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                         c_tag = f'<span style="background:rgba(250,204,21,.2);color:#fde047;font-weight:800;font-size:8.8px;padding:0 4px;border-radius:3px;margin-right:4px;">材料:{html.escape(it["catalyst_kw"])}</span>' if it.get("catalyst_kw") else ""
                         tc = "#fde047" if it["trust"] == "S" else ("#38bdf8" if it["trust"] == "A" else "#64748b")
                         sc = "#10b981" if it["sent"] == "POS" else ("#ef4444" if it["sent"] == "NEG" else "#94a3b8")
-                        n_parts.append(f'<div style="margin-bottom:7px;padding-bottom:5px;border-bottom:1px solid rgba(148,163,184,.08);">{b_tag}{c_tag}<span style="color:{tc};font-weight:800;font-size:9.5px;border:1px solid;padding:0 4px;border-radius:3px;margin-right:4px;">信頼度{it["trust"]}/{it["lang"]}</span><span style="color:{sc};font-weight:800;font-size:9.5px;margin-right:4px;">[{it["sent"]}]</span><span style="color:#94a3b8;font-size:9px;margin-right:4px;">(鮮度重み {it["decay_w"]:.1f})</span><a href="{html.escape(it["link"])}" target="_blank" style="color:#e2e8f0;text-decoration:none;font-weight:600;">{html.escape(it["title"])}</a> <span style="color:#64748b;font-size:9.5px;">({html.escape(it["source"] or "Wire")} / {html.escape(it["pub"])})</span></div>')
+                        n_parts.append(f'<div style="margin-bottom:7px;padding-bottom:5px;border-bottom:1px solid rgba(148,163,184,.08);">{b_tag}{c_tag}<span style="color:{tc};font-weight:800;font-size:9.5px;border:1px solid;padding:0 4px;border-radius:3px;margin-right:4px;">信頼度{it["trust"]}/{it["lang"]}</span><span style="color:{sc};font-weight:800;font-size:9.5px;margin-right:4px;">[{it["sent"]}]</span><span style="color:#64748b;font-size:9px;margin-right:4px;">(鮮度重み {it["decay_w"]:.1f})</span><a href="{html.escape(it["link"])}" target="_blank" style="color:#e2e8f0;text-decoration:none;font-weight:600;">{html.escape(it["title"])}</a> <span style="color:#64748b;font-size:9.5px;">({html.escape(it["source"] or "Wire")} / {html.escape(it["pub"])})</span></div>')
                     st.markdown(f'<div class="dd-dark-box"><b>GLOBAL INTELLIGENCE FEED // 日英高信頼ニュース（有効報道 {cur_news_r["fresh_cnt"]}件 / 一次 {cur_news_r["tier1_cnt"]}件）</b><br><br>{"".join(n_parts)}</div>', unsafe_allow_html=True)
 
                 wed = cur_snap["traj"]["weights_evolution"]; dbr = _make_default_brain(wed["active_regime"])
