@@ -4975,19 +4975,6 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                     else:
                         pmi, prl = 0, ["場中30分・3分岐点線（スコア比%）", "流動性真空帯（LVN加速ゾーン）", "VWAP", "VWAP±σ", "前日/当日高安（PDH/PDL/HOD/LOD）", "心理的キリ番節目", "出来高"] + (["LAB×DD 統合エントリー帯/+1.0R", "LAB TP/SL"] if active_lab else [])
 
-                    spsig = f"{sel_preset}::{is_short}"
-                    if st.session_state.get("dd_last_preset") != sel_preset or st.session_state.get("dd_last_style_sig") != spsig:
-                        st.session_state.update({"dd_last_preset": sel_preset, "dd_last_style_sig": spsig, "dd_chart_mode": cur_snap["modes"][pmi], "dd_opt_lines": [x for x in prl if x in line_opts]})
-
-                    with cfg_col:
-                        with (st.popover("設定", use_container_width=True) if hasattr(st, "popover") else st.expander("設定")):
-                            chart_mode = st.radio("軌道モード", cur_snap["modes"], index=pmi, key="dd_chart_mode")
-                            st.toggle("紫線を始値に合わせる", value=False, key="dd_anchor_locked_open", help="ONで朝ロック予測の紫線を当日最初の実測始値へ平行移動して波形比較しやすくします")
-                            opt_lines = st.multiselect("表示レイヤー", line_opts, default=[x for x in prl if x in line_opts], key="dd_opt_lines")
-                            if not is_jp:
-                                st.text_input("Finnhub APIキー (米国株WS用)", type="password", key="dd_finnhub_key_input", placeholder="secrets未設定時に一時入力")
-
-                    # チャート直上のワンタップ・オーバーレイ切替チップ（設定ポップオーバーと双方向同期）
                     quick_chip_map = [
                         ("類似Top-1", "類似実測波形（Top-1）"),
                         ("LVN真空帯", "流動性真空帯（LVN加速ゾーン）"),
@@ -5003,43 +4990,79 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                     if active_lab:
                         quick_chip_map.insert(0, ("統合Entry/+1R", "LAB×DD 統合エントリー帯/+1.0R"))
 
-                    cur_opt_set = set(st.session_state.get("dd_opt_lines", opt_lines))
                     chip_labels = [c[0] for c in quick_chip_map]
-                    lbl_to_opt = dict(quick_chip_map)
                     opt_to_lbl = {v: k for k, v in quick_chip_map}
-                    default_chip_sel = [lbl for lbl, opt_nm in quick_chip_map if opt_nm in cur_opt_set]
+                    chip_key = f"dd_quick_chips_{sel_preset}_{is_short}"
+                    spsig = f"{sel_preset}::{is_short}"
 
+                    # ウィジェット生成前に session_state を初期化・整合（StreamlitWidgetAlreadyInstantiatedError防止）
+                    if st.session_state.get("dd_last_preset") != sel_preset or st.session_state.get("dd_last_style_sig") != spsig:
+                        init_opts = [x for x in prl if x in line_opts]
+                        st.session_state.update({
+                            "dd_last_preset": sel_preset,
+                            "dd_last_style_sig": spsig,
+                            "dd_chart_mode": cur_snap["modes"][pmi],
+                            "dd_opt_lines": init_opts,
+                            chip_key: [lbl for lbl, opt_nm in quick_chip_map if opt_nm in init_opts],
+                        })
+                    else:
+                        if "dd_opt_lines" not in st.session_state:
+                            st.session_state["dd_opt_lines"] = [x for x in prl if x in line_opts]
+                        else:
+                            st.session_state["dd_opt_lines"] = [x for x in st.session_state["dd_opt_lines"] if x in line_opts]
+                        if chip_key not in st.session_state:
+                            cur_s = set(st.session_state["dd_opt_lines"])
+                            st.session_state[chip_key] = [lbl for lbl, opt_nm in quick_chip_map if opt_nm in cur_s]
+                        else:
+                            st.session_state[chip_key] = [x for x in (st.session_state[chip_key] or []) if x in chip_labels]
+
+                    def _on_opt_lines_change(_ck=chip_key, _qmap=quick_chip_map):
+                        cur_set = set(st.session_state.get("dd_opt_lines") or [])
+                        st.session_state[_ck] = [lbl for lbl, opt_nm in _qmap if opt_nm in cur_set]
+
+                    def _on_quick_chips_change(_ck=chip_key, _o2l=opt_to_lbl, _lopts=line_opts):
+                        picked_set = set(st.session_state.get(_ck) or [])
+                        cur_list = list(st.session_state.get("dd_opt_lines") or [])
+                        next_list = [x for x in cur_list if x in _lopts and (x not in _o2l or _o2l[x] in picked_set)]
+                        for opt_nm, lbl in _o2l.items():
+                            if lbl in picked_set and opt_nm not in next_list and opt_nm in _lopts:
+                                next_list.append(opt_nm)
+                        st.session_state["dd_opt_lines"] = next_list
+
+                    with cfg_col:
+                        with (st.popover("設定", use_container_width=True) if hasattr(st, "popover") else st.expander("設定")):
+                            chart_mode = st.radio("軌道モード", cur_snap["modes"], index=pmi, key="dd_chart_mode")
+                            st.toggle("紫線を始値に合わせる", value=False, key="dd_anchor_locked_open", help="ONで朝ロック予測の紫線を当日最初の実測始値へ平行移動して波形比較しやすくします")
+                            opt_lines = st.multiselect("表示レイヤー", line_opts, key="dd_opt_lines", on_change=_on_opt_lines_change)
+                            if not is_jp:
+                                st.text_input("Finnhub APIキー (米国株WS用)", type="password", key="dd_finnhub_key_input", placeholder="secrets未設定時に一時入力")
+
+                    # チャート直上のワンタップ・オーバーレイ切替チップ（設定ポップオーバーと双方向同期）
                     st.markdown('<div class="dd-quick-ovl-bar">', unsafe_allow_html=True)
                     if hasattr(st, "pills"):
-                        picked_chips = st.pills(
+                        st.pills(
                             "クイックレイヤー",
                             chip_labels,
-                            default=default_chip_sel,
                             selection_mode="multi",
                             label_visibility="collapsed",
-                            key=f"dd_quick_chips_{sel_preset}_{is_short}",
+                            key=chip_key,
+                            on_change=_on_quick_chips_change,
                         )
-                        picked_set = set(picked_chips or [])
-                        next_opt_lines = list(cur_opt_set)
-                        changed_ovl = False
-                        for opt_nm, chip_lbl in opt_to_lbl.items():
-                            if chip_lbl in picked_set and opt_nm not in cur_opt_set:
-                                next_opt_lines.append(opt_nm)
-                                changed_ovl = True
-                            elif chip_lbl not in picked_set and opt_nm in cur_opt_set:
-                                next_opt_lines = [x for x in next_opt_lines if x != opt_nm]
-                                changed_ovl = True
-                        if changed_ovl:
-                            opt_lines = next_opt_lines
-                            st.session_state["dd_opt_lines"] = next_opt_lines
                     else:
+                        cur_opt_set = set(opt_lines)
                         q_cols = st.columns(5)
                         for qi_idx, (chip_lbl, opt_nm) in enumerate(quick_chip_map[:5]):
                             is_on = opt_nm in cur_opt_set
-                            if q_cols[qi_idx].button(f"{'✓ ' if is_on else ''}{chip_lbl}", key=f"dd_qbtn_{qi_idx}_{sel_preset}", use_container_width=True, type="primary" if is_on else "secondary"):
-                                nxt = [x for x in cur_opt_set if x != opt_nm] if is_on else (list(cur_opt_set) + [opt_nm])
-                                st.session_state["dd_opt_lines"] = nxt
-                                st.rerun()
+                            def _toggle_opt_btn(_opt=opt_nm, _is_on=is_on):
+                                cur_l = list(st.session_state.get("dd_opt_lines") or [])
+                                st.session_state["dd_opt_lines"] = [x for x in cur_l if x != _opt] if _is_on else (cur_l if _opt in cur_l else cur_l + [_opt])
+                            q_cols[qi_idx].button(
+                                f"{'✓ ' if is_on else ''}{chip_lbl}",
+                                key=f"dd_qbtn_{qi_idx}_{sel_preset}",
+                                use_container_width=True,
+                                type="primary" if is_on else "secondary",
+                                on_click=_toggle_opt_btn,
+                            )
                     st.markdown('</div>', unsafe_allow_html=True)
 
                     finnhub_k_now = _get_finnhub_key()
