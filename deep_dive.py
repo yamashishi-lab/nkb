@@ -1060,7 +1060,7 @@ def _run_vectorized_mc_sim(
         return {"valid": False, "tb_tp_prob": 50.0, "tp_touch_prob": 50.0, "sl_touch_prob": 50.0, "p_bull": 25.0, "p_range": 45.0, "p_fade": 10.0, "p_bear": 20.0}
 
 
-def _declutter_marklines(ml_list: list, curr_px: float, min_gap_pct: float = 0.45, avoid_left: bool = False) -> list:
+def _declutter_marklines(ml_list: list, curr_px: float, min_gap_pct: float = 0.85, avoid_left: bool = False) -> list:
     if not ml_list:
         return []
     horiz, others = [], []
@@ -1083,8 +1083,8 @@ def _declutter_marklines(ml_list: list, curr_px: float, min_gap_pct: float = 0.4
                     t_str = str(lbl.get("formatter", "")).strip()
                     if not t_str.startswith("NOW "):
                         ls = cp.get("lineStyle") if isinstance(cp.get("lineStyle"), dict) else {}
-                        ls["width"] = min(float(ls.get("width", 1.0)), 1.1)
-                        ls["opacity"] = min(float(ls.get("opacity", 0.52)), 0.55)
+                        ls["width"] = min(float(ls.get("width", 1.0)), 1.0)
+                        ls["opacity"] = min(float(ls.get("opacity", 0.50)), 0.50)
                         cp["lineStyle"] = ls
                     horiz.append((yv, _prio(t_str), cp))
                     continue
@@ -1097,7 +1097,7 @@ def _declutter_marklines(ml_list: list, curr_px: float, min_gap_pct: float = 0.4
     ref_base = max(curr_px if (curr_px and curr_px > 0) else float(np.mean([h[0] for h in horiz])), 1e-4)
     merged = []
     for yv, pr, obj in horiz:
-        if merged and abs(yv - merged[-1][0]) / ref_base * 100.0 < 0.22:
+        if merged and abs(yv - merged[-1][0]) / ref_base * 100.0 < 0.75:
             py, ppr, pobj = merged[-1]
             lp = pobj.get("label", {}) if isinstance(pobj.get("label"), dict) else {}
             lc = obj.get("label", {}) if isinstance(obj.get("label"), dict) else {}
@@ -1112,7 +1112,7 @@ def _declutter_marklines(ml_list: list, curr_px: float, min_gap_pct: float = 0.4
                 merged[-1] = (py, pr, pobj)
             continue
         merged.append((yv, pr, obj))
-    cl_gap = max(min_gap_pct * 2.2, 0.95)
+    cl_gap = max(min_gap_pct * 2.0, 1.65)
     clusters = []
     for ent in merged:
         if not clusters or abs(ent[0] - clusters[-1][-1][0]) / ref_base * 100.0 >= cl_gap:
@@ -1122,12 +1122,12 @@ def _declutter_marklines(ml_list: list, curr_px: float, min_gap_pct: float = 0.4
     pos_cycle = ["insideEndTop", "insideEndBottom"]
     out_h = []
     for cl in clusters:
-        top3 = {i for i, _ in sorted(enumerate(cl), key=lambda x: (-x[1][1], x[0]))[:3]} if len(cl) >= 4 else set(range(len(cl)))
+        top2 = {i for i, _ in sorted(enumerate(cl), key=lambda x: (-x[1][1], x[0]))[:2]} if len(cl) >= 3 else set(range(len(cl)))
         vc = 0
         for i, (_, _, obj) in enumerate(cl):
             lbl = obj.get("label") if isinstance(obj.get("label"), dict) else {}
-            lbl["show"] = i in top3
-            if i in top3:
+            lbl["show"] = i in top2
+            if i in top2:
                 lbl["position"] = pos_cycle[vc % 2]
                 vc += 1
             obj["label"] = lbl
@@ -1812,13 +1812,26 @@ def _render_echarts(
           }}
         }}catch(e){{}}
       }}
+      function getScreenBox(){{
+        var w=window.innerWidth||document.documentElement.clientWidth||360;
+        var h=window.innerHeight||document.documentElement.clientHeight||640;
+        try{{
+          if(window.parent){{
+            var vp=window.parent.visualViewport;
+            if(vp&&vp.width>0&&vp.height>0){{w=vp.width;h=vp.height;}}
+            else if(window.parent.innerWidth>0){{w=window.parent.innerWidth;h=window.parent.innerHeight;}}
+          }}
+        }}catch(e){{}}
+        return {{w:Math.round(w),h:Math.round(h)}};
+      }}
       function setParentIframeFS(enable){{
         try{{
           var fe=window.frameElement;
           if(!fe)return;
           if(enable){{
             if(fe.dataset.origStyle===undefined)fe.dataset.origStyle=fe.getAttribute('style')||'';
-            fe.style.cssText='position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;z-index:2147483647!important;margin:0!important;padding:0!important;border:none!important;background:#050811!important;';
+            var sb=getScreenBox();
+            fe.style.cssText='position:fixed!important;top:0!important;left:0!important;width:'+sb.w+'px!important;height:'+sb.h+'px!important;max-width:none!important;max-height:none!important;z-index:2147483647!important;margin:0!important;padding:0!important;border:none!important;background:#050811!important;';
           }}else{{
             if(fe.dataset.origStyle!==undefined){{
               fe.setAttribute('style',fe.dataset.origStyle);
@@ -1837,26 +1850,42 @@ def _render_echarts(
         }}
         setParentIframeFS(true);
         if(wrap)wrap.classList.add('is-fs');
-        var w=Math.max(window.innerWidth,document.documentElement.clientWidth||0);
-        var h=Math.max(window.innerHeight,document.documentElement.clientHeight||0);
-        try{{
-          if(window.parent&&window.parent.innerWidth){{
-            w=window.parent.innerWidth;
-            h=window.parent.innerHeight;
-          }}
-        }}catch(e){{}}
+        var sb=getScreenBox(),w=sb.w,h=sb.h;
+        var longSide=Math.max(w,h),shortSide=Math.min(w,h);
         if(!osOrientationLocked && h>w){{
-          if(wrap){{wrap.classList.add('force-landscape');wrap.style.width=h+'px';wrap.style.height=w+'px';}}
-          chart.resize({{width:h,height:Math.max(w-topH,100)}});
+          if(wrap){{
+            wrap.classList.add('force-landscape');
+            wrap.style.left=w+'px';
+            wrap.style.width=longSide+'px';
+            wrap.style.height=shortSide+'px';
+          }}
+          chart.resize({{width:longSide,height:Math.max(shortSide-topH,100)}});
         }}else{{
-          if(wrap){{wrap.classList.remove('force-landscape');wrap.style.width=w+'px';wrap.style.height=h+'px';}}
-          chart.resize({{width:w,height:Math.max(h-topH,100)}});
+          if(wrap){{
+            wrap.classList.remove('force-landscape');
+            wrap.style.left='0px';
+            wrap.style.width=longSide+'px';
+            wrap.style.height=shortSide+'px';
+          }}
+          chart.resize({{width:longSide,height:Math.max(shortSide-topH,100)}});
         }}
       }}
       function updateZoomMode(isFS){{
-        if(!opt.dataZoom)return;var zr=getCurZoomRange(),xt=IS_DUAL?[0,1]:0,ng=origGridNormal;
-        if(isFS){{if(IS_DUAL&&Array.isArray(origGridNormal)&&origGridNormal.length>=2){{ng=[{{top:14,height:'60%',left:6,right:origGridNormal[0].right,containLabel:false}},{{top:'76%',height:'14%',left:6,right:origGridNormal[1].right,containLabel:false}}];}}else if(origGridNormal&&!Array.isArray(origGridNormal)){{ng=Object.assign({{}},origGridNormal,{{bottom:44,top:24}});}}}}
-        chart.setOption({{grid:ng,dataZoom:[{{type:'inside',xAxisIndex:xt,filterMode:'none',throttle:16,start:zr.start,end:zr.end}},{{type:'slider',show:isFS,xAxisIndex:xt,filterMode:'none',throttle:16,start:zr.start,end:zr.end}}]}});
+        if(!opt.dataZoom)return;
+        var xt=IS_DUAL?[0,1]:0;
+        if(isFS){{
+          var zr=getCurZoomRange(),ng=origGridNormal;
+          if(IS_DUAL&&Array.isArray(origGridNormal)&&origGridNormal.length>=2){{
+            ng=[{{top:14,height:'58%',left:6,right:origGridNormal[0].right,containLabel:false}},{{top:'75%',height:'14%',left:6,right:origGridNormal[1].right,containLabel:false}}];
+          }}else if(origGridNormal&&!Array.isArray(origGridNormal)){{
+            ng=Object.assign({{}},origGridNormal,{{bottom:44,top:24}});
+          }}
+          chart.setOption({{grid:ng,dataZoom:[{{type:'inside',xAxisIndex:xt,filterMode:'none',throttle:16,start:zr.start,end:zr.end}},{{type:'slider',show:true,xAxisIndex:xt,filterMode:'none',throttle:16,height:16,bottom:4,start:zr.start,end:zr.end}}]}});
+        }}else{{
+          try{{sessionStorage.removeItem(STORAGE_KEY);}}catch(e){{}}
+          chart.setOption({{grid:origGridNormal,dataZoom:[{{type:'inside',xAxisIndex:xt,filterMode:'none',throttle:16,start:0,end:100}},{{type:'slider',show:false,xAxisIndex:xt,filterMode:'none',throttle:16,start:0,end:100}}]}});
+          chart.dispatchAction({{type:'dataZoom',start:0,end:100}});
+        }}
       }}
       function toggleFS(){{
         if(!ENABLE_FS)return;var d=document,isFS=!!(d.fullscreenElement||d.webkitFullscreenElement);
@@ -5167,7 +5196,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                                 v = float(active_lab.get(ks[0], active_lab.get(ks[1], 0.0)) or 0.0)
                                 if v > 0 and abs(v - cp_c) / cp_c <= 0.08: ml1.append({"yAxis": round(v, 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.1, "opacity": 0.68}, "label": _hb(f"{lbl} {_fmt_cur(v, is_jp)}", "#6ee7b7" if lbl == "TP" else "#fca5a5", pos)})
                         _append_now_and_pos_marklines(ml1, cp_c)
-                        ml1_c = _declutter_marklines(ml1, cp_c, 0.45, False); rp1 = 58 if is_jp else 52
+                        ml1_c = _declutter_marklines(ml1, cp_c, 0.85, False); rp1 = 58 if is_jp else 52
 
                         # 未来領域シェード（1分足ズーム：現在足から右10分エリア）
                         ma1_data = []
@@ -5246,7 +5275,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                             ml_data.append({"xAxis": now_slot_str, "lineStyle": {"color": "rgba(56,189,248,0.32)", "type": "solid", "width": 1.0}, "label": {"show": False}})
 
                         cdi, cpi = (tr_c["live_dip_idx"], tr_c["live_peak_idx"]) if cur_snap["use_live_basis"] else (tr_c["locked_dip_idx"], tr_c["locked_peak_idx"])
-                        ml_cfg = {"symbol": ["none", "none"], "data": _declutter_marklines(ml_data, cp_c, 0.45, bool(cdi <= 6 or cpi <= 6))} if ml_data else {}
+                        ml_cfg = {"symbol": ["none", "none"], "data": _declutter_marklines(ml_data, cp_c, 0.85, bool(cdi <= 6 or cpi <= 6))} if ml_data else {}
                         pdesc = {"📈 今の予測": "ライブ修正軌道（固有波動合成）＋ 分位点ファン ＋ 場中30分3分岐 ＋ 下段CVD同期", "🔍 朝の答え合わせ": "寄り前ロック予測 vs 当日実測 ＋ 寄り30分高安 ＋ 下段CVD同期", "🏦 大口・節目": "VWAP±σ ＋ PDH/PDL/HOD/LOD ＋ キリ番 ＋ 出来高急増 ＋ 下段CVD"}
                         st.caption(f"表示中: {pdesc.get(sel_preset, '')}{med_cap}{oa_cap}{' ※LAB TP/SLの一部は現在値±12%外のため非表示' if lab_tpsl_hidden else ''}")
 
@@ -5276,34 +5305,42 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                                 {"xAxis": tr_c["slots"][-1]},
                             ])
                         if cur_snap["fusion"].get("has_lab") and "LAB×DD 統合エントリー帯/+1.0R" in opt_lines and cp_c > 0 and cur_snap["fusion"]["entry_zone_hi"] > cur_snap["fusion"]["entry_zone_lo"] > 0 and abs(cur_snap["fusion"]["entry_zone_lo"] - cp_c) / cp_c <= 0.12:
-                            ma_data.append([{"name": "統合Entry帯", "yAxis": cur_snap["fusion"]["entry_zone_lo"], "itemStyle": {"color": "rgba(16,185,129,.05)", "borderColor": "rgba(16,185,129,.28)", "borderWidth": 0.6}, "label": {"position": "insideEndTop", "color": "#6ee7b7", "fontSize": 7.8, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 4], "borderRadius": 2}}, {"yAxis": cur_snap["fusion"]["entry_zone_hi"]}])
+                            ma_data.append([{"name": "統合Entry帯", "yAxis": cur_snap["fusion"]["entry_zone_lo"], "itemStyle": {"color": "rgba(16,185,129,.05)", "borderColor": "rgba(16,185,129,.28)", "borderWidth": 0.6}, "label": {"position": "insideMiddleTop", "color": "#6ee7b7", "fontSize": 7.8, "backgroundColor": "rgba(5,8,17,.88)", "padding": [1, 4], "borderRadius": 2}}, {"yAxis": cur_snap["fusion"]["entry_zone_hi"]}])
                         if "流動性真空帯（LVN加速ゾーン）" in opt_lines and cur_snap["lvn_zones"]:
                             for lz in cur_snap["lvn_zones"]:
                                 l_bg = "rgba(34,211,238,.045)" if lz.get("dir") == "UP" else "rgba(244,114,182,.045)"
                                 l_bd = "rgba(34,211,238,.25)" if lz.get("dir") == "UP" else "rgba(244,114,182,.25)"
                                 l_tc = "#67e8f9" if lz.get("dir") == "UP" else "#f9a8d4"
-                                ma_data.append([{"name": "LVN真空帯", "yAxis": lz["lo"], "itemStyle": {"color": l_bg, "borderColor": l_bd, "borderWidth": 0.5}, "label": {"position": "insideEndTop", "color": l_tc, "fontSize": 7.6, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 3], "borderRadius": 2}}, {"yAxis": lz["hi"]}])
+                                ma_data.append([{"name": "LVN真空帯", "yAxis": lz["lo"], "itemStyle": {"color": l_bg, "borderColor": l_bd, "borderWidth": 0.5}, "label": {"position": "insideMiddleTop", "color": l_tc, "fontSize": 7.6, "backgroundColor": "rgba(5,8,17,.88)", "padding": [1, 3], "borderRadius": 2}}, {"yAxis": lz["hi"]}])
                         if "押目・利確ゾーン" in opt_lines and cur_snap["vp"]["overhead_pct"] >= 25.0 and not cur_snap["exp_active"]:
-                            ma_data.append([{"name": "売り壁", "yAxis": round(cur_snap["vp"]["res_px"] * 0.996, 2), "itemStyle": {"color": "rgba(168,85,247,.055)", "borderColor": "rgba(168,85,247,.25)", "borderWidth": 0.5}, "label": {"position": "insideEndTop", "color": "#d8b4fe", "fontSize": 7.8, "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 3], "borderRadius": 2}}, {"yAxis": round(cur_snap["vp"]["res_px"] * 1.004, 2)}])
+                            ma_data.append([{"name": "売り壁", "yAxis": round(cur_snap["vp"]["res_px"] * 0.996, 2), "itemStyle": {"color": "rgba(168,85,247,.055)", "borderColor": "rgba(168,85,247,.25)", "borderWidth": 0.5}, "label": {"position": "insideMiddleTop", "color": "#d8b4fe", "fontSize": 7.8, "backgroundColor": "rgba(5,8,17,.88)", "padding": [1, 3], "borderRadius": 2}}, {"yAxis": round(cur_snap["vp"]["res_px"] * 1.004, 2)}])
                         ma_cfg = {"silent": True, "data": ma_data} if ma_data else {}
 
-                        # 下段グリッド（出来高エリア）上端に描画する「タイムライン・ヒートバー」用のmarkArea構築
+                        # 下段グリッド（出来高エリア）上端に描画する「タイムライン・ヒートバー」用のmarkArea構築（文字被り防止）
                         ma_heat_bottom = []
-                        if "高ボラ狩り場帯" in opt_lines:
-                            for hz in tr_c.get("high_vol_zones", []):
-                                ma_heat_bottom.append([
-                                    {"name": f"±{hz['avg_move_pct']:.1f}%", "xAxis": hz["start_slot"], "y": "73.5%", "itemStyle": {"color": "rgba(245,158,11,.42)"}, "label": {"show": bool(hz.get("show_label", hz.get("width_slots", 3) >= 3)), "position": "top", "distance": 1, "color": "#fbbf24", "fontSize": 7.6, "backgroundColor": "rgba(5,8,17,.85)", "padding": [0, 3], "borderRadius": 2}},
-                                    {"xAxis": hz["end_slot"], "y": "75.2%"},
-                                ])
+                        occ_slots = set()
                         if "押目・利確ゾーン" in opt_lines and not skip_dip_peak_marks:
+                            for idx_center in (cdi, cpi):
+                                for k_off in range(-4, 5):
+                                    s_i = idx_center + k_off
+                                    if 0 <= s_i < cur_snap["n_sl_tot"]:
+                                        occ_slots.add(tr_c["slots"][s_i])
                             ma_heat_bottom.append([
-                                {"name": "押目帯", "xAxis": tr_c["slots"][max(0, cdi - 2)], "y": "73.5%", "itemStyle": {"color": "rgba(16,185,129,.55)"}, "label": {"show": True, "position": "top", "distance": 1, "color": "#6ee7b7", "fontSize": 7.8, "backgroundColor": "rgba(5,8,17,.88)", "padding": [0, 3], "borderRadius": 2}},
+                                {"name": "押目帯", "xAxis": tr_c["slots"][max(0, cdi - 2)], "y": "73.5%", "itemStyle": {"color": "rgba(16,185,129,.55)"}, "label": {"show": True, "position": "top", "distance": 1, "color": "#6ee7b7", "fontSize": 7.6, "backgroundColor": "rgba(5,8,17,.90)", "padding": [0, 3], "borderRadius": 2}},
                                 {"xAxis": tr_c["slots"][min(cur_snap["n_sl_tot"] - 1, cdi + 2)], "y": "75.2%"},
                             ])
                             ma_heat_bottom.append([
-                                {"name": "利確帯", "xAxis": tr_c["slots"][max(0, cpi - 2)], "y": "73.5%", "itemStyle": {"color": "rgba(239,68,68,.55)"}, "label": {"show": True, "position": "top", "distance": 1, "color": "#fca5a5", "fontSize": 7.8, "backgroundColor": "rgba(5,8,17,.88)", "padding": [0, 3], "borderRadius": 2}},
+                                {"name": "利確帯", "xAxis": tr_c["slots"][max(0, cpi - 2)], "y": "73.5%", "itemStyle": {"color": "rgba(239,68,68,.55)"}, "label": {"show": True, "position": "top", "distance": 1, "color": "#fca5a5", "fontSize": 7.6, "backgroundColor": "rgba(5,8,17,.90)", "padding": [0, 3], "borderRadius": 2}},
                                 {"xAxis": tr_c["slots"][min(cur_snap["n_sl_tot"] - 1, cpi + 2)], "y": "75.2%"},
                             ])
+                        if "高ボラ狩り場帯" in opt_lines:
+                            for hz in tr_c.get("high_vol_zones", []):
+                                overlaps_dp = (hz["start_slot"] in occ_slots) or (hz["end_slot"] in occ_slots)
+                                show_hz_lbl = bool(hz.get("show_label", hz.get("width_slots", 3) >= 3) and not overlaps_dp)
+                                ma_heat_bottom.append([
+                                    {"name": f"±{hz['avg_move_pct']:.1f}%", "xAxis": hz["start_slot"], "y": "73.5%", "itemStyle": {"color": "rgba(245,158,11,.38)"}, "label": {"show": show_hz_lbl, "position": "top", "distance": 1, "color": "#fbbf24", "fontSize": 7.4, "backgroundColor": "rgba(5,8,17,.88)", "padding": [0, 3], "borderRadius": 2}},
+                                    {"xAxis": hz["end_slot"], "y": "75.2%"},
+                                ])
 
                         s_list, l_names = [], []
                         show_locked_series = bool(chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね") and (tr_c.get("is_locked") or not tr_c.get("has_actual")))
