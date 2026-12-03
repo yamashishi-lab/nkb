@@ -12,6 +12,15 @@ from email.mime.text import MIMEText
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone, timedelta
 
+try:
+    import requests
+    from requests.adapters import HTTPAdapter
+    _HAS_REQUESTS = True
+except Exception:
+    requests = None
+    HTTPAdapter = None
+    _HAS_REQUESTS = False
+
 JST = timezone(timedelta(hours=9))
 def now_jst() -> datetime:
     return datetime.now(JST)
@@ -45,6 +54,90 @@ def clear_system_error_logs():
     except Exception: pass
 
 st.set_page_config(page_title="YAMASHISHI LAB", page_icon="⚡", layout="centered", initial_sidebar_state="collapsed")
+
+class HttpResponseError(Exception):
+    def __init__(self, code: int, reason: str = "", body: str = ""):
+        self.code = int(code)
+        self.reason = str(reason)
+        self.body = str(body)
+        super().__init__(f"HTTP {self.code}: {self.reason}")
+
+@st.cache_resource
+def _get_http_session():
+    if not _HAS_REQUESTS:
+        return None
+    sess = requests.Session()
+    adapter = HTTPAdapter(pool_connections=32, pool_maxsize=32, max_retries=0)
+    sess.mount("https://", adapter)
+    sess.mount("http://", adapter)
+    sess.headers.update({"Accept-Encoding": "gzip, deflate", "Connection": "keep-alive"})
+    return sess
+
+def http_get_bytes(url: str, headers: dict = None, timeout: float = 4.5, max_bytes: int = 0) -> bytes:
+    hdrs = dict(headers or {})
+    if "User-Agent" not in hdrs:
+        hdrs["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    sess = _get_http_session()
+    if sess is not None:
+        try:
+            if max_bytes > 0:
+                with sess.get(url, headers=hdrs, timeout=timeout, stream=True) as resp:
+                    if resp.status_code >= 400:
+                        err_b = ""
+                        try: err_b = resp.text[:300]
+                        except Exception: pass
+                        raise HttpResponseError(resp.status_code, resp.reason, err_b)
+                    chunks, total = [], 0
+                    for ch in resp.iter_content(chunk_size=16384):
+                        if not ch: continue
+                        chunks.append(ch)
+                        total += len(ch)
+                        if total >= max_bytes: break
+                    return b"".join(chunks)[:max_bytes]
+            else:
+                resp = sess.get(url, headers=hdrs, timeout=timeout)
+                if resp.status_code >= 400:
+                    raise HttpResponseError(resp.status_code, resp.reason, (resp.text or "")[:300])
+                return resp.content
+        except HttpResponseError:
+            raise
+        except Exception:
+            pass
+    req = urllib.request.Request(url, headers=hdrs, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()) as r:
+            return r.read(max_bytes) if max_bytes > 0 else r.read()
+    except urllib.error.HTTPError as he:
+        eb = ""
+        try: eb = he.read().decode("utf-8", errors="ignore")[:300]
+        except Exception: pass
+        raise HttpResponseError(he.code, str(he.reason), eb)
+
+def http_post_json(url: str, payload: dict, headers: dict = None, timeout: float = 10.0) -> tuple:
+    hdrs = {"Content-Type": "application/json", "User-Agent": "YamashishiLab/3.0"}
+    if headers:
+        hdrs.update(headers)
+    body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    sess = _get_http_session()
+    if sess is not None:
+        try:
+            resp = sess.post(url, data=body_bytes, headers=hdrs, timeout=timeout)
+            if resp.status_code >= 400:
+                raise HttpResponseError(resp.status_code, resp.reason, (resp.text or "")[:300])
+            return int(resp.status_code), resp.content
+        except HttpResponseError:
+            raise
+        except Exception:
+            pass
+    req = urllib.request.Request(url, data=body_bytes, headers=hdrs, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()) as r:
+            return int(getattr(r, "status", 200)), r.read()
+    except urllib.error.HTTPError as he:
+        eb = ""
+        try: eb = he.read().decode("utf-8", errors="ignore")[:300]
+        except Exception: pass
+        raise HttpResponseError(he.code, str(he.reason), eb)
 
 def _get_sec_val(env_k: str, fpath: str, gen_fn):
     val = os.environ.get(env_k)
@@ -90,7 +183,7 @@ def _supabase_rest_get(key: str):
         return False, None
     try:
         q_url = f"{sb_url}/rest/v1/kv_store?key=eq.{urllib.parse.quote(str(key), safe='')}&select=val&limit=1"
-        req = urllib.request.Request(
+        raw_bytes = http_get_bytes(
             q_url,
             headers={
                 "apikey": sb_key,
@@ -98,14 +191,13 @@ def _supabase_rest_get(key: str):
                 "Accept": "application/json",
                 "User-Agent": "YamashishiLab/3.0"
             },
-            method="GET"
+            timeout=4.0
         )
-        with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=4.0) as resp:
-            rows = json.loads(resp.read().decode("utf-8"))
-            if isinstance(rows, list) and len(rows) > 0:
-                raw_val = rows[0].get("val")
-                parsed = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
-                return True, parsed
+        rows = json.loads(raw_bytes.decode("utf-8"))
+        if isinstance(rows, list) and len(rows) > 0:
+            raw_val = rows[0].get("val")
+            parsed = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
+            return True, parsed
     except Exception:
         pass
     return False, None
@@ -116,25 +208,23 @@ def _supabase_rest_upsert(key: str, val) -> bool:
         return False
     try:
         u_url = f"{sb_url}/rest/v1/kv_store?on_conflict=key"
-        payload = json.dumps({
+        payload = {
             "key": str(key),
             "val": json.dumps(val, ensure_ascii=False),
             "updated_at": datetime.now(timezone.utc).isoformat()
-        }, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(
+        }
+        status_c, _ = http_post_json(
             u_url,
-            data=payload,
+            payload,
             headers={
                 "apikey": sb_key,
                 "Authorization": f"Bearer {sb_key}",
-                "Content-Type": "application/json",
                 "Prefer": "resolution=merge-duplicates,return=minimal",
                 "User-Agent": "YamashishiLab/3.0"
             },
-            method="POST"
+            timeout=4.5
         )
-        with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=4.0) as resp:
-            return 200 <= int(getattr(resp, "status", 200)) < 300
+        return 200 <= int(status_c) < 300
     except Exception:
         return False
 
@@ -486,6 +576,7 @@ def normalize_ohlcv_df(df_raw: pd.DataFrame, min_rows: int = 5):
     return df
 
 _DB_LOCK, _MEM_CACHE, _MEM_HASH_CACHE = threading.RLock(), {}, {}
+_PREFETCH_DONE = False
 _CONN_LOCAL = threading.local()
 if "client_uuid" not in st.session_state: st.session_state["client_uuid"] = str(uuid.uuid4())
 
@@ -520,6 +611,79 @@ def init_sqlite_db():
         except Exception as e: record_system_error("init_sqlite_db", e)
 
 init_sqlite_db()
+
+CORE_PREFETCH_KEYS = (
+    "mem",
+    "sec",
+    "llm",
+    "smtp",
+    "active_market_roster",
+    "daily_forward_ledger",
+    "shared_ticker_intel",
+    "market_survival_logs",
+    "last_discovery_audit",
+    "ai_news_cache_v1",
+    "ai_council_cache_v1",
+)
+
+def db_prefetch_core_keys(force: bool = False):
+    global _PREFETCH_DONE
+    with _DB_LOCK:
+        if _PREFETCH_DONE and not force:
+            return
+        _PREFETCH_DONE = True
+        missing = [k for k in CORE_PREFETCH_KEYS if k not in _MEM_CACHE]
+        if not missing:
+            return
+        sb_url, sb_key = _get_supabase_config()
+        if sb_url and sb_key:
+            try:
+                in_clause = ",".join([urllib.parse.quote(k, safe="") for k in missing])
+                q_url = f"{sb_url}/rest/v1/kv_store?key=in.({in_clause})&select=key,val"
+                raw_b = http_get_bytes(
+                    q_url,
+                    headers={
+                        "apikey": sb_key,
+                        "Authorization": f"Bearer {sb_key}",
+                        "Accept": "application/json",
+                        "User-Agent": "YamashishiLab/3.0"
+                    },
+                    timeout=5.0
+                )
+                rows = json.loads(raw_b.decode("utf-8"))
+                if isinstance(rows, list):
+                    for row in rows:
+                        rk = str(row.get("key") or "")
+                        if not rk: continue
+                        rval = row.get("val")
+                        parsed = json.loads(rval) if isinstance(rval, str) else rval
+                        _MEM_CACHE[rk] = parsed
+                        try:
+                            s_str = rval if isinstance(rval, str) else json.dumps(parsed, ensure_ascii=False)
+                            _MEM_HASH_CACHE[rk] = hashlib.md5(s_str.encode("utf-8")).hexdigest()
+                            with get_db_cursor() as cur:
+                                cur.execute("INSERT INTO kv_store (key, val, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET val=excluded.val, updated_at=CURRENT_TIMESTAMP;", (rk, s_str))
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+        still_missing = [k for k in missing if k not in _MEM_CACHE]
+        if still_missing:
+            try:
+                placeholders = ",".join(["?"] * len(still_missing))
+                with get_db_cursor() as cur:
+                    cur.execute(f"SELECT key, val FROM kv_store WHERE key IN ({placeholders})", tuple(still_missing))
+                    for rk, rval in cur.fetchall():
+                        try:
+                            parsed = json.loads(rval)
+                            _MEM_CACHE[rk] = parsed
+                            _MEM_HASH_CACHE[rk] = hashlib.md5(str(rval).encode("utf-8")).hexdigest()
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+db_prefetch_core_keys()
 
 def db_get(key: str, default_val, deepcopy_result: bool = False):
     with _DB_LOCK:
@@ -560,7 +724,7 @@ def db_set(key: str, val):
             serialized = None
             new_hash = ""
         if new_hash and _MEM_HASH_CACHE.get(key) == new_hash:
-            _MEM_CACHE[key] = copy.deepcopy(val)
+            _MEM_CACHE[key] = val
             return
         val_copy = copy.deepcopy(val)
         _MEM_CACHE[key] = val_copy
@@ -573,7 +737,7 @@ def db_set(key: str, val):
         except Exception as e: record_system_error(f"db_set:{key}", e)
         try:
             if _get_supabase_config()[0]:
-                threading.Thread(target=_supabase_rest_upsert, args=(key, copy.deepcopy(val_copy)), daemon=True).start()
+                threading.Thread(target=_supabase_rest_upsert, args=(key, val_copy), daemon=True).start()
         except Exception: pass
 
 def _derive_crypto_key(salt: bytes) -> bytes: return hashlib.pbkdf2_hmac("sha256", SECRET_KEY.encode(), salt, 60000, 32)
@@ -661,6 +825,7 @@ def save_llm_encrypted(model: str, api_key: str):
     clean_api_k = sanitize_api_key(api_key)
     db_set("llm", {"provider": "gemini", "gemini_model": clean_m, "enc_gemini_key": encrypt_secret_str(clean_api_k) if clean_api_k else ""})
     st.session_state["last_working_gemini_model"] = ""
+    st.session_state["last_working_gemini_auth"] = ""
 
 def load_sec(): return db_get("sec", {"banned_fps": {}, "banned_emails": {}, "banned_pins": {}, "banned_names": [], "spoof_logs": [], "device_bio_map": {}}, deepcopy_result=True)
 def load_mail_db(): return db_get("mail", {"logs": [], "messages": []}, deepcopy_result=True)
@@ -685,8 +850,11 @@ def _normalize_boost_keys(raw_boosts) -> list:
 def _user_store_key(prefix: str, em: str) -> str: return f"{prefix}_{hashlib.md5(em.strip().lower().encode()).hexdigest()[:16]}" if em else ""
 def load_user_prefs(em: str) -> dict:
     if not em: return {}
-    p = db_get(_user_store_key("user_prefs", em), {"investment_style": "⚡ デイトレード (前場・後場の波及を狙う)", "active_boosts": ["core_vol", "core_inst", "core_mom"], "total_capital": 1000000, "risk_tolerance_pct": 2.0, "survival_cut_pct": 75}, deepcopy_result=True)
-    if isinstance(p, dict): p["active_boosts"] = _normalize_boost_keys(p.get("active_boosts", ["core_vol", "core_inst", "core_mom"]))
+    p = db_get(_user_store_key("user_prefs", em), {"investment_style": "⚡ デイトレード (前場・後場の波及を狙う)", "active_boosts": ["core_vol", "core_inst", "core_mom"], "total_capital": 1000000, "risk_tolerance_pct": 2.0, "survival_cut_pct": 75, "api_saver_mode": True}, deepcopy_result=True)
+    if isinstance(p, dict):
+        p["active_boosts"] = _normalize_boost_keys(p.get("active_boosts", ["core_vol", "core_inst", "core_mom"]))
+        if "api_saver_mode" not in p:
+            p["api_saver_mode"] = True
     return p
 def save_user_prefs(em: str, p: dict):
     if em: db_set(_user_store_key("user_prefs", em), p)
@@ -714,6 +882,19 @@ def load_shared_ticker_intel() -> dict:
     st.session_state["shared_ticker_intel"] = saved
     return saved
 
+def _compact_lab_full_for_shared(r: dict) -> dict:
+    if not isinstance(r, dict):
+        return {}
+    comp = {}
+    for k, v in r.items():
+        if k == "forward_test" and isinstance(v, dict):
+            comp[k] = {fk: fv for fk, fv in v.items() if fk != "history_rows"}
+        elif k == "strat" and isinstance(v, dict):
+            comp[k] = {sk: sv for sk, sv in v.items() if sk != "beginner_html"}
+        else:
+            comp[k] = v
+    return comp
+
 def sync_lab_intel_to_shared(r: dict, council_turns: list = None, rel_news_list: list = None, persist: bool = False):
     if not isinstance(r, dict) or not r.get("full_code"):
         return {}
@@ -724,7 +905,7 @@ def sync_lab_intel_to_shared(r: dict, council_turns: list = None, rel_news_list:
     existing_dd_res = prev.get("dd_result") if isinstance(prev.get("dd_result"), dict) else None
     existing_dd_ts = str(prev.get("dd_updated_at") or "")
     entry = {
-        "lab_full": r,
+        "lab_full": _compact_lab_full_for_shared(r),
         "lab_council": list(council_turns) if isinstance(council_turns, list) else list(prev.get("lab_council") or []),
         "lab_related_news": list(rel_news_list) if isinstance(rel_news_list, list) else list(prev.get("lab_related_news") or []),
         "lab_updated_at": now_s,
@@ -841,24 +1022,37 @@ def _gemini_headers(api_key: str = "", use_bearer: bool = False) -> dict:
 def fetch_available_gemini_models(api_key: str) -> list:
     clean_k_val = sanitize_api_key(api_key)
     if not clean_k_val: return []
-    url, ctx = "https://generativelanguage.googleapis.com/v1beta/models", ssl.create_default_context()
+    url = "https://generativelanguage.googleapis.com/v1beta/models"
     for use_bearer in ([False, True] if clean_k_val.startswith("AQ.") else [False]):
         try:
-            req = urllib.request.Request(url, headers=_gemini_headers(clean_k_val, use_bearer=use_bearer), method="GET")
-            with urllib.request.urlopen(req, context=ctx, timeout=8.0) as r:
-                data = json.loads(r.read().decode("utf-8"))
-                avail = [m.get("name", "").replace("models/", "") for m in data.get("models", []) if "generateContent" in m.get("supportedGenerationMethods", []) and not any(old in m.get("name", "") for old in ["gemini-1.", "gemini-2.0"]) and any(k in m.get("name", "") for k in ["flash", "pro"]) and not any(x in m.get("name", "") for x in ["image", "tts", "audio", "embedding", "vision", "deep-research"])]
-                if avail:
-                    avail.sort(key=lambda n: (0 if ("gemini-3" in n and "flash" in n and "lite" not in n) else (1 if ("gemini-3" in n and "pro" in n) else (2 if "gemini-3" in n else (3 if n == "gemini-2.5-flash" else (4 if n == "gemini-2.5-pro" else 5)))), n))
-                    return avail
+            raw_b = http_get_bytes(url, headers=_gemini_headers(clean_k_val, use_bearer=use_bearer), timeout=8.0)
+            data = json.loads(raw_b.decode("utf-8"))
+            avail = [m.get("name", "").replace("models/", "") for m in data.get("models", []) if "generateContent" in m.get("supportedGenerationMethods", []) and not any(old in m.get("name", "") for old in ["gemini-1.", "gemini-2.0"]) and any(k in m.get("name", "") for k in ["flash", "pro"]) and not any(x in m.get("name", "") for x in ["image", "tts", "audio", "embedding", "vision", "deep-research"])]
+            if avail:
+                avail.sort(key=lambda n: (0 if ("gemini-3" in n and "flash" in n and "lite" not in n) else (1 if ("gemini-3" in n and "pro" in n) else (2 if "gemini-3" in n else (3 if n == "gemini-2.5-flash" else (4 if n == "gemini-2.5-pro" else 5)))), n))
+                return avail
         except Exception: continue
     return []
 
 def _build_fallback_chain(primary_model: str, api_key: str = "") -> list:
     chain = []
-    for cand in [str(st.session_state.get("last_working_gemini_model", "") or "").strip()] + (fetch_available_gemini_models(api_key) if api_key else []) + [str(primary_model or "").strip()] + GEMINI_MODELS:
+    last_m = ""
+    try: last_m = str(st.session_state.get("last_working_gemini_model", "") or "").strip()
+    except Exception: last_m = ""
+    for cand in [last_m, str(primary_model or "").strip()] + GEMINI_MODELS:
         if cand and cand not in chain: chain.append(cand)
-    return chain[:6]
+    return chain[:4]
+
+def _get_ordered_auth_attempts(api_key: str) -> list:
+    all_auths = [("x-goog-api-key", False, False), ("Authorization: Bearer", True, False), ("URL ?key=", False, True)] if api_key.startswith("AQ.") else [("x-goog-api-key", False, False), ("URL ?key=", False, True)]
+    cached_auth = ""
+    try: cached_auth = str(st.session_state.get("last_working_gemini_auth", "") or "").strip()
+    except Exception: cached_auth = ""
+    if cached_auth:
+        hit = [a for a in all_auths if a[0] == cached_auth]
+        if hit:
+            return hit
+    return all_auths
 
 def _extract_gemini_response_text(resp_data: dict) -> str:
     cands = resp_data.get("candidates", [])
@@ -872,24 +1066,29 @@ def test_single_llm_api(mod: str, key: str) -> tuple:
     if not clean_api_k: return False, "Gemini APIキーが空です。キーを入力してからEnterを押してください。"
     if not _is_valid_gemini_key(clean_api_k): return False, f"APIキーの形式が正しくありません（入力値: {clean_api_k[:4]}...({len(clean_api_k)}文字)）。Google AI Studioのキー（AQ.〜 または AIza〜）を入力してください。"
     st.session_state["last_working_gemini_model"] = ""
-    ctx, candidates, model_errors = ssl.create_default_context(), _build_fallback_chain(mod, clean_api_k), []
+    st.session_state["last_working_gemini_auth"] = ""
+    avail_list = fetch_available_gemini_models(clean_api_k)
+    candidates = []
+    for c_m in ([str(mod or "").strip()] + avail_list + GEMINI_MODELS):
+        if c_m and c_m not in candidates: candidates.append(c_m)
+    candidates = candidates[:5]
+    model_errors = []
     key_preview = f"{clean_api_k[:6]}...{clean_api_k[-4:]} ({len(clean_api_k)}文字)"
     auth_attempts = [("x-goog-api-key", False, False), ("Authorization: Bearer", True, False), ("URL ?key=", False, True)] if clean_api_k.startswith("AQ.") else [("x-goog-api-key", False, False), ("URL ?key=", False, True)]
     for idx, m_test in enumerate(candidates):
         base_url = build_gemini_url(m_test, clean_api_k)
-        d = json.dumps({"contents": [{"role": "user", "parts": [{"text": "Respond with OK"}]}], "generationConfig": {"maxOutputTokens": 256}, "safetySettings": _gemini_safety_settings()}).encode("utf-8")
+        payload = {"contents": [{"role": "user", "parts": [{"text": "Respond with OK"}]}], "generationConfig": {"maxOutputTokens": 64}, "safetySettings": _gemini_safety_settings()}
         for auth_label, use_bearer, use_query_key in auth_attempts:
             try:
-                req = urllib.request.Request(f"{base_url}?key={urllib.parse.quote(clean_api_k)}", data=d, headers=_gemini_headers(""), method="POST") if use_query_key else urllib.request.Request(base_url, data=d, headers=_gemini_headers(clean_api_k, use_bearer=use_bearer), method="POST")
-                with urllib.request.urlopen(req, context=ctx, timeout=12.0) as r:
-                    txt = _extract_gemini_response_text(json.loads(r.read().decode("utf-8")))
-                    st.session_state["last_working_gemini_model"] = m_test
-                    return True, f"接続成功 [認識キー: {key_preview}] (稼働モデル: {m_test}{' (※' + mod + 'から自動フォールバック)' if m_test != mod else ''}{' / 認証方式: ' + auth_label if (use_bearer or use_query_key) else ''})\n応答: {txt.strip()[:40]}"
-            except urllib.error.HTTPError as he:
-                err_body = ""
-                try: err_body = he.read().decode("utf-8")
-                except Exception: pass
-                model_errors.append(f"・{m_test} [{auth_label}]: HTTP {he.code} ({re.sub(r'\\s+', ' ', err_body)[:120] or he.reason})")
+                target_u = f"{base_url}?key={urllib.parse.quote(clean_api_k)}" if use_query_key else base_url
+                hdrs = _gemini_headers("") if use_query_key else _gemini_headers(clean_api_k, use_bearer=use_bearer)
+                _, resp_b = http_post_json(target_u, payload, headers=hdrs, timeout=12.0)
+                txt = _extract_gemini_response_text(json.loads(resp_b.decode("utf-8")))
+                st.session_state["last_working_gemini_model"] = m_test
+                st.session_state["last_working_gemini_auth"] = auth_label
+                return True, f"接続成功 [認識キー: {key_preview}] (稼働モデル: {m_test}{' (※' + mod + 'から自動フォールバック)' if m_test != mod else ''}{' / 認証方式: ' + auth_label if (use_bearer or use_query_key) else ''})\n応答: {txt.strip()[:40]}"
+            except HttpResponseError as he:
+                model_errors.append(f"・{m_test} [{auth_label}]: HTTP {he.code} ({re.sub(r'\\s+', ' ', he.body)[:120] or he.reason})")
                 if he.code == 404: break
                 if he.code in (400, 401, 403): time.sleep(0.05); continue
                 break
@@ -900,35 +1099,64 @@ def test_single_llm_api(mod: str, key: str) -> tuple:
         if idx < len(candidates) - 1: time.sleep(0.05)
     return False, f"全候補モデルの接続テストに失敗しました [送信キー: {key_preview}]:\n" + ("\n".join(model_errors) if model_errors else "詳細エラー情報なし")
 
-def call_real_llm_api(sys_p: str, user_p: str, expect_json: bool = False) -> tuple:
+def call_real_llm_api(sys_p: str, user_p: str, expect_json: bool = False, max_tokens: int = 2048) -> tuple:
     cfg = load_gemini_cfg(); api_key, sel_mod = sanitize_api_key(cfg.get("api_key", "")), cfg.get("model", "gemini-3-flash-preview")
     if not api_key: return None, ""
-    ctx, candidates, gen_cfg = ssl.create_default_context(), _build_fallback_chain(sel_mod, api_key), {"temperature": 0.9, "maxOutputTokens": 4096}
+    candidates = _build_fallback_chain(sel_mod, api_key)
+    auth_attempts = _get_ordered_auth_attempts(api_key)
+    gen_cfg = {"temperature": 0.85, "maxOutputTokens": int(max_tokens)}
     if expect_json: gen_cfg["responseMimeType"] = "application/json"
-    d = json.dumps({"systemInstruction": {"parts": [{"text": sys_p}]}, "contents": [{"role": "user", "parts": [{"text": user_p}]}], "generationConfig": gen_cfg, "safetySettings": _gemini_safety_settings()}).encode("utf-8")
-    auth_attempts = [("x-goog-api-key", False, False), ("Authorization: Bearer", True, False), ("URL ?key=", False, True)] if api_key.startswith("AQ.") else [("x-goog-api-key", False, False), ("URL ?key=", False, True)]
-    for idx, cand in enumerate(candidates):
-        base_url = build_gemini_url(cand, api_key)
+    payload = {"systemInstruction": {"parts": [{"text": sys_p}]}, "contents": [{"role": "user", "parts": [{"text": user_p}]}], "generationConfig": gen_cfg, "safetySettings": _gemini_safety_settings()}
+
+    def _try_single_model(cand_m: str):
+        base_url = build_gemini_url(cand_m, api_key)
         for auth_label, use_bearer, use_query_key in auth_attempts:
-            req = urllib.request.Request(f"{base_url}?key={urllib.parse.quote(api_key)}", data=d, headers=_gemini_headers(""), method="POST") if use_query_key else urllib.request.Request(base_url, data=d, headers=_gemini_headers(api_key, use_bearer=use_bearer), method="POST")
+            target_u = f"{base_url}?key={urllib.parse.quote(api_key)}" if use_query_key else base_url
+            hdrs = _gemini_headers("") if use_query_key else _gemini_headers(api_key, use_bearer=use_bearer)
             try:
-                with urllib.request.urlopen(req, context=ctx, timeout=12.0) as r:
-                    out_txt = _extract_gemini_response_text(json.loads(r.read().decode("utf-8")))
-                    if out_txt:
-                        try: st.session_state["last_working_gemini_model"] = cand
-                        except Exception: pass
-                        return out_txt, cand
-            except urllib.error.HTTPError as he:
-                record_system_error("call_real_llm_api:http", he, f"Model: {cand}, Auth: {auth_label}, Code: {he.code}")
-                if he.code == 404: break
-                if he.code in (400, 401, 403): time.sleep(0.05); continue
-                if he.code in (429, 500, 503): break
-                return None, ""
+                _, resp_b = http_post_json(target_u, payload, headers=hdrs, timeout=12.0)
+                out_txt = _extract_gemini_response_text(json.loads(resp_b.decode("utf-8")))
+                if out_txt:
+                    try:
+                        st.session_state["last_working_gemini_model"] = cand_m
+                        st.session_state["last_working_gemini_auth"] = auth_label
+                    except Exception: pass
+                    return out_txt, cand_m, 200
+            except HttpResponseError as he:
+                record_system_error("call_real_llm_api:http", he, f"Model: {cand_m}, Auth: {auth_label}, Code: {he.code}")
+                if he.code == 429:
+                    return None, cand_m, 429
+                if he.code == 404:
+                    return None, cand_m, 404
+                if he.code in (400, 401, 403):
+                    time.sleep(0.05)
+                    continue
+                return None, cand_m, he.code
             except Exception as e:
-                record_system_error("call_real_llm_api", e, f"Model: {cand}, Auth: {auth_label}")
-                if not use_query_key: time.sleep(0.05); continue
-                break
-        if idx < len(candidates) - 1: time.sleep(0.05)
+                record_system_error("call_real_llm_api", e, f"Model: {cand_m}, Auth: {auth_label}")
+                if not use_query_key:
+                    time.sleep(0.05)
+                    continue
+                return None, cand_m, 500
+        return None, cand_m, 403
+
+    primary_m = candidates[0] if candidates else sel_mod
+    txt1, used1, code1 = _try_single_model(primary_m)
+    if txt1:
+        return txt1, used1
+    if code1 == 429:
+        lite_fb = next((m for m in ("gemini-3.1-flash-lite-preview", "gemini-2.5-flash") if m != primary_m), "")
+        if lite_fb:
+            txt_fb, used_fb, _ = _try_single_model(lite_fb)
+            if txt_fb:
+                return txt_fb, used_fb
+        return None, ""
+    for cand in candidates[1:3]:
+        txt_n, used_n, code_n = _try_single_model(cand)
+        if txt_n:
+            return txt_n, used_n
+        if code_n == 429:
+            break
     return None, ""
 
 def register_biometric_device_db(user_email: str, bio_token: str = ""):
@@ -1277,12 +1505,13 @@ if "user_prefs_loaded" not in st.session_state or st.session_state.get("last_loa
     st.session_state["total_capital_val"] = int(user_saved_prefs.get("total_capital", 1000000))
     st.session_state["risk_tolerance_val"] = float(user_saved_prefs.get("risk_tolerance_pct", 2.0))
     st.session_state["survival_cut_val"] = int(user_saved_prefs.get("survival_cut_pct", 75))
+    st.session_state["chk_api_saver_mode"] = bool(user_saved_prefs.get("api_saver_mode", True))
     saved_boosts = set(_normalize_boost_keys(user_saved_prefs.get("active_boosts", ["core_vol", "core_inst", "core_mom"])))
     for bk in ["core_vol", "core_inst", "core_mom"]: st.session_state[f"chk_{bk}"] = (bk in saved_boosts)
     st.session_state["watchlist"] = user_saved_watchlist; st.session_state["user_prefs_loaded"] = True; st.session_state["last_loaded_user"] = cu_active
     st.session_state["_last_saved_prefs_hash"] = hashlib.md5(json.dumps({"user": cu_active, "prefs": user_saved_prefs}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
-defaults = {"active_debates": {}, "council_threads": {}, "council_meta": {}, "debate_round_seed": {}, "watchlist": user_saved_watchlist, "navigation_page": "TOP", "selected_news_item": None, "custom_search_code": "", "active_category": "🏆 総合TOP5", "last_cat": "🏆 総合TOP5", "nav_history": [], "scroll_top_trig": 0, "scroll_target_id": "", "focused_stock_item": None, "prev_focused_stock_item": None, "agent_roster": saved_agents, "stock_dialogue_signatures": {}, "news_ai_deep_cache": {}, "last_audit_similarity_penalty": 0, "last_working_gemini_model": "", "force_close_sidebar_trig": 0, "last_synced_style": "", "journal_audit_results": {}, "dd_lab_ctx": None, "shared_ticker_intel": db_get("shared_ticker_intel", {})}
+defaults = {"active_debates": {}, "council_threads": {}, "council_meta": {}, "debate_round_seed": {}, "watchlist": user_saved_watchlist, "navigation_page": "TOP", "selected_news_item": None, "custom_search_code": "", "active_category": "🏆 総合TOP5", "last_cat": "🏆 総合TOP5", "nav_history": [], "scroll_top_trig": 0, "scroll_target_id": "", "focused_stock_item": None, "prev_focused_stock_item": None, "agent_roster": saved_agents, "stock_dialogue_signatures": {}, "news_ai_deep_cache": {}, "last_audit_similarity_penalty": 0, "last_working_gemini_model": "", "last_working_gemini_auth": "", "force_close_sidebar_trig": 0, "last_synced_style": "", "journal_audit_results": {}, "dd_lab_ctx": None, "shared_ticker_intel": db_get("shared_ticker_intel", {})}
 for k, v in defaults.items():
     if k not in st.session_state: st.session_state[k] = v
 if not isinstance(st.session_state.get("shared_ticker_intel"), dict):
@@ -1448,6 +1677,8 @@ with st.sidebar:
         BOOST_MAP = {"⚛️ 量子ボラティリティ＆BBスクイーズ突破 (WKB・位相・Exp-Ratio)": "core_vol", "🏛️ 機関ミクロ需給＆ステルス吸収 (Kyle-λ・Hurst・BVC-VPIN・CLV)": "core_inst", "🔥 初動モメンタム＆ヒゲ拒絶スパイク (時間帯RVOL・Vol-Spike・WRV・報道熱量)": "core_mom"}
         ac_b = {k for l, k in BOOST_MAP.items() if st.checkbox(l, value=st.session_state.get(f"chk_{k}", True), key=f"chk_{k}")}
         if not ac_b: ac_b = {"core_vol", "core_inst", "core_mom"}
+        st.markdown("<hr style='margin:8px 0; border-color:rgba(56,189,248,0.2);'><b>🔋 無料API枠保護設定</b>", unsafe_allow_html=True)
+        api_saver_mode = st.checkbox("節約モード：AI合議はボタン押下時のみ生成する", value=bool(st.session_state.get("chk_api_saver_mode", True)), key="chk_api_saver_mode")
 
     with st.expander("💰 資金管理＆選抜フィルタ", expanded=False):
         total_capital = st.number_input("総投資資金 (円)", min_value=10000, max_value=1000000000, value=int(st.session_state.get("total_capital_val", 1000000)), step=50000, key="total_capital_input")
@@ -1455,7 +1686,7 @@ with st.sidebar:
         survival_cut_pct = st.slider("選抜合格率 (%)", 40, 100, int(st.session_state.get("survival_cut_val", 75)), 5, key="survival_cut_input")
 
     if cu:
-        prefs_payload = {"investment_style": investment_style, "active_boosts": sorted(list(ac_b)), "total_capital": int(total_capital), "risk_tolerance_pct": float(risk_tolerance_pct), "survival_cut_pct": int(survival_cut_pct)}
+        prefs_payload = {"investment_style": investment_style, "active_boosts": sorted(list(ac_b)), "total_capital": int(total_capital), "risk_tolerance_pct": float(risk_tolerance_pct), "survival_cut_pct": int(survival_cut_pct), "api_saver_mode": bool(api_saver_mode)}
         prefs_hash = hashlib.md5(json.dumps({"user": cu, "prefs": prefs_payload}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         if st.session_state.get("_last_saved_prefs_hash") != prefs_hash:
             save_user_prefs(cu, prefs_payload)
@@ -1674,16 +1905,15 @@ def search_single_query(q: str, max_r: int, trusted_only: bool = False, max_age_
         effective_q = f"{q_with_when} (site:kabutan.jp OR site:jp.reuters.com OR site:bloomberg.co.jp OR site:minkabu.jp OR site:prtimes.jp)" if trusted_only else q_with_when
         rss_url = f"https://news.google.com/rss/search?q={urllib.parse.quote(effective_q)}&hl=ja&gl=JP&ceid=JP:ja"
     try:
-        req = urllib.request.Request(rss_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=4.0, context=ssl.create_default_context()) as r:
-            for it in ET.fromstring(r.read()).findall("./channel/item")[:20]:
-                t = re.sub(r"\s*-\s*[^-]+$", "", re.sub(r"<[^>]+>", "", it.findtext("title") or "").strip())
-                d = re.sub(r"<[^>]+>", "", it.findtext("description") or "").strip()
-                pub = (it.findtext("pubDate") or "").strip()
-                if _parse_news_age_hours(pub) > float(max_age_hours): continue
-                if t:
-                    res.append(f"{t} ({d[:80]}...) [{pub[:16]}]")
-                    if len(res) >= max_r: break
+        raw_b = http_get_bytes(rss_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=4.0)
+        for it in ET.fromstring(raw_b).findall("./channel/item")[:20]:
+            t = re.sub(r"\s*-\s*[^-]+$", "", re.sub(r"<[^>]+>", "", it.findtext("title") or "").strip())
+            d = re.sub(r"<[^>]+>", "", it.findtext("description") or "").strip()
+            pub = (it.findtext("pubDate") or "").strip()
+            if _parse_news_age_hours(pub) > float(max_age_hours): continue
+            if t:
+                res.append(f"{t} ({d[:80]}...) [{pub[:16]}]")
+                if len(res) >= max_r: break
     except Exception as e: record_system_error(f"search_single_query:{lang}", e, f"Query: {effective_q}")
     return res
 
@@ -1705,24 +1935,22 @@ def _fetch_remote_ticker_name(full_code: str) -> tuple:
     fc = str(full_code or "").strip().upper()
     is_jp = fc.endswith(".T"); code4 = fc.replace(".T", "")
     resolved_name, sector_hint = "", ""
-    ctx = ssl.create_default_context()
     if is_jp:
         urls = [(f"https://finance.yahoo.co.jp/quote/{code4}.T", [r"^([^(\（\【\-｜|]+?)(?:\s*[\(\（\【]|株価)"]), (f"https://kabutan.jp/stock/?code={code4}", [r"【([^】]+)】", r"^([^(\（\【\-｜|]+?)(?:\s*[\(\（\【]|基本情報)"])]
         for u, pats in urls:
             try:
-                req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
-                with urllib.request.urlopen(req, timeout=3.0, context=ctx) as resp:
-                    page_txt = resp.read(32768).decode("utf-8", errors="ignore")
-                    m_title = re.search(r"<title[^>]*>(.*?)</title>", page_txt, re.IGNORECASE | re.DOTALL)
-                    if m_title:
-                        t_clean = re.sub(r"\s+", " ", html.unescape(m_title.group(1))).strip()
-                        for pat in pats:
-                            m_nm = re.search(pat, t_clean)
-                            if m_nm:
-                                cand = _clean_corp_name(m_nm.group(1))
-                                if cand and cand != code4 and not cand.isdigit() and len(cand) >= 2:
-                                    resolved_name = cand; sector_hint = t_clean; break
-                    if resolved_name: break
+                raw_b = http_get_bytes(u, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}, timeout=3.0, max_bytes=32768)
+                page_txt = raw_b.decode("utf-8", errors="ignore")
+                m_title = re.search(r"<title[^>]*>(.*?)</title>", page_txt, re.IGNORECASE | re.DOTALL)
+                if m_title:
+                    t_clean = re.sub(r"\s+", " ", html.unescape(m_title.group(1))).strip()
+                    for pat in pats:
+                        m_nm = re.search(pat, t_clean)
+                        if m_nm:
+                            cand = _clean_corp_name(m_nm.group(1))
+                            if cand and cand != code4 and not cand.isdigit() and len(cand) >= 2:
+                                resolved_name = cand; sector_hint = t_clean; break
+                if resolved_name: break
             except Exception: continue
         if not resolved_name:
             for h in search_single_query(f"{code4} 株価", 3, False, max_age_hours=72.0):
@@ -1822,7 +2050,6 @@ def _extract_tickers_from_text(txt: str) -> list:
 @st.cache_data(ttl=240)
 def fetch_jp_market_movers() -> list:
     movers, seen_codes = [], set()
-    ctx = ssl.create_default_context()
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"}
     urls = [
         "https://finance.yahoo.co.jp/stocks/ranking/up?market=all&term=daily",
@@ -1834,19 +2061,18 @@ def fetch_jp_market_movers() -> list:
     def _scrape_jp_url(u: str) -> list:
         extracted = []
         try:
-            req = urllib.request.Request(u, headers=headers)
-            with urllib.request.urlopen(req, timeout=5.0, context=ctx) as resp:
-                html_txt = resp.read(262144).decode("utf-8", errors="ignore")
-                raw_codes = re.findall(r"(?:quote/|code=|/stocks/)([1-9][0-9]{2}[0-9A-Z])(?:\.T)?(?![0-9A-Za-z])", html_txt, re.IGNORECASE)
-                if not raw_codes:
-                    raw_codes = re.findall(r"(?<![0-9A-Za-z])([1-9][0-9]{2}[0-9A-Z])(?![0-9A-Za-z])", html_txt)
-                for rc in raw_codes:
-                    c4 = rc.upper()
-                    if re.match(r"^202[0-9]$", c4) or _is_noise_jp_etf_reit(c4): continue
-                    fc = f"{c4}.T"
-                    if fc not in DELISTED_OR_INVALID_CODES and fc not in extracted:
-                        extracted.append(fc)
-                        if len(extracted) >= 12: break
+            raw_b = http_get_bytes(u, headers=headers, timeout=5.0, max_bytes=262144)
+            html_txt = raw_b.decode("utf-8", errors="ignore")
+            raw_codes = re.findall(r"(?:quote/|code=|/stocks/)([1-9][0-9]{2}[0-9A-Z])(?:\.T)?(?![0-9A-Za-z])", html_txt, re.IGNORECASE)
+            if not raw_codes:
+                raw_codes = re.findall(r"(?<![0-9A-Za-z])([1-9][0-9]{2}[0-9A-Z])(?![0-9A-Za-z])", html_txt)
+            for rc in raw_codes:
+                c4 = rc.upper()
+                if re.match(r"^202[0-9]$", c4) or _is_noise_jp_etf_reit(c4): continue
+                fc = f"{c4}.T"
+                if fc not in DELISTED_OR_INVALID_CODES and fc not in extracted:
+                    extracted.append(fc)
+                    if len(extracted) >= 12: break
         except Exception as e_u:
             record_system_error("fetch_jp_market_movers:url", e_u, f"URL: {u}")
         return extracted
@@ -1889,7 +2115,6 @@ def fetch_jp_market_movers() -> list:
 @st.cache_data(ttl=240)
 def fetch_us_market_movers() -> list:
     movers, seen_syms = [], set()
-    ctx = ssl.create_default_context()
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36", "Accept": "application/json"}
     endpoints = [
         "https://query1.finance.yahoo.com/v1/finance/screener/predefined/saved?scrIds=day_gainers&count=15",
@@ -1899,25 +2124,24 @@ def fetch_us_market_movers() -> list:
     def _fetch_us_ep(ep_url: str) -> list:
         out_ep = []
         try:
-            req = urllib.request.Request(ep_url, headers=headers)
-            with urllib.request.urlopen(req, timeout=5.0, context=ctx) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-                results = (((data or {}).get("finance") or {}).get("result") or [])
-                quotes = results[0].get("quotes", []) if results else []
-                for q in quotes:
-                    if not isinstance(q, dict): continue
-                    if str(q.get("quoteType", "")).upper() != "EQUITY": continue
-                    sym = str(q.get("symbol", "")).strip().upper()
-                    if not re.match(r"^[A-Z]{1,5}$", sym): continue
-                    if sym in US_TICKER_STOPWORDS or sym in DELISTED_OR_INVALID_CODES: continue
-                    px = float(q.get("regularMarketPrice") or 0.0)
-                    vol = float(q.get("regularMarketVolume") or 0.0)
-                    if px < 5.0 or vol < 500000: continue
-                    raw_nm = _clean_corp_name(q.get("longName") or q.get("shortName") or sym)
-                    sec_str = f"{raw_nm} {q.get('sector', '')} {q.get('industry', '')}"
-                    genre = _infer_genre_from_text(sec_str)
-                    STOCK_METADATA_CACHE[sym] = {"name": raw_nm or sym, "genre": genre, "theme": "米国全市場スクリーナー急動意発掘"}
-                    out_ep.append((sym, raw_nm or sym, genre, "米国全市場スクリーナー急動意発掘", "US_SCREENER"))
+            raw_b = http_get_bytes(ep_url, headers=headers, timeout=5.0)
+            data = json.loads(raw_b.decode("utf-8", errors="ignore"))
+            results = (((data or {}).get("finance") or {}).get("result") or [])
+            quotes = results[0].get("quotes", []) if results else []
+            for q in quotes:
+                if not isinstance(q, dict): continue
+                if str(q.get("quoteType", "")).upper() != "EQUITY": continue
+                sym = str(q.get("symbol", "")).strip().upper()
+                if not re.match(r"^[A-Z]{1,5}$", sym): continue
+                if sym in US_TICKER_STOPWORDS or sym in DELISTED_OR_INVALID_CODES: continue
+                px = float(q.get("regularMarketPrice") or 0.0)
+                vol = float(q.get("regularMarketVolume") or 0.0)
+                if px < 5.0 or vol < 500000: continue
+                raw_nm = _clean_corp_name(q.get("longName") or q.get("shortName") or sym)
+                sec_str = f"{raw_nm} {q.get('sector', '')} {q.get('industry', '')}"
+                genre = _infer_genre_from_text(sec_str)
+                STOCK_METADATA_CACHE[sym] = {"name": raw_nm or sym, "genre": genre, "theme": "米国全市場スクリーナー急動意発掘"}
+                out_ep.append((sym, raw_nm or sym, genre, "米国全市場スクリーナー急動意発掘", "US_SCREENER"))
         except Exception as e_ep:
             record_system_error("fetch_us_market_movers:ep", e_ep, f"URL: {ep_url}")
         return out_ep
@@ -2059,52 +2283,85 @@ def analyze_news_impact_and_links(title: str, cat: str, summary_text: str = "") 
 
 _BG_NEWS_AI_LOCK = threading.RLock()
 _BG_NEWS_AI_CACHE = {}
+AI_NEWS_CACHE_TTL_SEC = 21600.0
+AI_NEWS_CACHE_MAX = 50
+
+def _read_persisted_ai_news(ck: str) -> str:
+    now_ts = time.time()
+    with _BG_NEWS_AI_LOCK:
+        if ck in _BG_NEWS_AI_CACHE:
+            entry = _BG_NEWS_AI_CACHE[ck]
+            if isinstance(entry, dict) and (now_ts - float(entry.get("ts", 0.0))) <= AI_NEWS_CACHE_TTL_SEC:
+                return str(entry.get("text", ""))
+            elif isinstance(entry, str) and entry:
+                return entry
+    try:
+        sc = st.session_state.get("news_ai_deep_cache")
+        if isinstance(sc, dict) and ck in sc and sc[ck]:
+            return str(sc[ck])
+    except Exception:
+        pass
+    try:
+        db_c = db_get("ai_news_cache_v1", {})
+        if isinstance(db_c, dict) and ck in db_c:
+            item = db_c[ck]
+            if isinstance(item, dict) and (now_ts - float(item.get("ts", 0.0))) <= AI_NEWS_CACHE_TTL_SEC:
+                txt = str(item.get("text", ""))
+                if txt:
+                    with _BG_NEWS_AI_LOCK:
+                        _BG_NEWS_AI_CACHE[ck] = {"text": txt, "ts": float(item.get("ts", now_ts))}
+                    try:
+                        st.session_state.setdefault("news_ai_deep_cache", {})[ck] = txt
+                    except Exception:
+                        pass
+                    return txt
+    except Exception:
+        pass
+    return ""
+
+def _write_persisted_ai_news(ck: str, txt: str):
+    now_ts = time.time()
+    with _BG_NEWS_AI_LOCK:
+        _BG_NEWS_AI_CACHE[ck] = {"text": txt, "ts": now_ts}
+        if len(_BG_NEWS_AI_CACHE) > AI_NEWS_CACHE_MAX:
+            oldest_k = next(iter(_BG_NEWS_AI_CACHE))
+            del _BG_NEWS_AI_CACHE[oldest_k]
+    try:
+        st.session_state.setdefault("news_ai_deep_cache", {})[ck] = txt
+    except Exception:
+        pass
+    try:
+        db_c = db_get("ai_news_cache_v1", {}, deepcopy_result=True)
+        if not isinstance(db_c, dict):
+            db_c = {}
+        valid_c = {k: v for k, v in db_c.items() if isinstance(v, dict) and (now_ts - float(v.get("ts", 0.0))) <= AI_NEWS_CACHE_TTL_SEC and v.get("text")}
+        valid_c[ck] = {"text": txt, "ts": now_ts}
+        if len(valid_c) > AI_NEWS_CACHE_MAX:
+            sorted_ks = sorted(valid_c.keys(), key=lambda x: float(valid_c[x].get("ts", 0.0)), reverse=True)[:AI_NEWS_CACHE_MAX]
+            valid_c = {k: valid_c[k] for k in sorted_ks}
+        db_set("ai_news_cache_v1", valid_c)
+    except Exception:
+        pass
 
 def get_cached_ai_news_deep_report(news_item: dict, style_name: str) -> str:
     if not isinstance(news_item, dict):
         return ""
     ck = f"{news_item.get('id', '')}_{style_name}"
-    with _BG_NEWS_AI_LOCK:
-        if ck in _BG_NEWS_AI_CACHE:
-            return _BG_NEWS_AI_CACHE[ck]
-    try:
-        sc = st.session_state.get("news_ai_deep_cache")
-        if isinstance(sc, dict) and ck in sc:
-            return sc[ck]
-    except Exception:
-        pass
-    return ""
+    return _read_persisted_ai_news(ck)
 
 def generate_ai_news_deep_report(news_item: dict, style_name: str) -> str:
     if not isinstance(news_item, dict):
         return ""
     ck = f"{news_item.get('id', '')}_{style_name}"
-    with _BG_NEWS_AI_LOCK:
-        if ck in _BG_NEWS_AI_CACHE:
-            return _BG_NEWS_AI_CACHE[ck]
-    try:
-        cache = st.session_state.setdefault("news_ai_deep_cache", {})
-        if ck in cache:
-            with _BG_NEWS_AI_LOCK:
-                _BG_NEWS_AI_CACHE[ck] = cache[ck]
-            return cache[ck]
-    except Exception:
-        cache = None
+    cached_txt = _read_persisted_ai_news(ck)
+    if cached_txt:
+        return cached_txt
     if not load_gemini_cfg().get("api_key"): return ""
-    sys_p = "あなたは初心者にもわかりやすく丁寧に教える投資ストラテジストです。速報ニュースについて『ニュースの背景』『注目銘柄への影響』『失敗しない買い方・利確・損切りの注意点』を400〜600文字の優しい日本語で出力してください（難解な専門略語は使わないこと）。"
-    res, _ = call_real_llm_api(sys_p, f"見出し: {news_item.get('title','')}\n概要: {re.sub(r'<[^>]+>', '', news_item.get('summary','')).strip()}\nスタイル: {style_name}", expect_json=False)
+    sys_p = "投資ストラテジストとして速報の『背景』『注目銘柄への影響』『失敗しない買い方・利確・損切りの注意点』を400〜550文字の優しい日本語で出力（難解な専門略語禁止）。"
+    res, _ = call_real_llm_api(sys_p, f"見出し: {news_item.get('title','')}\n概要: {re.sub(r'<[^>]+>', '', news_item.get('summary','')).strip()[:240]}\nスタイル: {style_name}", expect_json=False, max_tokens=1024)
     if res and len(res.strip()) > 30:
         clean_out = re.sub(r'```[a-zA-Z]*|```', '', res).strip()
-        with _BG_NEWS_AI_LOCK:
-            _BG_NEWS_AI_CACHE[ck] = clean_out
-            if len(_BG_NEWS_AI_CACHE) > 80:
-                oldest_k = next(iter(_BG_NEWS_AI_CACHE))
-                del _BG_NEWS_AI_CACHE[oldest_k]
-        if isinstance(cache, dict):
-            try:
-                cache[ck] = clean_out
-            except Exception:
-                pass
+        _write_persisted_ai_news(ck, clean_out)
         return clean_out
     return ""
 
@@ -2138,20 +2395,19 @@ def fetch_single_news_rss(cat: str, q: str, stream_tag: str = "broad", max_age_h
             q_when = q if "when:" in str(q) else f"{q} when:1d"
             eff_q = f"{q_when} (site:kabutan.jp OR site:jp.reuters.com OR site:bloomberg.co.jp OR site:minkabu.jp OR site:prtimes.jp)" if stream_tag == "trusted" else q_when
             url = f"https://news.google.com/rss/search?q={urllib.parse.quote(eff_q)}&hl=ja&gl=JP&ceid=JP:ja"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=3.8, context=ssl.create_default_context()) as res:
-            for it in ET.fromstring(res.read()).findall("./channel/item")[:20]:
-                raw_title = (it.findtext("title") or "").strip()
-                t = re.sub(r"\s*-\s*[^-]+$", "", raw_title) if stream_tag not in ("us_semi", "yahoo_jp") else raw_title
-                desc = re.sub(r"<[^>]+>", "", (it.findtext("description") or "").strip())
-                pub_raw = (it.findtext("pubDate") or "").strip(); age_h = _parse_news_age_hours(pub_raw)
-                if age_h > float(max_age_hours): continue
-                default_src = "Yahoo Finance US" if stream_tag == "us_semi" else ("Yahoo!ニュース経済" if stream_tag == "yahoo_jp" else "Market Wire")
-                src_txt = (it.findtext("source") or default_src).strip()
-                if t:
-                    extracted = [x[0] for x in _extract_tickers_from_text(f"{t} {desc}")]
-                    out.append({"id": hashlib.md5(f"{stream_tag}_{t}".encode()).hexdigest()[:8], "cat": cat, "title": t, "summary": desc, "link": it.findtext("link") or "https://jp.reuters.com/", "source": src_txt, "stream_tag": stream_tag, "age_hours": round(age_h, 2), "age_label": _format_news_age_label(age_h), "is_breaking": bool(age_h <= 1.0), "pub_date": (pub_raw or now_jst().strftime("%Y-%m-%d %H:%M"))[:25], "extracted_codes": extracted, "impact_score": _compute_news_impact_score(t, desc, src_txt, age_h, stream_tag)})
-                    if len(out) >= 10: break
+        raw_b = http_get_bytes(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=3.8)
+        for it in ET.fromstring(raw_b).findall("./channel/item")[:20]:
+            raw_title = (it.findtext("title") or "").strip()
+            t = re.sub(r"\s*-\s*[^-]+$", "", raw_title) if stream_tag not in ("us_semi", "yahoo_jp") else raw_title
+            desc = re.sub(r"<[^>]+>", "", (it.findtext("description") or "").strip())
+            pub_raw = (it.findtext("pubDate") or "").strip(); age_h = _parse_news_age_hours(pub_raw)
+            if age_h > float(max_age_hours): continue
+            default_src = "Yahoo Finance US" if stream_tag == "us_semi" else ("Yahoo!ニュース経済" if stream_tag == "yahoo_jp" else "Market Wire")
+            src_txt = (it.findtext("source") or default_src).strip()
+            if t:
+                extracted = [x[0] for x in _extract_tickers_from_text(f"{t} {desc}")]
+                out.append({"id": hashlib.md5(f"{stream_tag}_{t}".encode()).hexdigest()[:8], "cat": cat, "title": t, "summary": desc, "link": it.findtext("link") or "https://jp.reuters.com/", "source": src_txt, "stream_tag": stream_tag, "age_hours": round(age_h, 2), "age_label": _format_news_age_label(age_h), "is_breaking": bool(age_h <= 1.0), "pub_date": (pub_raw or now_jst().strftime("%Y-%m-%d %H:%M"))[:25], "extracted_codes": extracted, "impact_score": _compute_news_impact_score(t, desc, src_txt, age_h, stream_tag)})
+                if len(out) >= 10: break
     except Exception as e: record_system_error(f"fetch_single_news_rss:{stream_tag}", e, f"Query: {q}")
     return out
 
@@ -2159,41 +2415,40 @@ def _fetch_kabutan_realtime_news(max_age_hours: float = 18.0) -> list:
     out = []
     try:
         url = "https://kabutan.jp/news/marketnews/"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"})
-        with urllib.request.urlopen(req, timeout=3.8, context=ssl.create_default_context()) as res:
-            html_txt = res.read(262144).decode("utf-8", errors="ignore")
-            for m in re.finditer(r"<tr[^>]*>(.*?)</tr>", html_txt, re.DOTALL | re.IGNORECASE):
-                row_h = m.group(1)
-                m_lnk = re.search(r'<a[^>]+href=["\'](/news/marketnews/\?b=[^"\']+)["\'][^>]*>(.*?)</a>', row_h, re.DOTALL | re.IGNORECASE)
-                if not m_lnk:
-                    continue
-                href_rel = m_lnk.group(1)
-                title_clean = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", m_lnk.group(2)))).strip()
-                if not title_clean or len(title_clean) < 6:
-                    continue
-                m_tm = re.search(r"(\d{1,2}/\d{1,2}\s+\d{1,2}:\d{2}|\d{1,2}:\d{2})", re.sub(r"<[^>]+>", " ", row_h))
-                pub_s = m_tm.group(1) if m_tm else ""
-                age_h = _parse_news_age_hours(pub_s)
-                if age_h > float(max_age_hours):
-                    continue
-                extracted = [x[0] for x in _extract_tickers_from_text(title_clean)]
-                out.append({
-                    "id": hashlib.md5(f"kabutan_{title_clean}".encode()).hexdigest()[:8],
-                    "cat": "株探リアルタイム材料速報",
-                    "title": title_clean,
-                    "summary": f"株探マーケットニュース一次速報 ({pub_s}): {title_clean}",
-                    "link": f"https://kabutan.jp{href_rel}",
-                    "source": "株探(Kabutan)",
-                    "stream_tag": "kabutan",
-                    "age_hours": round(age_h, 2),
-                    "age_label": _format_news_age_label(age_h),
-                    "is_breaking": bool(age_h <= 1.0),
-                    "pub_date": pub_s,
-                    "extracted_codes": extracted,
-                    "impact_score": _compute_news_impact_score(title_clean, "", "株探(Kabutan)", age_h, "kabutan")
-                })
-                if len(out) >= 12:
-                    break
+        raw_b = http_get_bytes(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"}, timeout=3.8, max_bytes=262144)
+        html_txt = raw_b.decode("utf-8", errors="ignore")
+        for m in re.finditer(r"<tr[^>]*>(.*?)</tr>", html_txt, re.DOTALL | re.IGNORECASE):
+            row_h = m.group(1)
+            m_lnk = re.search(r'<a[^>]+href=["\'](/news/marketnews/\?b=[^"\']+)["\'][^>]*>(.*?)</a>', row_h, re.DOTALL | re.IGNORECASE)
+            if not m_lnk:
+                continue
+            href_rel = m_lnk.group(1)
+            title_clean = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", m_lnk.group(2)))).strip()
+            if not title_clean or len(title_clean) < 6:
+                continue
+            m_tm = re.search(r"(\d{1,2}/\d{1,2}\s+\d{1,2}:\d{2}|\d{1,2}:\d{2})", re.sub(r"<[^>]+>", " ", row_h))
+            pub_s = m_tm.group(1) if m_tm else ""
+            age_h = _parse_news_age_hours(pub_s)
+            if age_h > float(max_age_hours):
+                continue
+            extracted = [x[0] for x in _extract_tickers_from_text(title_clean)]
+            out.append({
+                "id": hashlib.md5(f"kabutan_{title_clean}".encode()).hexdigest()[:8],
+                "cat": "株探リアルタイム材料速報",
+                "title": title_clean,
+                "summary": f"株探マーケットニュース一次速報 ({pub_s}): {title_clean}",
+                "link": f"https://kabutan.jp{href_rel}",
+                "source": "株探(Kabutan)",
+                "stream_tag": "kabutan",
+                "age_hours": round(age_h, 2),
+                "age_label": _format_news_age_label(age_h),
+                "is_breaking": bool(age_h <= 1.0),
+                "pub_date": pub_s,
+                "extracted_codes": extracted,
+                "impact_score": _compute_news_impact_score(title_clean, "", "株探(Kabutan)", age_h, "kabutan")
+            })
+            if len(out) >= 12:
+                break
     except Exception as e:
         record_system_error("_fetch_kabutan_realtime_news", e)
     return out
@@ -2202,53 +2457,52 @@ def _fetch_tdnet_realtime_disclosures(max_age_hours: float = 18.0) -> list:
     out = []
     try:
         url = "https://webapi.yanoshin.jp/webapi/tdnet/list/recent.json?limit=30"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=3.8, context=ssl.create_default_context()) as res:
-            data = json.loads(res.read().decode("utf-8", errors="ignore"))
-            items = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-            for raw_it in items[:30]:
-                it = raw_it.get("Tdnet") if (isinstance(raw_it, dict) and "Tdnet" in raw_it) else raw_it
-                if not isinstance(it, dict):
-                    continue
-                c_raw = str(it.get("company_code") or "").strip().upper()
-                c4 = c_raw[:4] if len(c_raw) >= 4 else c_raw
-                comp_nm = _clean_corp_name(str(it.get("company_name") or ""))
-                title_d = str(it.get("title") or "").strip()
-                pub_d = str(it.get("pubdate") or "").strip()
-                doc_url = str(it.get("document_url") or "https://www.release.tdnet.info/inbs/I_main_00.html").strip()
-                if not title_d:
-                    continue
-                age_h = _parse_news_age_hours(pub_d)
-                if age_h > float(max_age_hours):
-                    continue
-                full_title = f"【適時開示】{comp_nm}({c4}) {title_d}" if (comp_nm and c4) else f"【適時開示】{title_d}"
-                extracted = []
-                if re.match(r"^[1-9][0-9]{2}[0-9A-Z]$", c4) and not _is_noise_jp_etf_reit(c4):
-                    fc_td = f"{c4}.T"
-                    if fc_td not in DELISTED_OR_INVALID_CODES:
-                        extracted.append(fc_td)
-                        if comp_nm and fc_td not in STOCK_METADATA_CACHE:
-                            STOCK_METADATA_CACHE[fc_td] = {"name": comp_nm, "genre": _infer_genre_from_text(f"{comp_nm} {title_d}"), "theme": "TDnet適時開示速報"}
-                for x in _extract_tickers_from_text(full_title):
-                    if x[0] not in extracted:
-                        extracted.append(x[0])
-                out.append({
-                    "id": hashlib.md5(f"tdnet_{c4}_{title_d}_{pub_d}".encode()).hexdigest()[:8],
-                    "cat": "TDnet適時開示一次速報",
-                    "title": full_title,
-                    "summary": f"東証TDnet適時開示 ({pub_d}): {comp_nm} - {title_d}",
-                    "link": doc_url,
-                    "source": "TDnet適時開示",
-                    "stream_tag": "tdnet",
-                    "age_hours": round(age_h, 2),
-                    "age_label": _format_news_age_label(age_h),
-                    "is_breaking": bool(age_h <= 1.0),
-                    "pub_date": pub_d[:25] if pub_d else now_jst().strftime("%Y-%m-%d %H:%M"),
-                    "extracted_codes": extracted,
-                    "impact_score": _compute_news_impact_score(full_title, title_d, "TDnet適時開示", age_h, "tdnet")
-                })
-                if len(out) >= 12:
-                    break
+        raw_b = http_get_bytes(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, timeout=3.8)
+        data = json.loads(raw_b.decode("utf-8", errors="ignore"))
+        items = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        for raw_it in items[:30]:
+            it = raw_it.get("Tdnet") if (isinstance(raw_it, dict) and "Tdnet" in raw_it) else raw_it
+            if not isinstance(it, dict):
+                continue
+            c_raw = str(it.get("company_code") or "").strip().upper()
+            c4 = c_raw[:4] if len(c_raw) >= 4 else c_raw
+            comp_nm = _clean_corp_name(str(it.get("company_name") or ""))
+            title_d = str(it.get("title") or "").strip()
+            pub_d = str(it.get("pubdate") or "").strip()
+            doc_url = str(it.get("document_url") or "https://www.release.tdnet.info/inbs/I_main_00.html").strip()
+            if not title_d:
+                continue
+            age_h = _parse_news_age_hours(pub_d)
+            if age_h > float(max_age_hours):
+                continue
+            full_title = f"【適時開示】{comp_nm}({c4}) {title_d}" if (comp_nm and c4) else f"【適時開示】{title_d}"
+            extracted = []
+            if re.match(r"^[1-9][0-9]{2}[0-9A-Z]$", c4) and not _is_noise_jp_etf_reit(c4):
+                fc_td = f"{c4}.T"
+                if fc_td not in DELISTED_OR_INVALID_CODES:
+                    extracted.append(fc_td)
+                    if comp_nm and fc_td not in STOCK_METADATA_CACHE:
+                        STOCK_METADATA_CACHE[fc_td] = {"name": comp_nm, "genre": _infer_genre_from_text(f"{comp_nm} {title_d}"), "theme": "TDnet適時開示速報"}
+            for x in _extract_tickers_from_text(full_title):
+                if x[0] not in extracted:
+                    extracted.append(x[0])
+            out.append({
+                "id": hashlib.md5(f"tdnet_{c4}_{title_d}_{pub_d}".encode()).hexdigest()[:8],
+                "cat": "TDnet適時開示一次速報",
+                "title": full_title,
+                "summary": f"東証TDnet適時開示 ({pub_d}): {comp_nm} - {title_d}",
+                "link": doc_url,
+                "source": "TDnet適時開示",
+                "stream_tag": "tdnet",
+                "age_hours": round(age_h, 2),
+                "age_label": _format_news_age_label(age_h),
+                "is_breaking": bool(age_h <= 1.0),
+                "pub_date": pub_d[:25] if pub_d else now_jst().strftime("%Y-%m-%d %H:%M"),
+                "extracted_codes": extracted,
+                "impact_score": _compute_news_impact_score(full_title, title_d, "TDnet適時開示", age_h, "tdnet")
+            })
+            if len(out) >= 12:
+                break
     except Exception as e:
         record_system_error("_fetch_tdnet_realtime_disclosures", e)
     return out
@@ -2318,12 +2572,6 @@ def _get_bg_news_refresher():
             state["news_sig"] = sig
             state["updated_ts"] = now_ts
             state["updated_hm"] = now_hm
-        if fresh_items and load_gemini_cfg().get("api_key"):
-            for top_it in fresh_items[:2]:
-                try:
-                    generate_ai_news_deep_report(top_it, "デイトレード")
-                except Exception:
-                    pass
     def _news_daemon_loop():
         time.sleep(0.8)
         with state["lock"]:
@@ -2402,7 +2650,6 @@ def _extract_ipo_schedule_details(text_blob: str, is_unlisted_rumor: bool = Fals
 @st.cache_data(ttl=1800)
 def _fetch_jpx_new_listings() -> list:
     records, seen = [], set()
-    ctx = ssl.create_default_context()
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"}
     urls = [
         "https://www.jpx.co.jp/listing/stocks/new/index.html",
@@ -2410,24 +2657,23 @@ def _fetch_jpx_new_listings() -> list:
     ]
     for u in urls:
         try:
-            req = urllib.request.Request(u, headers=headers)
-            with urllib.request.urlopen(req, timeout=5.0, context=ctx) as resp:
-                html_txt = resp.read(327680).decode("utf-8", errors="ignore")
-                clean_txt = re.sub(r"<[^>]+>", " ", html.unescape(html_txt))
-                clean_txt = re.sub(r"\s+", " ", clean_txt)
-                for m in re.finditer(r"([0-9]{4}/[0-9]{1,2}/[0-9]{1,2})\s+([^\s]{2,24})\s+([1-9][0-9]{2}[0-9A-Z])", clean_txt):
-                    ld_raw, nm_raw, c4_raw = m.group(1), _clean_corp_name(m.group(2)), m.group(3).upper()
-                    if re.match(r"^202[0-9]$", c4_raw) or _is_noise_jp_etf_reit(c4_raw): continue
-                    if c4_raw in seen: continue
-                    seen.add(c4_raw)
-                    parts_d = ld_raw.split("/")
-                    ld_norm = f"{int(parts_d[0]):04d}-{int(parts_d[1]):02d}-{int(parts_d[2]):02d}"
-                    records.append({"code4": c4_raw, "full_code": f"{c4_raw}.T", "name": nm_raw, "listing_date": ld_norm, "source": "JPX/YahooIPO"})
-                for m2 in re.finditer(r"([^\s「」『』【】\(\)（）]{2,20})\s*[\(（]\s*([1-9][0-9]{2}[0-9A-Z])\s*[\)）]", clean_txt):
-                    nm_raw, c4_raw = _clean_corp_name(m2.group(1)), m2.group(2).upper()
-                    if re.match(r"^202[0-9]$", c4_raw) or _is_noise_jp_etf_reit(c4_raw) or c4_raw in seen: continue
-                    seen.add(c4_raw)
-                    records.append({"code4": c4_raw, "full_code": f"{c4_raw}.T", "name": nm_raw, "listing_date": "", "source": "JPX/YahooIPO"})
+            raw_b = http_get_bytes(u, headers=headers, timeout=5.0, max_bytes=327680)
+            html_txt = raw_b.decode("utf-8", errors="ignore")
+            clean_txt = re.sub(r"<[^>]+>", " ", html.unescape(html_txt))
+            clean_txt = re.sub(r"\s+", " ", clean_txt)
+            for m in re.finditer(r"([0-9]{4}/[0-9]{1,2}/[0-9]{1,2})\s+([^\s]{2,24})\s+([1-9][0-9]{2}[0-9A-Z])", clean_txt):
+                ld_raw, nm_raw, c4_raw = m.group(1), _clean_corp_name(m.group(2)), m.group(3).upper()
+                if re.match(r"^202[0-9]$", c4_raw) or _is_noise_jp_etf_reit(c4_raw): continue
+                if c4_raw in seen: continue
+                seen.add(c4_raw)
+                parts_d = ld_raw.split("/")
+                ld_norm = f"{int(parts_d[0]):04d}-{int(parts_d[1]):02d}-{int(parts_d[2]):02d}"
+                records.append({"code4": c4_raw, "full_code": f"{c4_raw}.T", "name": nm_raw, "listing_date": ld_norm, "source": "JPX/YahooIPO"})
+            for m2 in re.finditer(r"([^\s「」『』【】\(\)（）]{2,20})\s*[\(（]\s*([1-9][0-9]{2}[0-9A-Z])\s*[\)）]", clean_txt):
+                nm_raw, c4_raw = _clean_corp_name(m2.group(1)), m2.group(2).upper()
+                if re.match(r"^202[0-9]$", c4_raw) or _is_noise_jp_etf_reit(c4_raw) or c4_raw in seen: continue
+                seen.add(c4_raw)
+                records.append({"code4": c4_raw, "full_code": f"{c4_raw}.T", "name": nm_raw, "listing_date": "", "source": "JPX/YahooIPO"})
         except Exception as e:
             record_system_error("_fetch_jpx_new_listings:url", e, f"URL: {u}")
     return records[:30]
@@ -2438,7 +2684,6 @@ def _verify_ipo_status_multisource(card_obj: dict) -> dict:
     en_name = str(item.get("en_name") or name_jp.split("（")[0]).strip()
     is_us = bool(item.get("is_us", False)) or ("米国" in str(item.get("market", ""))) or ("🟣" in str(item.get("stage_label", "")))
     c_raw = str(item.get("code", "未定")).strip().upper()
-    ctx = ssl.create_default_context()
     headers_web = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36", "Accept": "application/json,text/html,*/*"}
     headers_sec = {"User-Agent": "YamashishiLabQuantResearch contact@yamashishi-lab.example.com", "Accept": "application/json"}
 
@@ -2456,21 +2701,20 @@ def _verify_ipo_status_multisource(card_obj: dict) -> dict:
 
         try:
             q_url = f"https://query1.finance.yahoo.com/v1/finance/search?q={urllib.parse.quote(en_name)}&quotesCount=6&newsCount=0"
-            req = urllib.request.Request(q_url, headers=headers_web)
-            with urllib.request.urlopen(req, timeout=4.0, context=ctx) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-                res_a["ok"] = True
-                for q in (data.get("quotes") or []):
-                    if not isinstance(q, dict): continue
-                    if str(q.get("quoteType", "")).upper() != "EQUITY": continue
-                    sym = str(q.get("symbol", "")).strip().upper()
-                    if not sym or sym in DELISTED_OR_INVALID_CODES: continue
-                    q_names = f"{q.get('longname', '')} {q.get('shortname', '')}".upper()
-                    if any(tk in q_names for tk in en_tokens):
-                        if sym not in cand_syms:
-                            cand_syms.append(sym)
-                        if not res_a["exchange"]:
-                            res_a["exchange"] = str(q.get("exchDisp") or q.get("exchange") or "")
+            raw_b = http_get_bytes(q_url, headers=headers_web, timeout=4.0)
+            data = json.loads(raw_b.decode("utf-8", errors="ignore"))
+            res_a["ok"] = True
+            for q in (data.get("quotes") or []):
+                if not isinstance(q, dict): continue
+                if str(q.get("quoteType", "")).upper() != "EQUITY": continue
+                sym = str(q.get("symbol", "")).strip().upper()
+                if not sym or sym in DELISTED_OR_INVALID_CODES: continue
+                q_names = f"{q.get('longname', '')} {q.get('shortname', '')}".upper()
+                if any(tk in q_names for tk in en_tokens):
+                    if sym not in cand_syms:
+                        cand_syms.append(sym)
+                    if not res_a["exchange"]:
+                        res_a["exchange"] = str(q.get("exchDisp") or q.get("exchange") or "")
         except Exception as e_s:
             record_system_error("_verify_ipo:market_search", e_s, en_name)
 
@@ -2527,32 +2771,31 @@ def _verify_ipo_status_multisource(card_obj: dict) -> dict:
         if is_us:
             try:
                 sec_url = f"https://efts.sec.gov/LATEST/search-index?q={urllib.parse.quote(en_name)}&forms=S-1,424B4,8-A12B"
-                req = urllib.request.Request(sec_url, headers=headers_sec)
-                with urllib.request.urlopen(req, timeout=4.5, context=ctx) as resp:
-                    sdata = json.loads(resp.read().decode("utf-8", errors="ignore"))
-                    res_b["ok"] = True
-                    hits = (((sdata or {}).get("hits") or {}).get("hits") or [])
-                    matched_forms, latest_dt = [], ""
-                    for h in hits[:10]:
-                        src_d = h.get("_source") or {}
-                        disp_names = " ".join(src_d.get("display_names") or []).upper()
-                        if any(tk in disp_names for tk in en_tokens):
-                            frm = str(src_d.get("form") or "").upper()
-                            fdt = str(src_d.get("file_date") or "")
-                            if frm: matched_forms.append(frm)
-                            if fdt and fdt > latest_dt: latest_dt = fdt
-                    if matched_forms:
-                        res_b["approved"] = True
-                        res_b["filing_date"] = latest_dt
-                        if any(f in matched_forms for f in ("424B4", "8-A12B")):
-                            res_b["listed_doc"] = True
-                            res_b["doc_type"] = "424B4/8-A12B確定"
-                            res_b["summary"] = f"SEC({res_b['doc_type']}:{latest_dt})"
-                        else:
-                            res_b["doc_type"] = matched_forms[0]
-                            res_b["summary"] = f"SEC({matched_forms[0]}提出:{latest_dt})"
+                raw_b = http_get_bytes(sec_url, headers=headers_sec, timeout=4.5)
+                sdata = json.loads(raw_b.decode("utf-8", errors="ignore"))
+                res_b["ok"] = True
+                hits = (((sdata or {}).get("hits") or {}).get("hits") or [])
+                matched_forms, latest_dt = [], ""
+                for h in hits[:10]:
+                    src_d = h.get("_source") or {}
+                    disp_names = " ".join(src_d.get("display_names") or []).upper()
+                    if any(tk in disp_names for tk in en_tokens):
+                        frm = str(src_d.get("form") or "").upper()
+                        fdt = str(src_d.get("file_date") or "")
+                        if frm: matched_forms.append(frm)
+                        if fdt and fdt > latest_dt: latest_dt = fdt
+                if matched_forms:
+                    res_b["approved"] = True
+                    res_b["filing_date"] = latest_dt
+                    if any(f in matched_forms for f in ("424B4", "8-A12B")):
+                        res_b["listed_doc"] = True
+                        res_b["doc_type"] = "424B4/8-A12B確定"
+                        res_b["summary"] = f"SEC({res_b['doc_type']}:{latest_dt})"
                     else:
-                        res_b["summary"] = "SEC(S-1未提出)"
+                        res_b["doc_type"] = matched_forms[0]
+                        res_b["summary"] = f"SEC({matched_forms[0]}提出:{latest_dt})"
+                else:
+                    res_b["summary"] = "SEC(S-1未提出)"
             except Exception as e_sec:
                 record_system_error("_verify_ipo:sec", e_sec, en_name)
         else:
@@ -3711,65 +3954,121 @@ def build_instant_verdict_html(r: dict) -> str:
         f'</div><div class="beginner-action-box" style="margin-top:10px;">{r_m["strat"]["beginner_html"]}{forecast_svg_html}</div>{forward_table_html}'
     )
 
-def generate_humanlike_2ch_debate(r: dict, uq: str = "", hist: list = None) -> tuple:
+AI_COUNCIL_CACHE_TTL_SEC = 7200.0
+AI_COUNCIL_CACHE_MAX = 40
+
+def _build_council_persist_key(r_m: dict, st_style: str) -> str:
+    fc = str(r_m.get("full_code") or r_m.get("code") or "").strip().upper()
+    day_s = now_jst().strftime("%Y-%m-%d")
+    dd_tag = "dd1" if r_m.get("has_dd_intel") else "dd0"
+    return f"{fc}__{st_style}__{day_s}__{dd_tag}"
+
+def _read_persisted_ai_council(p_key: str):
+    now_ts = time.time()
+    try:
+        db_c = db_get("ai_council_cache_v1", {})
+        if isinstance(db_c, dict) and p_key in db_c:
+            ent = db_c[p_key]
+            if isinstance(ent, dict) and (now_ts - float(ent.get("ts", 0.0))) <= AI_COUNCIL_CACHE_TTL_SEC:
+                turns = ent.get("turns")
+                if isinstance(turns, list) and len(turns) > 0:
+                    return turns, str(ent.get("engine_status") or "🔵 Gemini AI生成クオンツ監査合議（キャッシュ済）")
+    except Exception:
+        pass
+    return None, ""
+
+def _write_persisted_ai_council(p_key: str, turns: list, engine_status: str):
+    if not turns:
+        return
+    now_ts = time.time()
+    try:
+        db_c = db_get("ai_council_cache_v1", {}, deepcopy_result=True)
+        if not isinstance(db_c, dict):
+            db_c = {}
+        valid_c = {
+            k: v for k, v in db_c.items()
+            if isinstance(v, dict) and (now_ts - float(v.get("ts", 0.0))) <= AI_COUNCIL_CACHE_TTL_SEC and isinstance(v.get("turns"), list)
+        }
+        valid_c[p_key] = {"turns": turns, "engine_status": engine_status, "ts": now_ts}
+        if len(valid_c) > AI_COUNCIL_CACHE_MAX:
+            sorted_ks = sorted(valid_c.keys(), key=lambda x: float(valid_c[x].get("ts", 0.0)), reverse=True)[:AI_COUNCIL_CACHE_MAX]
+            valid_c = {k: valid_c[k] for k in sorted_ks}
+        db_set("ai_council_cache_v1", valid_c)
+    except Exception:
+        pass
+
+def generate_humanlike_2ch_debate(r: dict, uq: str = "", hist: list = None, force_rule_only: bool = False) -> tuple:
     r_m = _merge_dd_intel_into_lab_item(r)
     uq = (uq or "").strip(); st_style = r_m.get("strat", {}).get("style_name", "デイトレード")
     rl = DEFAULT_AGENTS
     ig, tc, sn, ae, nx = rl["IGNIS"], rl["TECHNOS"], rl["SENTINEL"], rl["AEGIS"], rl["NEXUS"]
+    m10 = r_m.get("macro_10y", {}); d2y = r_m.get("daily_2y", {})
+    fc_u = str(r_m.get("full_code", "")).strip().upper()
+    intel_entry = load_shared_ticker_intel().get(fc_u, {}) if fc_u else {}
+    dd_res_shared = intel_entry.get("dd_result") if isinstance(intel_entry, dict) else None
+    dd_summary_txt = _format_dd_shared_summary(dd_res_shared)
+
+    is_initial_run = (not uq) and (not hist)
+    persist_k = _build_council_persist_key(r_m, st_style)
+    if is_initial_run:
+        cached_turns, cached_eng = _read_persisted_ai_council(persist_k)
+        if cached_turns:
+            return cached_turns, cached_eng
+
     h_lines = [f"ユーザー: {ht.get('text', '')}" if ht.get('is_user') else f"{re.sub(r'^[^\w]+', '', ht.get('speaker', '')).strip()}: {ht.get('text', '')}" for ht in (hist or [])[-6:] if "round" not in ht]
     h_str = "\n".join(h_lines) if h_lines else "（新規スレッド）"
     is_stk = any(kw in uq for kw in ["株", "決算", "買い", "売り", "チャート", "PTS", "利確", "損切", "寄り", "板", "気配", "PER", "目標", "相場", "信用", "空売り", "ロット", "配当"]) or (r_m['name'] in uq) if uq else True
     web_hits = (search_single_query(uq, 3, False) if not is_stk and len(uq) >= 2 else search_web_knowledge_parallel(f"{r_m['name']} {uq}", f"{r_m['code']} 株価")) if uq else search_web_knowledge_parallel(f"{r_m['name']} 株価 最新 ニュース", f"{r_m['name']} {r_m.get('genre', '')}")
     web_str = "\n".join([f"・{h}" for h in web_hits]) if web_hits else f"・{r_m['name']}は直近{r_m.get('genre', '')}分野で需給思惑が継続中。"
-    m10 = r_m.get("macro_10y", {}); d2y = r_m.get("daily_2y", {})
 
-    fc_u = str(r_m.get("full_code", "")).strip().upper()
-    intel_entry = load_shared_ticker_intel().get(fc_u, {}) if fc_u else {}
-    dd_res_shared = intel_entry.get("dd_result") if isinstance(intel_entry, dict) else None
-    dd_summary_txt = _format_dd_shared_summary(dd_res_shared)
     dd_prompt_block = ""
     if r_m.get("has_dd_intel"):
         dd_i = r_m.get("dd_intel", {})
         s3 = dd_i.get("short_3way", {})
         dd_prompt_block = (
-            f"\n【DEEP DIVE 5分足極限解析からの統合データ】\n"
-            f"・同期判定: {r_m.get('dd_sync_label','')} / 統合期待度: {r_m.get('fusion_expect_pct')}% (DD単体スコア={dd_i.get('fusion_score')}%)\n"
-            f"・5分足軌道: 想定始値={dd_i.get('est_open_px')} / 押し目候補={dd_i.get('dip_time')}({dd_i.get('dip_px')}) / ピーク想定={dd_i.get('peak_time')}({dd_i.get('peak_px')}) / 大引け予測={dd_i.get('est_close_px')}({dd_i.get('est_close_chg'):+.2f}%)\n"
-            f"・短期30分3分岐: ▲上昇{s3.get('p_up',33)}% / ▶横ばい{s3.get('p_flat',34)}% / ▼下落{s3.get('p_down',33)}% ｜ CVD={dd_i.get('cvd_label','-')} ｜ レジーム={dd_i.get('expansion_label','通常レジーム')}"
+            f"\n[DEEP DIVE統合] 同期:{r_m.get('dd_sync_label','')} / 統合期待度:{r_m.get('fusion_expect_pct')}% (DD:{dd_i.get('fusion_score')}%) / "
+            f"始値:{dd_i.get('est_open_px')} 押目:{dd_i.get('dip_time')}({dd_i.get('dip_px')}) 高値:{dd_i.get('peak_time')}({dd_i.get('peak_px')}) 大引け:{dd_i.get('est_close_px')}({dd_i.get('est_close_chg'):+.2f}%) / "
+            f"30分3分岐:▲{s3.get('p_up',33)}%/▶{s3.get('p_flat',34)}%/▼{s3.get('p_down',33)}% CVD:{dd_i.get('cvd_label','-')} レジーム:{dd_i.get('expansion_label','通常')}"
         )
 
     has_api_key = bool(load_gemini_cfg().get("api_key"))
-    if not has_api_key: engine_status = "⚙️ 統計ルールベース自動推論（API未接続時・週足10Y×日足2Y×5分足60D＋DD統合出力）"; llm_turns = []
+    llm_turns = []
+    if force_rule_only:
+        engine_status = "🔋 API節約モード待機中（統計ルール推論表示中・ボタンを押すとGemini AI合議を生成）"
+    elif not has_api_key:
+        engine_status = "⚙️ 統計ルールベース自動推論（API未接続時・週足10Y×日足2Y×5分足60D＋DD統合出力）"
     else:
         ft = r_m.get("forward_test", {}); v_days = int(ft.get("verified_span_days", len(ft.get("history_rows", []))))
-        sys_p = f"""あなたはプロフェッショナル・クオンツ監査委員会の5名の専門監査官（IGNIS / TECHNOS / SENTINEL / AEGIS / NEXUS）です。対象銘柄固有の「事業テーマ」「最新ニュース」「過去10年週足大局({m10.get('regime_10y_label','')} / 10年CAGR={m10.get('cagr_10y',0):+.1f}% / 10年POC={m10.get('poc_10y_str','-')})」「日足2年中期トレンド({d2y.get('regime_1d_label','')} / {d2y.get('ma_align_label','')} / 上値出来高構造={d2y.get('vp_struct_label','')} / MA25={d2y.get('ma25_str','-')} / 日足ATR14={d2y.get('daily_atr14_str','-')})」「投資スタイル({st_style})」「売買方向({r_m['strat'].get('side','LONG')})」「実戦適格ゲート({r_m.get('exec_grade','')})」「直近{v_days}営業日リークフリー検証成績（勝率/PF/SQN/平均R/最大DD）」および「DEEP DIVE 5分足軌道・CVD・30分3分岐データ」に基づき論理的かつ簡潔に統合監査合議を行ってください。オウム返しや定型文は厳禁です。
-【これまでの会話ログ】\n{h_str}\n【最新WEBニュース】\n{web_str}{dd_prompt_block}
-【銘柄プロファイル】
-・銘柄: {r_m['code']} {r_m['name']} ({r_m.get('combat_tier','')} / {r_m.get('exec_grade','')}) / テーマ: {r_m.get('theme','')}
-・現在値: {r_m['price']} ({r_m.get('diff',0):+.2f}% / 日次RSα: {r_m.get('rs_alpha',0):+.2f}% / 30分RS: {r_m.get('intraday_rs_30m',0):+.2f}%) / 当日VWAP: {r_m['vwap_price']} / 目標: {r_m['tp_price']} / 逆指値: {r_m['sl_price']} / 戦術: {r_m['strat']['algo_name']} ({r_m['strat'].get('side','LONG')})
-・第1層(週足10Y): {m10.get('regime_10y_label','')} (スコア{m10.get('long_10y_score',50)}点 / CAGR {m10.get('cagr_10y',0):+.1f}% / POC {m10.get('poc_10y_str','-')})
-・第2層(日足2Y): {d2y.get('regime_1d_label','')} (スコア{d2y.get('daily_trend_score',50)}点 / {d2y.get('ma_align_label','')} / 出来高構造={d2y.get('vp_struct_label','')})
-・第3層(5分足60D): RSI={r_m.get('rsi',50)}% / 時間帯補正RVOL={r_m.get('rvol',1.0)}倍 / 確定実質勝率: {ft.get('actual_win_rate',0):.1f}% ({ft.get('win_count',0)}勝{ft.get('lose_count',0)}敗 / PF={ft.get('profit_factor',0):.2f} / SQN={ft.get('sqn',0):.2f} / 平均R={ft.get('avg_r',0):+.2f}R / 最大DD={ft.get('max_dd_pct',0):.1f}%) 累計純損益: {ft.get('total_profit_yen',0):+,.0f}円
-以下のJSON配列のみを出力（5名）：[{{"speaker": "アイコン 名前", "role_label": "専門スタンス", "tone": "agree|doubt|rage|normal", "text": "内容"}}]"""
+        sys_p = f"""クオンツ監査委員会の5名（IGNIS / TECHNOS / SENTINEL / AEGIS / NEXUS）として対象銘柄の事業テーマ・ニュース・3階層MTF・検証成績・DD軌道に基づき論理的かつ簡潔に合議せよ（オウム返し・定型文厳禁）。
+[履歴]\n{h_str}\n[ニュース]\n{web_str}{dd_prompt_block}
+[銘柄] {r_m['code']} {r_m['name']} ({r_m.get('combat_tier','')} / {r_m.get('exec_grade','')}) / テーマ:{r_m.get('theme','')}
+現在値:{r_m['price']} ({r_m.get('diff',0):+.2f}% / 日次RSα:{r_m.get('rs_alpha',0):+.2f}% / 30分RS:{r_m.get('intraday_rs_30m',0):+.2f}%) / VWAP:{r_m['vwap_price']} / TP:{r_m['tp_price']} / SL:{r_m['sl_price']} / 戦術:{r_m['strat']['algo_name']} ({r_m['strat'].get('side','LONG')})
+10Y:{m10.get('regime_10y_label','')} (スコア{m10.get('long_10y_score',50)} / CAGR:{m10.get('cagr_10y',0):+.1f}% / POC:{m10.get('poc_10y_str','-')})
+1D:{d2y.get('regime_1d_label','')} (スコア{d2y.get('daily_trend_score',50)} / {d2y.get('ma_align_label','')} / 出来高:{d2y.get('vp_struct_label','')} / MA25:{d2y.get('ma25_str','-')} / ATR14:{d2y.get('daily_atr14_str','-')})
+5m({v_days}D検証): RSI={r_m.get('rsi',50)}% RVOL={r_m.get('rvol',1.0)}x 勝率:{ft.get('actual_win_rate',0):.1f}%({ft.get('win_count',0)}勝{ft.get('lose_count',0)}敗) PF={ft.get('profit_factor',0):.2f} SQN={ft.get('sqn',0):.2f} 平均R={ft.get('avg_r',0):+.2f}R 最大DD={ft.get('max_dd_pct',0):.1f}% 純損益:{ft.get('total_profit_yen',0):+,.0f}円
+JSON配列のみ出力（5名）：[{{"speaker":"アイコン 名前","role_label":"専門スタンス","tone":"agree|doubt|rage|normal","text":"内容"}}]"""
         r_name = r_m["name"]
-        user_msg = f"【今回の入力】\n『{uq if uq else f'（{r_name}のLAB上位足分析とDEEP DIVE 5分足軌道・CVD・3分岐データを統合した最終売買監査合議）'}』"
-        raw_txt, used_mod = call_real_llm_api(sys_p, user_msg, expect_json=True)
+        user_msg = f"入力:『{uq if uq else f'{r_name}のLAB上位足分析とDEEP DIVE 5分足軌道・CVD・3分岐を統合した最終売買監査合議'}』"
+        tok_limit = 2048 if is_initial_run else 1536
+        raw_txt, used_mod = call_real_llm_api(sys_p, user_msg, expect_json=True, max_tokens=tok_limit)
         llm_turns = _parse_llm_json_turns(raw_txt)
         engine_status = f"🔵 Gemini AI生成クオンツ監査合議（稼働モデル: {GEMINI_MODEL_DISPLAY_NAMES.get(used_mod, used_mod)}）" if llm_turns else "⚙️ 統計ルールベース自動推論（API未接続/応答フォールバック時）"
 
     turns = []
     if not hist:
-        header_tag = "🔥 Gemini AI クオンツ監査合議" if llm_turns else "⚙️ 統計ルールベース自動推論（API未接続時）"
+        header_tag = "🔥 Gemini AI クオンツ監査合議" if llm_turns else ("🔋 API節約モード（統計ルール推論）" if force_rule_only else "⚙️ 統計ルールベース自動推論（API未接続時）")
         turns.append({"round": f"{header_tag} 【{r_m['code']}】{r_m['name']} ｜ {st_style} 3階層MTF＋DD統合監査"})
     turns.extend(llm_turns if llm_turns else _build_natural_fallback_dialogue(uq, r_m, st_style, web_hits, ig, tc, sn, nx, ae, dd_summary=dd_summary_txt))
     turns = sanitize_and_verify_dialogue(turns, r_m, uq=uq)
+    if is_initial_run and llm_turns:
+        _write_persisted_ai_council(persist_k, turns, engine_status)
     news_pool = get_cached_impact_news()
     rel_news_for_sync = [n for n in news_pool if fc_u in (n.get("detail", {}).get("extracted_codes") or n.get("extracted_codes") or [])]
     sync_lab_intel_to_shared(r_m, council_turns=turns, rel_news_list=rel_news_for_sync, persist=True)
     return turns, engine_status
 
-def run_gemini_council(r: dict, m5=None, seed: int = 0, uq: str = "", hist: list = None) -> dict:
-    turns, engine_status = generate_humanlike_2ch_debate(r, uq, hist)
+def run_gemini_council(r: dict, m5=None, seed: int = 0, uq: str = "", hist: list = None, force_rule_only: bool = False) -> dict:
+    turns, engine_status = generate_humanlike_2ch_debate(r, uq, hist, force_rule_only=force_rule_only)
     return {"final_score": r["ai_score"], "dialogue": turns, "verdict_html": build_instant_verdict_html(r), "engine_status": engine_status}
 
 def _fmt_turn(t: dict, idx: int = 0) -> str:
@@ -3906,17 +4205,30 @@ def _render_council_sec_impl(r, uk, auto_open=False):
     side_title = "空売り(SHORT)" if r.get("strat", {}).get("side") == "SHORT" else "順張り買い(LONG)"
     st.markdown(f'<div class="consensus-banner"><div style="font-weight:800;color:#fde047;font-size:13px;margin-bottom:6px;">🏛️ 最終結論 ＆ プロ推奨{side_title}アクションプラン（{r["strat"]["style_name"]}専科）</div>{build_instant_verdict_html(r)}</div>', unsafe_allow_html=True)
     ck = f"{uk}_{r.get('strat', {}).get('style_name', 'default')}"
+    saver_on = bool(st.session_state.get("chk_api_saver_mode", True))
+    has_gemini_connected = bool(load_gemini_cfg().get("api_key"))
+
     if ck not in st.session_state["council_threads"]:
-        with st.spinner("🔵 5名のクオンツ監査官がリアルタイム合議を生成中..."):
-            deb = run_gemini_council(r, None, 0, "", hist=[])
+        if saver_on and has_gemini_connected:
+            deb = run_gemini_council(r, None, 0, "", hist=[], force_rule_only=True)
             st.session_state["council_threads"][ck], st.session_state["council_meta"][ck] = deb["dialogue"], deb
+        else:
+            with st.spinner("🔵 5名のクオンツ監査官がリアルタイム合議を生成中..."):
+                deb = run_gemini_council(r, None, 0, "", hist=[], force_rule_only=False)
+                st.session_state["council_threads"][ck], st.session_state["council_meta"][ck] = deb["dialogue"], deb
 
     meta, turns = st.session_state["council_meta"][ck], st.session_state["council_threads"][ck]
     eng_st = meta.get("engine_status", "⚙️ 統計ルールベース自動推論（API未接続時）")
     pill_style = "" if "Gemini AI生成" in eng_st else ' style="background:rgba(245,158,11,0.14);border-color:rgba(245,158,11,0.45);color:#fde047;"'
     st.markdown(f'<div class="ai-council-box" id="box_{uk}"><div class="ai-engine-status-pill"{pill_style}>{html.escape(eng_st)}</div><div class="council-scroll-window" id="scroll_window_{uk}">{"".join(_fmt_turn(t, i) for i, t in enumerate(turns))}</div></div>', unsafe_allow_html=True)
 
-    has_gemini_connected = bool(load_gemini_cfg().get("api_key"))
+    if has_gemini_connected and "Gemini AI生成" not in eng_st:
+        if st.button("🧠 Gemini AIで精密合議を生成する（API 1回消費）", key=f"btn_gen_ai_council_{ck}", use_container_width=True, type="primary"):
+            with st.spinner("🔵 5名のクオンツ監査官がGemini AIで精密合議を生成中..."):
+                deb_ai = run_gemini_council(r, None, 0, "", hist=[], force_rule_only=False)
+                st.session_state["council_threads"][ck], st.session_state["council_meta"][ck] = deb_ai["dialogue"], deb_ai
+            st.rerun()
+
     if not has_gemini_connected:
         st.caption("※個別質問への対話応答には管理者設定でGemini APIキーの接続が必要です（現在は統計ルール自動推論モード）")
     with st.form(f"form_q_{uk}", clear_on_submit=True):
@@ -3927,7 +4239,7 @@ def _render_council_sec_impl(r, uk, auto_open=False):
             cur_t = list(st.session_state["council_threads"][ck])
             st.session_state["council_threads"][ck].append({"is_user": True, "text": ut, "dom_id": nid})
             with st.spinner("🔵 5名のクオンツ監査官が追加合議を生成中..."):
-                deb_u = run_gemini_council(r, None, 0, uq=ut, hist=cur_t)
+                deb_u = run_gemini_council(r, None, 0, uq=ut, hist=cur_t, force_rule_only=False)
             for nt in deb_u["dialogue"]: st.session_state["council_threads"][ck].append(nt)
             st.session_state["council_meta"][ck] = deb_u; st.session_state["scroll_target_id"] = nid; st.rerun()
 
@@ -4403,10 +4715,10 @@ def fetch_macro() -> dict:
     with bg_m["lock"]:
         d_cached = bg_m.get("data")
         if isinstance(d_cached, dict) and d_cached and (now_ts - float(bg_m.get("updated_ts", 0.0))) <= 180.0:
-            return copy.deepcopy(d_cached)
+            return dict(d_cached)
     fresh_m = _fetch_macro_sync()
     with bg_m["lock"]:
-        bg_m["data"] = copy.deepcopy(fresh_m)
+        bg_m["data"] = dict(fresh_m)
         bg_m["updated_ts"] = time.time()
     return fresh_m
 
@@ -5434,7 +5746,8 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
                 news_catalyst_adj = min(6.5, 1.5 + max(0.0, imp_sc - 65.0) * 0.10 + (2.0 if is_brk_n else 0.0) + (1.0 if is_crs_n else 0.0))
                 news_catalyst_label = f"⚡ 好材料速報反応 (+{news_catalyst_adj:.1f}pt): {rel_news_title[:28]}"
 
-        news_hits = max(int((buzz_map or {}).get(code, {}).get("news_hits", 0)), len(matched_news_list))
+        base_buzz_hits = int((buzz_map or {}).get(code, {}).get("news_hits", 0))
+        news_hits = max(base_buzz_hits, len(matched_news_list))
         q_adv = compute_advanced_quant_indicators(c, o, h, l, v, daily_df=daily_df_5m, news_hits=news_hits, df=df, real_daily_yz_vol=(float(daily_2y["daily_yz_vol"]) if daily_2y.get("has_data") else None))
         qm = compute_quantum_wave_metrics(c, h, l, v, o=o, rsi_val=q_adv["rsi"], upper_wick_val=q_adv["upper_wick_pressure"])
         ms = compute_inst_microstructure(c, h, l, v)
@@ -5613,7 +5926,7 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
 
         macro_10y_serializable = {k: v for k, v in macro_10y.items() if k != "df_weekly_clean"}
         daily_2y_serializable = {k: v for k, v in daily_2y.items() if k not in ("df_daily_clean", "daily_rs_alpha_map")}
-        return {"full_code": code, "code": code.replace(".T", ""), "name": name, "genre": genre, "theme": theme, "combat_tier": combat_prof["tier_class"], "combat_cost_pct": round(combat_prof["cost_rate"] * 100, 2), "exec_grade": exec_grade, "exec_score": exec_score, "exec_detail": exec_detail, "earnings_days_left": earnings_days_left, "news_catalyst_adj": round(news_catalyst_adj, 1), "news_catalyst_label": news_catalyst_label, "rs_alpha": rs_alpha, "intraday_rs_30m": intraday_rs_30m, "or15_low": or15_low_today, "or15_high": or15_high_today, "pdh": pdh_val, "pdl": pdl_val, "ob_support_px": ob_support_px, "ob_high_px": ob_high_px, "limit_up_px": limit_up_px, "limit_down_px": limit_down_px, "limit_up_tight": limit_up_tight, "vwap_p1": vwap_p1, "vwap_p2": vwap_p2, "vwap_m1": vwap_m1, "vwap_m2": vwap_m2, "vwap_over_2sigma": vwap_over_2sigma, "vwap_slope_up": vwap_slope_up, "last_bar_vol_spike": last_bar_vol_spike, "ev_r": ev_r, "calibrated_expect_pct": calibrated_expect_pct, "style_fit_bonus": round(style_fit_bonus, 1), "macro_10y": macro_10y_serializable, "daily_2y": daily_2y_serializable, "price": fmt_px(cv, is_jp, code), "raw_close": cv, "raw_tp": tpv, "raw_sl": slv, "raw_vwap": vwap_rounded, "tp_price": fmt_px(tpv, is_jp, code), "tp_pct": tp_pct_disp, "sl_price": fmt_px(slv, is_jp, code), "sl_pct": sl_pct_disp, "vwap_price": fmt_px(vwap_rounded, is_jp, code), "inst_score": int(np.clip(round((ms["ms_score"] + inst_flow_score) * 0.5), 10, 99)), "vpin": q_adv["vpin"], "ofi_z": round(ofi_z, 2), "yz_vol": q_adv["yz_vol"], "cvar95": q_adv["cvar95"], "eff_pct": q_adv["eff_pct"], "kelly_pct": kelly_pct, "bb_exp_ratio": q_adv["bb_exp_ratio"], "vol_spike_bull_pct": q_adv["vol_spike_bull_pct"], "upper_wick_pressure": u_wick_now, "lower_wick_support": l_wick_now, "bull_edge": bull_edge, "bear_edge": bear_edge, "q_score": qm["q_score"], "q_tunnel": qm["q_tunnel"], "q_coherence": qm["q_coherence"], "q_entropy": qm["q_entropy"], "q_state": qm["q_state"], "ms_score": ms["ms_score"], "hurst": ms["hurst"], "kyle_lambda": ms["kyle_lambda"], "kyle_stealth": ms["kyle_stealth"], "ms_regime": ms["ms_regime"], "expect_pct": round(expect_pct, 1), "surge_attention_score": q_adv["surge_attention_score"], "rvol": q_adv["rvol"], "news_hits": news_hits, "pts_est_price": fmt_px(pest, is_jp, code), "pts_gap_pct": pgap, "pts_label_title": pts_label_title, "diff": round(day_ret, 2), "prob": gu_prob_pct, "intraday_win_rate": intraday_bull_pct, "total_win_rate": round(tot_win, 1), "rsi": q_adv["rsi"], "payoff": q_adv["payoff"], "edge": edge, "ai_score": int(np.clip(round(expect_pct * 0.92 + 4), 10, 99)), "tier_num": t_num, "tier_label": t_lbl, "tier_color": t_col, "tier_bg": t_bg, "lot_info": lot_info, "strat": strat, "forward_test": forward_test}
+        return {"full_code": code, "code": code.replace(".T", ""), "name": name, "genre": genre, "theme": theme, "combat_tier": combat_prof["tier_class"], "combat_cost_pct": round(combat_prof["cost_rate"] * 100, 2), "exec_grade": exec_grade, "exec_score": exec_score, "exec_detail": exec_detail, "earnings_days_left": earnings_days_left, "news_catalyst_adj": round(news_catalyst_adj, 1), "news_catalyst_label": news_catalyst_label, "base_expect_no_news": round(float(np.clip(expect_pct - (abs(news_catalyst_adj) * 0.65 if (is_short_now and is_bearish_news) else (-news_catalyst_adj * 0.50 if is_short_now else news_catalyst_adj)), 5.0, 98.5)), 1), "base_buzz_hits": base_buzz_hits, "rs_alpha": rs_alpha, "intraday_rs_30m": intraday_rs_30m, "or15_low": or15_low_today, "or15_high": or15_high_today, "pdh": pdh_val, "pdl": pdl_val, "ob_support_px": ob_support_px, "ob_high_px": ob_high_px, "limit_up_px": limit_up_px, "limit_down_px": limit_down_px, "limit_up_tight": limit_up_tight, "vwap_p1": vwap_p1, "vwap_p2": vwap_p2, "vwap_m1": vwap_m1, "vwap_m2": vwap_m2, "vwap_over_2sigma": vwap_over_2sigma, "vwap_slope_up": vwap_slope_up, "last_bar_vol_spike": last_bar_vol_spike, "ev_r": ev_r, "calibrated_expect_pct": calibrated_expect_pct, "style_fit_bonus": round(style_fit_bonus, 1), "macro_10y": macro_10y_serializable, "daily_2y": daily_2y_serializable, "price": fmt_px(cv, is_jp, code), "raw_close": cv, "raw_tp": tpv, "raw_sl": slv, "raw_vwap": vwap_rounded, "tp_price": fmt_px(tpv, is_jp, code), "tp_pct": tp_pct_disp, "sl_price": fmt_px(slv, is_jp, code), "sl_pct": sl_pct_disp, "vwap_price": fmt_px(vwap_rounded, is_jp, code), "inst_score": int(np.clip(round((ms["ms_score"] + inst_flow_score) * 0.5), 10, 99)), "vpin": q_adv["vpin"], "ofi_z": round(ofi_z, 2), "yz_vol": q_adv["yz_vol"], "cvar95": q_adv["cvar95"], "eff_pct": q_adv["eff_pct"], "kelly_pct": kelly_pct, "bb_exp_ratio": q_adv["bb_exp_ratio"], "vol_spike_bull_pct": q_adv["vol_spike_bull_pct"], "upper_wick_pressure": u_wick_now, "lower_wick_support": l_wick_now, "bull_edge": bull_edge, "bear_edge": bear_edge, "q_score": qm["q_score"], "q_tunnel": qm["q_tunnel"], "q_coherence": qm["q_coherence"], "q_entropy": qm["q_entropy"], "q_state": qm["q_state"], "ms_score": ms["ms_score"], "hurst": ms["hurst"], "kyle_lambda": ms["kyle_lambda"], "kyle_stealth": ms["kyle_stealth"], "ms_regime": ms["ms_regime"], "expect_pct": round(expect_pct, 1), "surge_attention_score": q_adv["surge_attention_score"], "rvol": q_adv["rvol"], "news_hits": news_hits, "pts_est_price": fmt_px(pest, is_jp, code), "pts_gap_pct": pgap, "pts_label_title": pts_label_title, "diff": round(day_ret, 2), "prob": gu_prob_pct, "intraday_win_rate": intraday_bull_pct, "total_win_rate": round(tot_win, 1), "rsi": q_adv["rsi"], "payoff": q_adv["payoff"], "edge": edge, "ai_score": int(np.clip(round(expect_pct * 0.92 + 4), 10, 99)), "tier_num": t_num, "tier_label": t_lbl, "tier_color": t_col, "tier_bg": t_bg, "lot_info": lot_info, "strat": strat, "forward_test": forward_test}
     except Exception as e: record_system_error("analyze_df", e, f"Code: {code}"); return None
 # === PART 4/5 END ===
 # === PART 5/5 START ===
@@ -5736,8 +6049,53 @@ def _build_news_by_code_map(news_list: list) -> dict:
             by_code.setdefault(str(rc).strip().upper(), []).append(n)
     return by_code
 
+def _apply_news_overlay_fast(items: list, news_by_code: dict) -> list:
+    if not items:
+        return []
+    out_list = []
+    for raw_it in items:
+        it = dict(raw_it)
+        fc_u = str(it.get("full_code", "")).strip().upper()
+        matched_news = news_by_code.get(fc_u, []) if isinstance(news_by_code, dict) else []
+        rel_n = matched_news[0] if matched_news else None
+        is_short = (str((it.get("strat") or {}).get("side", "LONG")).upper() == "SHORT")
+        base_exp = float(it.get("base_expect_no_news", it.get("expect_pct", 50.0)))
+        base_buzz = int(it.get("base_buzz_hits", it.get("news_hits", 0)))
+
+        if rel_n:
+            n_title = str(rel_n.get("title", ""))
+            imp_sc = float(rel_n.get("impact_score", 65))
+            is_brk_n = bool(rel_n.get("is_breaking", False))
+            is_crs_n = bool(rel_n.get("cross_verified", False))
+            is_bearish_n = any(bw in n_title for bw in BEARISH_NEWS_KEYWORDS)
+            if is_bearish_n:
+                cat_adj = -min(12.0, 5.0 + max(0.0, imp_sc - 60.0) * 0.15 + (2.5 if is_brk_n else 0.0))
+                cat_lbl = f"⚠️ 悪材料速報反応 ({cat_adj:.1f}pt): {n_title[:28]}"
+                eff_delta = abs(cat_adj) * 0.65 if is_short else cat_adj
+            else:
+                cat_adj = min(6.5, 1.5 + max(0.0, imp_sc - 65.0) * 0.10 + (2.0 if is_brk_n else 0.0) + (1.0 if is_crs_n else 0.0))
+                cat_lbl = f"⚡ 好材料速報反応 (+{cat_adj:.1f}pt): {n_title[:28]}"
+                eff_delta = (-cat_adj * 0.50) if is_short else cat_adj
+            new_exp = round(float(np.clip(base_exp + eff_delta, 5.0, 98.5)), 1)
+            it["news_catalyst_adj"] = round(cat_adj, 1)
+            it["news_catalyst_label"] = cat_lbl
+            it["news_hits"] = max(base_buzz, len(matched_news))
+            it["expect_pct"] = new_exp
+            it["calibrated_expect_pct"] = new_exp
+            it["ai_score"] = int(np.clip(round(new_exp * 0.92 + 4), 10, 99))
+        else:
+            new_exp = round(float(np.clip(base_exp, 5.0, 98.5)), 1)
+            it["news_catalyst_adj"] = 0.0
+            it["news_catalyst_label"] = ""
+            it["news_hits"] = base_buzz
+            it["expect_pct"] = new_exp
+            it["calibrated_expect_pct"] = new_exp
+            it["ai_score"] = int(np.clip(round(new_exp * 0.92 + 4), 10, 99))
+        out_list.append(it)
+    return out_list
+
 @st.cache_data(ttl=90)
-def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_inst: bool, core_mom: bool, snap_ver: int = 0, news_sig: str = "init"):
+def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_inst: bool, core_mom: bool, snap_ver: int = 0):
     macro = {k: {"price": p, "diff": d, "label": l} for k, p, d, l in macro_sig}
     base_roster = load_active_market_roster(); existing_codes = tuple(sorted([it[0] for it in base_roster]))
     challengers = discover_challenger_tickers(existing_codes)
@@ -5775,7 +6133,7 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
     daily_2y_map = bundle.get("daily_2y_map", {})
     earnings_map = bundle.get("earnings_map", {})
     raw = bundle.get("raw_5m", {})
-    news_snap = get_bg_news_snapshot(force_sync_if_empty=True)
+    news_snap = get_bg_news_snapshot(force_sync_if_empty=False)
     news_by_code = _build_news_by_code_map(news_snap.get("items", []))
 
     ret_30m_list = []
@@ -5820,6 +6178,7 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
             new_exp = round(float(np.clip(float(item.get("expect_pct", 50.0)) + sec_adj, 5.0, 98.5)), 1)
             item["expect_pct"] = new_exp
             item["calibrated_expect_pct"] = new_exp
+            item["base_expect_no_news"] = round(float(np.clip(float(item.get("base_expect_no_news", new_exp)) + sec_adj, 5.0, 98.5)), 1)
             item["sector_mom_adj"] = sec_adj
         else:
             item["sector_mom_adj"] = 0.0
@@ -5927,24 +6286,37 @@ def _scale_stock_item_for_user(item: dict, style: str, total_cap: float, risk_pc
 
 def fetch_pool_batch(macro, style, core_vol=True, core_inst=True, core_mom=True, total_cap=1000000, risk_pct=2.0, snap_ver: int = 0, news_sig: str = "init"):
     macro_sig = tuple(sorted((k, round(float(v.get("price", 0.0)), 4), round(float(v.get("diff", 0.0)), 2), str(v.get("label", ""))) for k, v in (macro or {}).items()))
-    core_gmap, core_all = _fetch_pool_batch_core(macro_sig, style, bool(core_vol), bool(core_inst), bool(core_mom), snap_ver=int(snap_ver), news_sig=str(news_sig))
+    core_gmap, core_all = _fetch_pool_batch_core(macro_sig, style, bool(core_vol), bool(core_inst), bool(core_mom), snap_ver=int(snap_ver))
     intel_hub = load_shared_ticker_intel()
     news_by_code = _build_news_by_code_map(get_cached_impact_news())
+    overlaid_all = _apply_news_overlay_fast(core_all, news_by_code)
+
+    sync_stamp = f"{int(snap_ver)}_{style}"
+    need_persist_sync = (st.session_state.get("_last_shared_intel_sync_stamp") != sync_stamp)
+
     scaled_map = {}
     scaled_all = []
-    for item in core_all:
+    for item in overlaid_all:
         sc_item = _merge_dd_intel_into_lab_item(_scale_stock_item_for_user(item, style, float(total_cap), float(risk_pct)), intel_map_override=intel_hub)
         scaled_map[sc_item["full_code"]] = sc_item
         scaled_all.append(sc_item)
-        rel_n_ev = news_by_code.get(sc_item["full_code"], [])
-        sync_lab_intel_to_shared(sc_item, rel_news_list=rel_n_ev, persist=False)
-    if scaled_all:
+        if need_persist_sync:
+            rel_n_ev = news_by_code.get(sc_item["full_code"], [])
+            sync_lab_intel_to_shared(sc_item, rel_news_list=rel_n_ev, persist=False)
+
+    if scaled_all and need_persist_sync:
+        st.session_state["_last_shared_intel_sync_stamp"] = sync_stamp
         intel_curr = load_shared_ticker_intel()
-        intel_hash = hashlib.md5(json.dumps(intel_curr, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-        if st.session_state.get("_last_shared_intel_hash") != intel_hash:
-            db_set("shared_ticker_intel", intel_curr)
-            st.session_state["_last_shared_intel_hash"] = intel_hash
-    scaled_gmap = {g: [scaled_map[x["full_code"]] for x in items if x["full_code"] in scaled_map] for g, items in core_gmap.items()}
+        threading.Thread(target=db_set, args=("shared_ticker_intel", copy.deepcopy(intel_curr)), daemon=True).start()
+
+    def _is_elig(it_x: dict) -> int:
+        ft_d = it_x.get("forward_test", {})
+        t_days = int(ft_d.get("total_days", 0))
+        pf_v = float(ft_d.get("profit_factor", 0.0))
+        return 1 if (int(it_x.get("exec_score", 0)) >= 4 and (t_days < 3 or pf_v >= 1.0)) else 0
+
+    scaled_all.sort(key=lambda x: (_is_elig(x), float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0)))), reverse=True)
+    scaled_gmap = {g: sorted([scaled_map[x["full_code"]] for x in items if x["full_code"] in scaled_map], key=lambda x: (_is_elig(x), float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0)))), reverse=True) for g, items in core_gmap.items()}
     return scaled_gmap, scaled_all
 
 @st.cache_data(ttl=120)
@@ -5955,13 +6327,37 @@ def fetch_one_with_df(code, macro, style, core_vol=True, core_inst=True, core_mo
         if code in DELISTED_OR_INVALID_CODES: return None, None
         inf = resolve_ticker_metadata(code)
         is_jp_q = ".T" in code
-        local_buzz = {code: {"news_hits": len(search_single_query(f"{inf['name']} 株" if is_jp_q else f'"{inf["name"]}" OR "{code}" stock', 5, trusted_only=False, lang="ja" if is_jp_q else "en"))}}
-        macro_10y_map, daily_2y_map = fetch_10y_macro_metrics((code,)), fetch_2y_daily_metrics((code,))
-        e_days = fetch_earnings_days_left(code)
-        tkr = yf.Ticker(code); hist_df = None
-        for p_str in ("60d", "1mo", "15d"):
-            hist_df = tkr.history(period=p_str, interval="5m")
-            if hist_df is not None and not hist_df.empty: break
+
+        def _t_news():
+            hits = search_single_query(f"{inf['name']} 株" if is_jp_q else f'"{inf["name"]}" OR "{code}" stock', 5, trusted_only=False, lang="ja" if is_jp_q else "en")
+            return {code: {"news_hits": len(hits)}}
+
+        def _t_5m():
+            tkr = yf.Ticker(code)
+            for p_str in ("60d", "1mo", "15d"):
+                hdf = tkr.history(period=p_str, interval="5m")
+                if hdf is not None and not hdf.empty:
+                    return hdf
+            return None
+
+        local_buzz, macro_10y_map, daily_2y_map, e_days, hist_df = {}, {}, {}, None, None
+        with ThreadPoolExecutor(max_workers=5) as ex_one:
+            f_n = ex_one.submit(_t_news)
+            f_10 = ex_one.submit(fetch_10y_macro_metrics, (code,))
+            f_2 = ex_one.submit(fetch_2y_daily_metrics, (code,))
+            f_e = ex_one.submit(fetch_earnings_days_left, code)
+            f_5 = ex_one.submit(_t_5m)
+            try: local_buzz = f_n.result()
+            except Exception: local_buzz = {code: {"news_hits": 0}}
+            try: macro_10y_map = f_10.result()
+            except Exception: macro_10y_map = {}
+            try: daily_2y_map = f_2.result()
+            except Exception: daily_2y_map = {}
+            try: e_days = f_e.result()
+            except Exception: e_days = None
+            try: hist_df = f_5.result()
+            except Exception: hist_df = None
+
         norm_df = normalize_ohlcv_df(hist_df, min_rows=25)
         news_by_code = _build_news_by_code_map(get_bg_news_snapshot(force_sync_if_empty=False).get("items", []))
         res = analyze_df(hist_df, code, inf["name"], inf["theme"], inf["genre"], macro, local_buzz, style, core_vol=core_vol, core_inst=core_inst, core_mom=core_mom, total_capital=total_cap, risk_tolerance_pct=risk_pct, macro_10y_map=macro_10y_map, daily_2y_map=daily_2y_map, bench_30m_ret=None, earnings_days_left=e_days, news_by_code=news_by_code)
@@ -5973,8 +6369,7 @@ def fetch_one_with_df(code, macro, style, core_vol=True, core_inst=True, core_mo
         return None, None
 
 def fetch_one(code, macro, style, core_vol=True, core_inst=True, core_mom=True, total_cap=1000000, risk_pct=2.0):
-    n_sig = get_bg_news_snapshot(force_sync_if_empty=False).get("news_sig", "init")
-    res, _ = fetch_one_with_df(code, macro, style, core_vol=core_vol, core_inst=core_inst, core_mom=core_mom, total_cap=total_cap, risk_pct=risk_pct, news_sig=n_sig)
+    res, _ = fetch_one_with_df(code, macro, style, core_vol=core_vol, core_inst=core_inst, core_mom=core_mom, total_cap=total_cap, risk_pct=risk_pct, news_sig="static")
     return res
 
 def analyze_watchlist_portfolio_risk(wl_dict: dict) -> dict:
@@ -6027,9 +6422,9 @@ def evaluate_journal_trade_audit(entry: dict, all_stocks: list) -> str:
     exec_g = str(entry.get("exec_grade", ""))
 
     if load_gemini_cfg().get("api_key"):
-        sys_p = "あなたはプロクオンツ監査委員会のリスク管理官AEGISとリスク監査官SENTINELです。ユーザーのトレード記録を採点（100点満点）し、エントリー根拠・損切り規律・利確執行の良かった点と改善点を300〜450文字で具体的に講評してください。"
-        u_p = f"銘柄: {name}({code}) / 市場: {'日本株(JPY)' if is_jp_j else '米国株(USD)'} / 方向: {side} / 執行グレード: {exec_g} / 約定値: {ep_disp} / 決済値: {xp_disp} / 計画TP: {tp_disp} / 計画SL: {sl_disp} / 損益: {pnl_pct:+.2f}% ({pnl_disp})"
-        res, _ = call_real_llm_api(sys_p, u_p, expect_json=False)
+        sys_p = "クオンツ監査委員会のAEGISとSENTINELとしてトレード記録を100点満点で採点し、エントリー根拠・損切り規律・利確執行の良かった点と改善点を300〜420文字で具体的に講評せよ。"
+        u_p = f"銘柄:{name}({code}) / 市場:{'日本株(JPY)' if is_jp_j else '米国株(USD)'} / 方向:{side} / 執行グレード:{exec_g} / 約定:{ep_disp} / 決済:{xp_disp} / 計画TP:{tp_disp} / 計画SL:{sl_disp} / 損益:{pnl_pct:+.2f}% ({pnl_disp})"
+        res, _ = call_real_llm_api(sys_p, u_p, expect_json=False, max_tokens=1024)
         if res and len(res.strip()) > 25:
             return re.sub(r'```[a-zA-Z]*|```', '', res).strip()
 
@@ -6259,15 +6654,33 @@ st.markdown(
 if active_nav_page == "TOP":
     render_top_breaking_news_bar()
 
-_cache_pool_key = f"pool_v28_full_{investment_style}_{sorted(list(ac_b))}_{total_capital}_{risk_tolerance_pct}_{current_snap_ver}_{current_news_sig}"
+_cache_pool_key = f"pool_v28_full_{investment_style}_{sorted(list(ac_b))}_{total_capital}_{risk_tolerance_pct}_{current_snap_ver}"
 if _cache_pool_key not in st.session_state:
     for old_k in [k for k in list(st.session_state.keys()) if str(k).startswith("pool_v28_full_")]:
         del st.session_state[old_k]
     with st.spinner(f"⚛️ 【{investment_style.split(' ')[1]}】週足10年×日足2年×5分足60日 3階層MTF＋速報連動スコアリングを実行中..."):
-        g_res, all_res = fetch_pool_batch(macro_info, investment_style, core_vol=("core_vol" in ac_b), core_inst=("core_inst" in ac_b), core_mom=("core_mom" in ac_b), total_cap=total_capital, risk_pct=risk_tolerance_pct, snap_ver=current_snap_ver, news_sig=current_news_sig)
+        g_res, all_res = fetch_pool_batch(macro_info, investment_style, core_vol=("core_vol" in ac_b), core_inst=("core_inst" in ac_b), core_mom=("core_mom" in ac_b), total_cap=total_capital, risk_pct=risk_tolerance_pct, snap_ver=current_snap_ver)
         st.session_state[_cache_pool_key] = (g_res, all_res)
 else:
     g_res, all_res = st.session_state[_cache_pool_key]
+    if st.session_state.get("_last_overlaid_news_sig") != current_news_sig:
+        st.session_state["_last_overlaid_news_sig"] = current_news_sig
+        overlaid_live = _apply_news_overlay_fast(all_res, news_by_code_snapshot)
+        overlaid_map = {}
+        new_all = []
+        for it_ov in overlaid_live:
+            merged_ov = _merge_dd_intel_into_lab_item(it_ov, intel_map_override=shared_intel_snapshot)
+            overlaid_map[merged_ov["full_code"]] = merged_ov
+            new_all.append(merged_ov)
+        def _is_elig_live(it_x: dict) -> int:
+            ft_d = it_x.get("forward_test", {})
+            t_days = int(ft_d.get("total_days", 0))
+            pf_v = float(ft_d.get("profit_factor", 0.0))
+            return 1 if (int(it_x.get("exec_score", 0)) >= 4 and (t_days < 3 or pf_v >= 1.0)) else 0
+        new_all.sort(key=lambda x: (_is_elig_live(x), float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0)))), reverse=True)
+        new_gmap = {g: sorted([overlaid_map[x["full_code"]] for x in items if x["full_code"] in overlaid_map], key=lambda x: (_is_elig_live(x), float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0)))), reverse=True) for g, items in g_res.items()}
+        g_res, all_res = new_gmap, new_all
+        st.session_state[_cache_pool_key] = (g_res, all_res)
 
 if st.session_state.get("last_synced_style") != investment_style:
     st.session_state["last_synced_style"] = investment_style
@@ -6306,7 +6719,7 @@ if focused_item:
         df_cand_f = _extract_ticker_df(raw_5m_snap, foc_fc, tot_codes_snap)
         foc_df = normalize_ohlcv_df(df_cand_f, min_rows=25)
     if foc_df is None:
-        _, foc_df = fetch_one_with_df(foc_fc, macro_info, investment_style, core_vol=("core_vol" in ac_b), core_inst=("core_inst" in ac_b), core_mom=("core_mom" in ac_b), total_cap=total_capital, risk_pct=risk_tolerance_pct, news_sig=current_news_sig)
+        _, foc_df = fetch_one_with_df(foc_fc, macro_info, investment_style, core_vol=("core_vol" in ac_b), core_inst=("core_inst" in ac_b), core_mom=("core_mom" in ac_b), total_cap=total_capital, risk_pct=risk_tolerance_pct, news_sig="static")
     render_card(focused_item, is_custom=False, kp=f"foc_{focused_item['code']}", is_focused=True, intraday_df=foc_df, shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot); st.stop()
 
 c1, c2 = st.columns([3.8, 1.0])
@@ -6316,9 +6729,11 @@ if c2.button("🔍 診断", use_container_width=True) and cin:
 
 if st.session_state.get("custom_search_code"):
     st.markdown("### 🎯 個別銘柄・精密3階層MTFクオンツ診断モード")
-    with st.spinner("📡 銘柄正式名称・週足10年・日足2年・5分足60日波形を解析中..."):
-        cr, cr_df = fetch_one_with_df(st.session_state["custom_search_code"], macro_info, investment_style, core_vol=("core_vol" in ac_b), core_inst=("core_inst" in ac_b), core_mom=("core_mom" in ac_b), total_cap=total_capital, risk_pct=risk_tolerance_pct, news_sig=current_news_sig)
-    if cr: render_card(cr, is_custom=True, kp="custom", intraday_df=cr_df, shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+    with st.spinner("📡 銘柄正式名称・週足10年・日足2年・5分足60日波形を並列解析中..."):
+        cr, cr_df = fetch_one_with_df(st.session_state["custom_search_code"], macro_info, investment_style, core_vol=("core_vol" in ac_b), core_inst=("core_inst" in ac_b), core_mom=("core_mom" in ac_b), total_cap=total_capital, risk_pct=risk_tolerance_pct, news_sig="static")
+    if cr:
+        cr_overlaid = _apply_news_overlay_fast([cr], news_by_code_snapshot)[0]
+        render_card(cr_overlaid, is_custom=True, kp="custom", intraday_df=cr_df, shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
     else: st.warning("⚠️ 指定された銘柄コードのデータが取得できないか、上場廃止・無効な銘柄です。")
     st.button("⬅️ トップ画面（ランキング一覧）に戻る", key="btn_back_from_custom_diag", use_container_width=True, type="primary", on_click=_cb_clear_custom_search)
     st.stop()
