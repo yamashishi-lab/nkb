@@ -46,7 +46,7 @@ DEFAULT_WEIGHTS_EVOLUTION = {
 
 
 # =========================================================================
-# 1. DEEP DIVE v22.1 専用CSS（プロ端末カラーシステム・引き算デザイン）
+# 1. DEEP DIVE v22.2 専用CSS（プロ端末カラーシステム・引き算デザイン）
 # =========================================================================
 def _inject_dd_css():
     font_links = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&family=JetBrains+Mono:wght@500;700;800&display=swap" media="print" onload="this.media=\'all\'">'
@@ -86,11 +86,6 @@ def _inject_dd_css():
         '.dd-main-tabs [data-testid="stRadio"] label:has(input:checked) p{color:#38bdf8!important;font-weight:800!important;}'
         # 統一セクション見出しバー
         '.dd-sec-hdr{font-family:"JetBrains Mono",sans-serif;font-size:11px;font-weight:800;color:#e2e8f0;border-left:2px solid #38bdf8;padding-left:7px;margin:7px 0 4px 0;line-height:1.3;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;}'
-        # ワンタップ・オーバーレイ切替チップ
-        '.dd-quick-ovl-bar [data-testid="stButtonGroup"],.dd-quick-ovl-bar [role="group"]{display:flex!important;flex-wrap:nowrap!important;overflow-x:auto!important;gap:4px!important;padding:1px 0 2px 0!important;scrollbar-width:none!important;}'
-        '.dd-quick-ovl-bar [data-testid="stButtonGroup"]::-webkit-scrollbar,.dd-quick-ovl-bar [role="group"]::-webkit-scrollbar{display:none!important;}'
-        '.dd-quick-ovl-bar button{flex-shrink:0!important;height:23px!important;min-height:23px!important;padding:0 8px!important;border-radius:5px!important;font-family:"JetBrains Mono",sans-serif!important;font-size:9.2px!important;font-weight:700!important;background:#0b1120!important;color:#94a3b8!important;border:1px solid rgba(148,163,184,.14)!important;white-space:nowrap!important;line-height:1!important;}'
-        '.dd-quick-ovl-bar button[aria-pressed="true"],.dd-quick-ovl-bar button[kind="primary"]{background:rgba(56,189,248,.16)!important;border-color:rgba(56,189,248,.48)!important;color:#7dd3fc!important;font-weight:800!important;}'
         # 入力欄＆セレクトボックス
         '[data-testid="stTextInput"] input,[data-testid="stSelectbox"]>div>div{background:#0b1120!important;border:1px solid rgba(148,163,184,.14)!important;border-radius:7px!important;min-height:33px!important;height:33px!important;font-family:"JetBrains Mono",monospace!important;font-size:11px!important;color:#f8fafc!important;padding-top:0!important;padding-bottom:0!important;}'
         # バッジ＆ストリップ（引き算トーン）
@@ -681,7 +676,7 @@ def _backfill_unverified_locks(ledger: dict, fc_code: str, df_5m: pd.DataFrame, 
     return ledger, changed
 # === PART 2 / 5 ===
 # =========================================================================
-# 3. ヘルパー・1クリックコピー・保有ポジションHUD・非破壊パッチECharts描画
+# 3. ヘルパー・1クリックコピー・保有ポジションHUD・非破壊パッチ＆0msオーバーレイECharts描画
 # =========================================================================
 def _fmt_cur(val, is_jp: bool) -> str:
     if val is None or (isinstance(val, float) and np.isnan(val)):
@@ -1241,6 +1236,7 @@ def _render_echarts(
     is_1m_mode: bool = False,
     pos_ctx: dict = None,
     alert_ctx: dict = None,
+    overlay_catalog: dict = None,
 ):
     opt_json = json.dumps(option_dict, ensure_ascii=False)
     safe_ck = re.sub(r"[^A-Za-z0-9_\-]", "_", str(chart_key or "dd_chart_default"))
@@ -1250,10 +1246,14 @@ def _render_echarts(
     is_1m_js = "true" if is_1m_mode else "false"
     pos_ctx_js = json.dumps(pos_ctx if isinstance(pos_ctx, dict) else {"active": False}, ensure_ascii=False)
     alert_ctx_js = json.dumps(alert_ctx if isinstance(alert_ctx, dict) else {}, ensure_ascii=False)
+    has_ovl_cat = isinstance(overlay_catalog, dict) and bool(overlay_catalog.get("chips"))
+    ovl_cat_js = json.dumps(overlay_catalog if has_ovl_cat else {}, ensure_ascii=False)
+    has_ovl_js = "true" if has_ovl_cat else "false"
 
     hud_js = f"""
-    if ({'true' if use_hud_tooltip else 'false'}) {{
-      opt.tooltip = {{
+    function applyHudTooltip(targetOpt) {{
+      if (!{'true' if use_hud_tooltip else 'false'}) return;
+      targetOpt.tooltip = {{
         trigger:'axis',confine:true,backgroundColor:'transparent',borderWidth:0,padding:0,extraCssText:'display:none !important;pointer-events:none !important;',
         axisPointer:{{type:'cross',lineStyle:{{color:'rgba(56,189,248,0.5)',type:'dashed',width:1}},crossStyle:{{color:'rgba(56,189,248,0.32)'}},label:{{backgroundColor:'#0b1120',borderColor:'#38bdf8',borderWidth:1,fontSize:9}}}},
         formatter:function(params){{
@@ -1480,6 +1480,69 @@ def _render_echarts(
       return out;
     }}
 
+    function syncCatalogWithPatch(seriesMap, endLabelMap, lineStyleMap, pxNow) {{
+      if (!HAS_OVL || !OVL_CAT) return;
+      OVL_CAT.curr_px = pxNow > 0 ? pxNow : OVL_CAT.curr_px;
+      function patchSeriesList(arr) {{
+        if (!Array.isArray(arr)) return;
+        for (var i = 0; i < arr.length; i++) {{
+          var s = arr[i];
+          if (!s) continue;
+          var sn = s.name;
+          if (seriesMap && Object.prototype.hasOwnProperty.call(seriesMap, sn)) {{
+            var nd = seriesMap[sn];
+            if (HAS_WS_CONN && latestPx !== null && latestPx > 0 && Array.isArray(nd)) {{
+              var wsPxSafe = Number(latestPx.toFixed(2));
+              if (!IS_1M_MODE && sn === '当日実測') {{
+                nd = nd.slice();
+                for (var j = nd.length - 1; j >= 0; j--) {{
+                  if (nd[j] !== null && nd[j] !== undefined) {{ nd[j] = wsPxSafe; break; }}
+                }}
+              }} else if (IS_1M_MODE && sn === '1分足') {{
+                var k1m = nd.length - 11;
+                if (k1m >= 0 && Array.isArray(nd[k1m]) && nd[k1m][0] !== '-') {{
+                  nd = nd.slice();
+                  var b1m = nd[k1m].slice();
+                  b1m[1] = wsPxSafe;
+                  var lo1m = Number(b1m[2]), hi1m = Number(b1m[3]);
+                  if (!isNaN(lo1m)) b1m[2] = Number(Math.min(lo1m, wsPxSafe).toFixed(2));
+                  if (!isNaN(hi1m)) b1m[3] = Number(Math.max(hi1m, wsPxSafe).toFixed(2));
+                  nd[k1m] = b1m;
+                }}
+              }}
+            }}
+            s.data = nd;
+          }}
+          if (endLabelMap && Object.prototype.hasOwnProperty.call(endLabelMap, sn)) {{
+            var elSpec = endLabelMap[sn];
+            s.endLabel = (typeof elSpec === 'object' && elSpec !== null) ? Object.assign({{}}, s.endLabel || {{}}, elSpec) : Object.assign({{}}, s.endLabel || {{}}, {{ formatter: elSpec }});
+          }}
+          if (lineStyleMap && Object.prototype.hasOwnProperty.call(lineStyleMap, sn) && typeof lineStyleMap[sn] === 'object') {{
+            s.lineStyle = Object.assign({{}}, s.lineStyle || {{}}, lineStyleMap[sn]);
+          }}
+        }}
+      }}
+      if (OVL_CAT.base) {{
+        patchSeriesList(OVL_CAT.base.series);
+        if (pxNow > 0 && Array.isArray(OVL_CAT.base.markLines)) {{
+          for (var m = 0; m < OVL_CAT.base.markLines.length; m++) {{
+            var ml = OVL_CAT.base.markLines[m];
+            if (ml && ml.name === 'NOW_LINE') {{
+              ml.yAxis = pxNow;
+              if (ml.label) ml.label.formatter = fmtNowPill(pxNow);
+            }}
+          }}
+        }}
+      }}
+      if (OVL_CAT.layers) {{
+        Object.keys(OVL_CAT.layers).forEach(function(lid) {{
+          if (OVL_CAT.layers[lid] && Array.isArray(OVL_CAT.layers[lid].series)) {{
+            patchSeriesList(OVL_CAT.layers[lid].series);
+          }}
+        }});
+      }}
+    }}
+
     // 非破壊 postMessage パッチ受信リスナー（フルスクリーン維持・点滅ゼロ・WS巻き戻り防止・速報音声通知・現在値ピル追従）
     window.addEventListener('message', function(ev) {{
       try {{
@@ -1516,11 +1579,14 @@ def _render_echarts(
           }}
         }}
 
-        var curOpt = chart.getOption();
-        if (!curOpt || !Array.isArray(curOpt.series)) return;
         var seriesMap = p.series_map || {{}};
         var endLabelMap = p.end_labels || {{}};
         var lineStyleMap = p.line_styles || {{}};
+        syncCatalogWithPatch(seriesMap, endLabelMap, lineStyleMap, pxNow);
+
+        if (!chart) return;
+        var curOpt = chart.getOption();
+        if (!curOpt || !Array.isArray(curOpt.series)) return;
         var patchSeries = [];
 
         for (var i = 0; i < curOpt.series.length; i++) {{
@@ -1583,6 +1649,10 @@ def _render_echarts(
         if (patchSeries.length > 0) optPatch.series = patchSeries;
         if (Array.isArray(p.x_times) && p.x_times.length > 0 && Array.isArray(curOpt.xAxis)) {{
           optPatch.xAxis = [{{ data: p.x_times }}, {{ data: p.x_times }}];
+          if (Array.isArray(baseOpt.xAxis)) {{
+            baseOpt.xAxis[0].data = p.x_times;
+            if (baseOpt.xAxis[1]) baseOpt.xAxis[1].data = p.x_times;
+          }}
         }}
         if (Object.keys(optPatch).length > 0) {{
           chart.setOption(optPatch, {{ notMerge: false, lazyUpdate: true }});
@@ -1696,6 +1766,7 @@ def _render_echarts(
                             buildPosHudSnippet(pxRounded);
         }}
 
+        if (!chart) return;
         var curOpt = chart.getOption();
         if (!curOpt || !Array.isArray(curOpt.series)) return;
 
@@ -1782,35 +1853,315 @@ def _render_echarts(
         '<button id="fs-btn" onclick="toggleFS()" title="スマホ横向きフル大画面">⛶ 横拡大</button></div></div>'
     ) if (enable_fullscreen or use_hud_tooltip) else ""
 
+    ovl_bar = '<div id="ovl-chip-bar"></div>' if has_ovl_cat else ""
+    extra_h = (30 if has_ovl_cat else 0) + 2
+
     html_code = f"""<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
-    <style>html,body{{width:100%;height:100%;margin:0;padding:0;background:#050811;overflow:hidden;}}#wrap{{display:flex;flex-direction:column;width:100%;height:100%;background:#050811;overflow:hidden;}}#wrap.force-landscape{{position:fixed!important;top:0!important;left:100vw!important;transform:rotate(90deg)!important;transform-origin:top left!important;z-index:999999!important;}}#top-bar{{height:26px;min-height:26px;max-height:26px;background:#0b1120;border-bottom:1px solid rgba(148,163,184,.10);display:flex;align-items:center;justify-content:space-between;gap:5px;padding:0 6px;box-sizing:border-box;flex-shrink:0;}}#hud-line{{flex:1;min-width:0;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;font-size:9.5px;color:#94a3b8;white-space:nowrap;overflow-x:auto;scrollbar-width:none;}}#hud-line::-webkit-scrollbar{{display:none;}}#hud-line b{{color:#f8fafc;}}#ctrl-bar{{display:inline-flex;align-items:center;gap:4px;flex-shrink:0;}}#snd-btn,#rst-btn,#fs-btn{{background:#111827;color:#7dd3fc;border:1px solid rgba(56,189,248,.32);border-radius:4px;padding:1.5px 6px;font-size:9px;font-weight:700;cursor:pointer;font-family:'JetBrains Mono',sans-serif;line-height:1.2;}}#snd-btn{{border-color:rgba(148,163,184,.28);color:#94a3b8;}}#rst-btn{{padding:1.5px 5px;color:#cbd5e1;}}#rst-btn:active,#fs-btn:active{{background:rgba(56,189,248,.22);}}#c{{flex:1;min-height:0;width:100%;background:#050811;}}</style>
-    </head><body><div id="wrap">{top_bar}<div id="c"></div></div><script>
+    <style>html,body{{width:100%;height:100%;margin:0;padding:0;background:#050811;overflow:hidden;}}#wrap{{display:flex;flex-direction:column;width:100%;height:100%;background:#050811;overflow:hidden;}}#wrap.force-landscape{{position:fixed!important;top:0!important;left:100vw!important;transform:rotate(90deg)!important;transform-origin:top left!important;z-index:999999!important;}}#top-bar{{height:26px;min-height:26px;max-height:26px;background:#0b1120;border-bottom:1px solid rgba(148,163,184,.10);display:flex;align-items:center;justify-content:space-between;gap:5px;padding:0 6px;box-sizing:border-box;flex-shrink:0;}}#hud-line{{flex:1;min-width:0;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;font-size:9.5px;color:#94a3b8;white-space:nowrap;overflow-x:auto;scrollbar-width:none;}}#hud-line::-webkit-scrollbar{{display:none;}}#hud-line b{{color:#f8fafc;}}#ctrl-bar{{display:inline-flex;align-items:center;gap:4px;flex-shrink:0;}}#snd-btn,#rst-btn,#fs-btn{{background:#111827;color:#7dd3fc;border:1px solid rgba(56,189,248,.32);border-radius:4px;padding:1.5px 6px;font-size:9px;font-weight:700;cursor:pointer;font-family:'JetBrains Mono',sans-serif;line-height:1.2;}}#snd-btn{{border-color:rgba(148,163,184,.28);color:#94a3b8;}}#rst-btn{{padding:1.5px 5px;color:#cbd5e1;}}#rst-btn:active,#fs-btn:active{{background:rgba(56,189,248,.22);}}#ovl-chip-bar{{height:28px;min-height:28px;max-height:28px;background:#050811;border-bottom:1px solid rgba(148,163,184,.08);display:flex;align-items:center;gap:4px;padding:2px 4px;box-sizing:border-box;overflow-x:auto;scrollbar-width:none;flex-shrink:0;}}#ovl-chip-bar::-webkit-scrollbar{{display:none;}}.ovl-chip{{flex-shrink:0;height:22px;padding:0 7px;border-radius:5px;font-family:'JetBrains Mono',sans-serif;font-size:9px;font-weight:700;background:#0b1120;color:#94a3b8;border:1px solid rgba(148,163,184,.16);cursor:pointer;white-space:nowrap;line-height:1;display:inline-flex;align-items:center;user-select:none;-webkit-tap-highlight-color:transparent;}}.ovl-chip.on{{background:rgba(56,189,248,.18);border-color:rgba(56,189,248,.55);color:#7dd3fc;font-weight:800;}}.ovl-chip.empty{{opacity:0.55;}}.ovl-chip:active{{transform:scale(0.97);}}#c{{flex:1;min-height:0;width:100%;background:#050811;}}</style>
+    </head><body><div id="wrap">{top_bar}{ovl_bar}<div id="c"></div></div><script>
       var STORAGE_KEY='dd_dz_'+{json.dumps(safe_ck)},IS_DUAL={'true' if is_dual_grid else 'false'},ENABLE_FS={'true' if enable_fullscreen else 'false'},USE_HUD={'true' if use_hud_tooltip else 'false'};
+      var HAS_OVL={has_ovl_js},OVL_CAT={ovl_cat_js};
       var isUserHovering=false;
       var osOrientationLocked=false;
       var wakeLockSentinel=null;
       var fsVerifyTimer=null;
-      var el=document.getElementById('c'),wrap=document.getElementById('wrap'),btn=document.getElementById('fs-btn');
-      var chart=echarts.init(el,'dark',{{renderer:'canvas',devicePixelRatio:Math.min(window.devicePixelRatio||2,3)}}),opt={opt_json};
-      opt.animationDuration=220;opt.animationDurationUpdate=180;opt.animationEasing='cubicOut';
-      if(opt.legend && opt.legend.show !== false){{Object.assign(opt.legend,{{type:'scroll',top:2,left:6,right:8,pageIconColor:'#7dd3fc',pageIconInactiveColor:'#475569',pageTextStyle:{{color:'#94a3b8',fontSize:9}}}});}}
-      if(IS_DUAL&&Array.isArray(opt.yAxis)&&opt.yAxis.length>=3){{opt.yAxis[2].axisLabel=Object.assign({{}},opt.yAxis[2].axisLabel||{{}},{{formatter:function(v){{var n=Number(v);if(isNaN(n))return v;var a=Math.abs(n),s=n<0?'-':'';return a>=1e8?s+(a/1e8).toFixed(1)+'億':(a>=1e4?s+Math.round(a/1e4)+'万':Math.round(n).toString());}}}});}}
+      var el=document.getElementById('c'),wrap=document.getElementById('wrap'),btn=document.getElementById('fs-btn'),ovlBarEl=document.getElementById('ovl-chip-bar');
+      var baseOpt={opt_json};
+      if(baseOpt.legend && baseOpt.legend.show !== false){{Object.assign(baseOpt.legend,{{type:'scroll',top:2,left:6,right:8,pageIconColor:'#7dd3fc',pageIconInactiveColor:'#475569',pageTextStyle:{{color:'#94a3b8',fontSize:9}}}});}}
+      if(IS_DUAL&&Array.isArray(baseOpt.yAxis)&&baseOpt.yAxis.length>=3){{baseOpt.yAxis[2].axisLabel=Object.assign({{}},baseOpt.yAxis[2].axisLabel||{{}},{{formatter:function(v){{var n=Number(v);if(isNaN(n))return v;var a=Math.abs(n),s=n<0?'-':'';return a>=1e8?s+(a/1e8).toFixed(1)+'億':(a>=1e4?s+Math.round(a/1e4)+'万':Math.round(n).toString());}}}});}}
       {hud_js}
+      applyHudTooltip(baseOpt);
+      var origGridNormal=baseOpt.grid?JSON.parse(JSON.stringify(baseOpt.grid)):null;
+
+      var activeLayers={{}};
+      var OVL_STATE_KEY='dd_ovl_'+{json.dumps(safe_ck)};
+      if(HAS_OVL && Array.isArray(OVL_CAT.chips)){{
+        var savedOvl=null;
+        try{{
+          var rawOvl=sessionStorage.getItem(OVL_STATE_KEY);
+          if(rawOvl){{
+            var pOvl=JSON.parse(rawOvl);
+            if(pOvl && pOvl.sig===OVL_CAT.cfg_sig && pOvl.state) savedOvl=pOvl.state;
+          }}
+        }}catch(e){{}}
+        for(var ci=0;ci<OVL_CAT.chips.length;ci++){{
+          var ch=OVL_CAT.chips[ci];
+          activeLayers[ch.id]=(savedOvl && Object.prototype.hasOwnProperty.call(savedOvl,ch.id)) ? Boolean(savedOvl[ch.id]) : Boolean(ch.default_on);
+        }}
+      }}
+
+      function saveOvlState(){{
+        if(!HAS_OVL)return;
+        try{{
+          sessionStorage.setItem(OVL_STATE_KEY,JSON.stringify({{sig:OVL_CAT.cfg_sig||'',state:activeLayers}}));
+        }}catch(e){{}}
+      }}
+
+      function declutterMarkLinesJS(mlList, currPx){{
+        if(!Array.isArray(mlList) || mlList.length===0) return [];
+        var horiz=[], others=[];
+        function getPrio(t){{
+          if(t.indexOf('NOW ')===0) return 120;
+          if(t.indexOf('MY ENTRY')===0 || t.indexOf('MY SL')===0) return 110;
+          if(t.indexOf('TP ')===0 || t.indexOf('SL ')===0) return 100;
+          if(t.indexOf('+1.0R')>=0) return 95;
+          if(t.indexOf('OB支持')>=0 || t.indexOf('窓埋目標')>=0) return 90;
+          if(t.indexOf('節目')>=0) return 85;
+          if(t.indexOf('PDH')>=0 || t.indexOf('PDL')>=0 || t.indexOf('HOD')>=0 || t.indexOf('LOD')>=0) return 80;
+          return t.indexOf('ORB')>=0 ? 70 : 60;
+        }}
+        for(var i=0;i<mlList.length;i++){{
+          var it=mlList[i];
+          if(it && typeof it==='object' && it.yAxis!==undefined && it.yAxis!==null){{
+            var yv=Number(it.yAxis);
+            if(!isNaN(yv) && isFinite(yv) && yv>0){{
+              var cp=JSON.parse(JSON.stringify(it));
+              var lbl=cp.label || {{}};
+              var ts=String(lbl.formatter||'').trim();
+              horiz.push({{y:yv, pr:getPrio(ts), obj:cp}});
+              continue;
+            }}
+          }}
+          others.push(it);
+        }}
+        if(horiz.length===0) return others;
+        horiz.sort(function(a,b){{return a.y - b.y;}});
+        var sumY=0;
+        for(var k=0;k<horiz.length;k++) sumY+=horiz[k].y;
+        var refBase=Math.max((currPx && currPx>0) ? currPx : (sumY/horiz.length), 1e-4);
+        var merged=[];
+        for(var m=0;m<horiz.length;m++){{
+          var cur=horiz[m];
+          if(merged.length>0 && Math.abs(cur.y - merged[merged.length-1].y)/refBase*100.0 < 0.75){{
+            var prev=merged[merged.length-1];
+            var lp=prev.obj.label || {{}};
+            var lc=cur.obj.label || {{}};
+            var tp=String(lp.formatter||'').trim();
+            var tc=String(lc.formatter||'').trim();
+            if(tc.indexOf('NOW ')===0){{
+              merged[merged.length-1]=cur;
+              continue;
+            }}
+            if(tc && tp.indexOf(tc)<0 && tp.indexOf('NOW ')!==0){{
+              lp.formatter = tp ? (tp + ' / ' + tc.split(' ')[0]) : tc;
+              prev.obj.label = lp;
+            }}
+            if(cur.pr > prev.pr){{
+              merged[merged.length-1]={{y:prev.y, pr:cur.pr, obj:prev.obj}};
+            }}
+            continue;
+          }}
+          merged.push(cur);
+        }}
+        var clusters=[];
+        for(var c=0;c<merged.length;c++){{
+          if(clusters.length===0 || Math.abs(merged[c].y - clusters[clusters.length-1][clusters[clusters.length-1].length-1].y)/refBase*100.0 >= 1.65){{
+            clusters.push([merged[c]]);
+          }}else{{
+            clusters[clusters.length-1].push(merged[c]);
+          }}
+        }}
+        var posCycle=['insideEndTop','insideEndBottom'];
+        var outH=[];
+        for(var g=0;g<clusters.length;g++){{
+          var cl=clusters[g];
+          var keep={{}};
+          if(cl.length>=3){{
+            var idxs=cl.map(function(_,idx){{return idx;}}).sort(function(a,b){{return (cl[b].pr - cl[a].pr) || (a - b);}});
+            keep[idxs[0]]=true; keep[idxs[1]]=true;
+          }}else{{
+            for(var q=0;q<cl.length;q++) keep[q]=true;
+          }}
+          var vc=0;
+          for(var q2=0;q2<cl.length;q2++){{
+            var obj=cl[q2].obj;
+            var lbl2=obj.label || {{}};
+            lbl2.show=Boolean(keep[q2]);
+            if(keep[q2]){{
+              lbl2.position=posCycle[vc % 2];
+              vc++;
+            }}
+            obj.label=lbl2;
+            outH.push(obj);
+          }}
+        }}
+        return others.concat(outH);
+      }}
+
+      function getCurZoomRange(){{try{{if(chart){{var d0=chart.getOption().dataZoom[0];return {{start:d0.start||0,end:d0.end||100}};}}}}catch(e){{}}return {{start:0,end:100}};}}
+
+      function composeChartOption(isFS, forceFullRange){{
+        var zr = forceFullRange ? {{start:0, end:100}} : getCurZoomRange();
+        var xt = IS_DUAL ? [0,1] : 0;
+        var gridCfg = origGridNormal ? JSON.parse(JSON.stringify(origGridNormal)) : null;
+        if(isFS){{
+          if(IS_DUAL && Array.isArray(origGridNormal) && origGridNormal.length>=2){{
+            gridCfg=[{{top:14,height:'58%',left:6,right:origGridNormal[0].right,containLabel:false}},{{top:'75%',height:'14%',left:6,right:origGridNormal[1].right,containLabel:false}}];
+          }}else if(origGridNormal && !Array.isArray(origGridNormal)){{
+            gridCfg=Object.assign({{}},origGridNormal,{{bottom:44,top:24}});
+          }}
+        }}
+        var dzCfg = baseOpt.dataZoom ? [
+          {{type:'inside',xAxisIndex:xt,filterMode:'none',throttle:16,start:zr.start,end:zr.end}},
+          {{type:'slider',show:Boolean(isFS),xAxisIndex:xt,filterMode:'none',throttle:16,height:IS_DUAL?16:18,bottom:isFS?4:(IS_DUAL?5:6),borderColor:'rgba(56,189,248,0.35)',fillerColor:'rgba(56,189,248,0.18)',textStyle:{{color:'#94a3b8',fontSize:9}},start:zr.start,end:zr.end}}
+        ] : undefined;
+
+        if(!HAS_OVL || !OVL_CAT || !OVL_CAT.base){{
+          var fallbackOpt=JSON.parse(JSON.stringify(baseOpt));
+          fallbackOpt.animation=false;
+          fallbackOpt.animationDuration=0;
+          fallbackOpt.animationDurationUpdate=0;
+          applyHudTooltip(fallbackOpt);
+          if(gridCfg) fallbackOpt.grid=gridCfg;
+          if(dzCfg) fallbackOpt.dataZoom=dzCfg;
+          return fallbackOpt;
+        }}
+
+        var sList = JSON.parse(JSON.stringify(OVL_CAT.base.series || []));
+        var mlAll = JSON.parse(JSON.stringify(OVL_CAT.base.markLines || []));
+        var maAll = JSON.parse(JSON.stringify(OVL_CAT.base.markAreas || []));
+        var heatAll = [];
+        var occSlots = {{}};
+
+        if(activeLayers['dip_peak'] && Array.isArray(OVL_CAT.dip_peak_slots)){{
+          for(var os=0;os<OVL_CAT.dip_peak_slots.length;os++){{
+            occSlots[OVL_CAT.dip_peak_slots[os]]=true;
+          }}
+        }}
+
+        if(Array.isArray(OVL_CAT.chips) && OVL_CAT.layers){{
+          for(var i=0;i<OVL_CAT.chips.length;i++){{
+            var cid=OVL_CAT.chips[i].id;
+            if(!activeLayers[cid]) continue;
+            var lay=OVL_CAT.layers[cid];
+            if(!lay) continue;
+            if(Array.isArray(lay.series) && lay.series.length>0){{
+              sList = sList.concat(JSON.parse(JSON.stringify(lay.series)));
+            }}
+            if(Array.isArray(lay.markLines) && lay.markLines.length>0){{
+              mlAll = mlAll.concat(JSON.parse(JSON.stringify(lay.markLines)));
+            }}
+            if(Array.isArray(lay.markAreas) && lay.markAreas.length>0){{
+              maAll = maAll.concat(JSON.parse(JSON.stringify(lay.markAreas)));
+            }}
+            if(Array.isArray(lay.heatAreas) && lay.heatAreas.length>0){{
+              var hCopy=JSON.parse(JSON.stringify(lay.heatAreas));
+              if(cid==='hvol'){{
+                for(var hi=0;hi<hCopy.length;hi++){{
+                  var pair=hCopy[hi];
+                  if(Array.isArray(pair) && pair.length>=2 && pair[0] && pair[1]){{
+                    var sSlot=String(pair[0].xAxis||'');
+                    var eSlot=String(pair[1].xAxis||'');
+                    if((occSlots[sSlot] || occSlots[eSlot]) && pair[0].label){{
+                      pair[0].label.show=false;
+                    }}
+                  }}
+                }}
+              }}
+              heatAll = heatAll.concat(hCopy);
+            }}
+          }}
+        }}
+
+        var cleanMl = declutterMarkLinesJS(mlAll, Number(OVL_CAT.curr_px || 0));
+        var markHostName = OVL_CAT.mark_host_series || 'ライブ修正';
+        var attached = false;
+        for(var sIdx=0;sIdx<sList.length;sIdx++){{
+          if(sList[sIdx] && sList[sIdx].name===markHostName){{
+            sList[sIdx].markLine = cleanMl.length>0 ? {{symbol:['none','none'],data:cleanMl}} : {{}};
+            sList[sIdx].markArea = maAll.length>0 ? {{silent:true,data:maAll}} : {{}};
+            attached = true;
+            break;
+          }}
+        }}
+        if(!attached && sList.length>0){{
+          sList[0].markLine = cleanMl.length>0 ? {{symbol:['none','none'],data:cleanMl}} : {{}};
+          sList[0].markArea = maAll.length>0 ? {{silent:true,data:maAll}} : {{}};
+        }}
+
+        var volHostName = OVL_CAT.vol_host_series || '平均出来高';
+        for(var vIdx=0;vIdx<sList.length;vIdx++){{
+          if(sList[vIdx] && sList[vIdx].name===volHostName){{
+            sList[vIdx].markArea = heatAll.length>0 ? {{silent:true,data:heatAll}} : {{}};
+            break;
+          }}
+        }}
+
+        var outOpt = {{
+          backgroundColor: baseOpt.backgroundColor || '#050811',
+          animation: false,
+          animationDuration: 0,
+          animationDurationUpdate: 0,
+          legend: baseOpt.legend ? JSON.parse(JSON.stringify(baseOpt.legend)) : {{show:false}},
+          axisPointer: baseOpt.axisPointer ? JSON.parse(JSON.stringify(baseOpt.axisPointer)) : undefined,
+          grid: gridCfg,
+          dataZoom: dzCfg,
+          xAxis: JSON.parse(JSON.stringify(baseOpt.xAxis)),
+          yAxis: JSON.parse(JSON.stringify(baseOpt.yAxis)),
+          series: sList
+        }};
+        applyHudTooltip(outOpt);
+        return outOpt;
+      }}
+
+      function renderOvlChipBar(){{
+        if(!HAS_OVL || !ovlBarEl || !Array.isArray(OVL_CAT.chips)) return;
+        ovlBarEl.innerHTML='';
+        for(var i=0;i<OVL_CAT.chips.length;i++){{
+          (function(chip){{
+            var b=document.createElement('button');
+            b.type='button';
+            var isOn=Boolean(activeLayers[chip.id]);
+            b.className='ovl-chip' + (isOn ? ' on' : '') + (chip.has_data ? '' : ' empty');
+            b.textContent=(isOn ? '✓ ' : '') + chip.label;
+            if(!chip.has_data){{
+              b.title='場中データ確定後または該当条件成立時に描画されます';
+            }}
+            b.onclick=function(){{
+              activeLayers[chip.id]=!activeLayers[chip.id];
+              saveOvlState();
+              renderOvlChipBar();
+              if(chart){{
+                var isFS=isNativeFullscreen()||(wrap&&wrap.classList.contains('is-fs'));
+                var nextOpt=composeChartOption(isFS, false);
+                chart.setOption(nextOpt, {{notMerge:true, lazyUpdate:false}});
+              }}
+            }};
+            ovlBarEl.appendChild(b);
+          }})(OVL_CAT.chips[i]);
+        }}
+      }}
+
+      function attachChartEvents(inst){{
+        if(!inst)return;
+        if(USE_HUD){{
+          inst.getZr().on('mousemove',function(){{isUserHovering=true;}});
+          inst.getZr().on('globalout',function(){{isUserHovering=false;var h=document.getElementById('hud-line');if(h)h.innerHTML='👆 タップ / ホバーで精密数値表示';}});
+        }}
+        inst.on('datazoom',function(){{
+          try{{
+            var d0=inst.getOption().dataZoom[0];
+            if(typeof d0.start==='number'&&typeof d0.end==='number')sessionStorage.setItem(STORAGE_KEY,JSON.stringify({{start:d0.start,end:d0.end}}));
+          }}catch(e){{}}
+        }});
+      }}
+
+      var chart=null;
       var savedZoom=null;try{{var rz=sessionStorage.getItem(STORAGE_KEY);if(rz){{var pz=JSON.parse(rz);if(pz&&typeof pz.start==='number'&&typeof pz.end==='number')savedZoom=pz;}}}}catch(e){{}}
-      var origGridNormal=opt.grid?JSON.parse(JSON.stringify(opt.grid)):null;
-      if(opt.dataZoom&&Array.isArray(opt.dataZoom)&&opt.dataZoom.length>0){{
-        var xt=IS_DUAL?[0,1]:0,zs=savedZoom?savedZoom.start:0,ze=savedZoom?savedZoom.end:100;
-        opt.dataZoom=[{{type:'inside',xAxisIndex:xt,filterMode:'none',throttle:16,start:zs,end:ze}},{{type:'slider',show:false,xAxisIndex:xt,filterMode:'none',throttle:16,height:IS_DUAL?16:18,bottom:IS_DUAL?5:6,borderColor:'rgba(56,189,248,0.35)',fillerColor:'rgba(56,189,248,0.18)',textStyle:{{color:'#94a3b8',fontSize:9}},start:zs,end:ze}}];
+
+      renderOvlChipBar();
+      chart=echarts.init(el,'dark',{{renderer:'canvas',devicePixelRatio:Math.min(window.devicePixelRatio||2,3)}});
+      attachChartEvents(chart);
+      var initOpt=composeChartOption(false, false);
+      if(savedZoom && Array.isArray(initOpt.dataZoom) && initOpt.dataZoom.length>=2){{
+        initOpt.dataZoom[0].start=savedZoom.start; initOpt.dataZoom[0].end=savedZoom.end;
+        initOpt.dataZoom[1].start=savedZoom.start; initOpt.dataZoom[1].end=savedZoom.end;
       }}
-      chart.setOption(opt);
-      if(USE_HUD){{
-        chart.getZr().on('mousemove',function(){{isUserHovering=true;}});
-        chart.getZr().on('globalout',function(){{isUserHovering=false;var h=document.getElementById('hud-line');if(h)h.innerHTML='👆 タップ / ホバーで精密数値表示';}});
-      }}
-      chart.on('datazoom',function(){{try{{var d0=chart.getOption().dataZoom[0];if(typeof d0.start==='number'&&typeof d0.end==='number')sessionStorage.setItem(STORAGE_KEY,JSON.stringify({{start:d0.start,end:d0.end}}));}}catch(e){{}}}});
-      function resetZoom(){{try{{sessionStorage.removeItem(STORAGE_KEY);}}catch(e){{}}chart.dispatchAction({{type:'dataZoom',start:0,end:100}});}}
-      function getCurZoomRange(){{try{{var d0=chart.getOption().dataZoom[0];return {{start:d0.start||0,end:d0.end||100}};}}catch(e){{}}return {{start:0,end:100}};}}
+      chart.setOption(initOpt, {{notMerge:true, lazyUpdate:false}});
+
+      function resetZoom(){{try{{sessionStorage.removeItem(STORAGE_KEY);}}catch(e){{}}if(chart)chart.dispatchAction({{type:'dataZoom',start:0,end:100}});}}
+
       async function requestScreenWakeLock(){{
         try{{
           if('wakeLock' in navigator && !wakeLockSentinel){{
@@ -1853,8 +2204,8 @@ def _render_echarts(
           h:h,
           longSide:longSide,
           shortSide:shortSide,
-          targetW:longSide,
-          targetH:Math.max(shortSide-topH,120)
+          targetW:Math.round(longSide),
+          targetH:Math.round(Math.max(shortSide-topH,120))
         }};
       }}
       function setParentIframeFS(enable){{
@@ -1873,6 +2224,38 @@ def _render_echarts(
           }}
         }}catch(e){{}}
       }}
+
+      function rebuildChartAtSize(targetW, targetH, isFS, forceFullRange){{
+        if(!el || targetW<=0 || targetH<=0) return;
+        var prevZoom = forceFullRange ? {{start:0, end:100}} : getCurZoomRange();
+        el.style.flex='none';
+        el.style.width=targetW+'px';
+        el.style.height=targetH+'px';
+        el.style.minWidth=targetW+'px';
+        el.style.maxWidth=targetW+'px';
+        el.style.minHeight=targetH+'px';
+        el.style.maxHeight=targetH+'px';
+
+        if(chart){{
+          try{{ chart.dispose(); }}catch(e){{}}
+          chart=null;
+        }}
+        var dpr = Math.min(window.devicePixelRatio || 2, 3);
+        chart = echarts.init(el, 'dark', {{
+          renderer: 'canvas',
+          width: targetW,
+          height: targetH,
+          devicePixelRatio: dpr
+        }});
+        attachChartEvents(chart);
+        var fullOpt = composeChartOption(isFS, Boolean(forceFullRange));
+        if(Array.isArray(fullOpt.dataZoom) && fullOpt.dataZoom.length>=2){{
+          fullOpt.dataZoom[0].start=prevZoom.start; fullOpt.dataZoom[0].end=prevZoom.end;
+          fullOpt.dataZoom[1].start=prevZoom.start; fullOpt.dataZoom[1].end=prevZoom.end;
+        }}
+        chart.setOption(fullOpt, {{ notMerge: true, lazyUpdate: false }});
+      }}
+
       function stopFsVerifyLoop(){{
         if(fsVerifyTimer){{
           clearInterval(fsVerifyTimer);
@@ -1892,28 +2275,31 @@ def _render_echarts(
           var dims=computeFsTargetDims(topH);
           var targetW=dims.targetW;
           var targetH=dims.targetH;
-          var cw=chart.getWidth();
-          var ch=chart.getHeight();
+          var dpr=Math.min(window.devicePixelRatio||2,3);
           var cvs=el?el.querySelector('canvas'):null;
-          var cvsMismatch=Boolean(cvs && Math.abs(cvs.clientWidth - targetW) > 8);
-          var wrapMismatch=Boolean(wrap && Math.abs(wrap.clientWidth - targetW) > 8);
-          var chartMismatch=(Math.abs(cw - targetW) > 8 || Math.abs(ch - targetH) > 8);
-          if(chartMismatch || cvsMismatch || wrapMismatch){{
-            applyLayout(true);
-          }}else if(attempts >= 5){{
+          var cw=chart?chart.getWidth():0;
+          var ch=chart?chart.getHeight():0;
+          var sizeMismatch=(Math.abs(cw - targetW) > 6 || Math.abs(ch - targetH) > 6);
+          var bufMismatch=(!cvs || Math.abs(cvs.width - Math.round(targetW * dpr)) > 16 || Math.abs(cvs.height - Math.round(targetH * dpr)) > 16);
+          if(sizeMismatch || bufMismatch){{
+            applyLayout(true, true);
+          }}else if(attempts >= 6){{
             stopFsVerifyLoop();
             return;
           }}
-          if(attempts >= 8){{
+          if(attempts >= 10){{
             stopFsVerifyLoop();
           }}
         }}, 120);
       }}
-      function applyLayout(isFS){{
+
+      function applyLayout(isFS, forceRebuild){{
         var topH=document.getElementById('top-bar')?26:0;
+        var chipH=(!isFS && HAS_OVL && ovlBarEl)?28:0;
         if(!isFS){{
           stopFsVerifyLoop();
           setParentIframeFS(false);
+          if(ovlBarEl) ovlBarEl.style.display='flex';
           if(wrap){{
             wrap.classList.remove('is-fs','force-landscape');
             wrap.style.cssText='display:flex;flex-direction:column;width:100%;height:100%;background:#050811;overflow:hidden;';
@@ -1922,14 +2308,28 @@ def _render_echarts(
             el.style.flex='1';
             el.style.width='100%';
             el.style.height='';
+            el.style.minWidth='';
+            el.style.maxWidth='';
+            el.style.minHeight='';
+            el.style.maxHeight='';
           }}
-          var wN=wrap?wrap.clientWidth:el.clientWidth,hN=wrap?Math.max(wrap.clientHeight-topH,80):el.clientHeight;
-          wN>0&&hN>0?chart.resize({{width:wN,height:hN,silent:false}}):chart.resize();
+          var wN=wrap?wrap.clientWidth:el.clientWidth;
+          var hN=wrap?Math.max(wrap.clientHeight-topH-chipH,80):el.clientHeight;
+          if(wN>0 && hN>0){{
+            if(forceRebuild){{
+              rebuildChartAtSize(wN, hN, false, true);
+            }}else if(chart){{
+              chart.resize({{width:wN,height:hN,silent:false}});
+            }}
+          }}else if(chart){{
+            chart.resize();
+          }}
           return;
         }}
         if(!isNativeFullscreen()){{
           setParentIframeFS(true);
         }}
+        if(ovlBarEl) ovlBarEl.style.display='none';
         if(wrap)wrap.classList.add('is-fs');
         var dims=computeFsTargetDims(topH);
         var w=dims.w,h=dims.h,longSide=dims.longSide,shortSide=dims.shortSide;
@@ -1952,53 +2352,23 @@ def _render_echarts(
             wrap.style.height='100vh';
           }}
         }}
-        if(el){{
-          el.style.flex='none';
-          el.style.width=targetW+'px';
-          el.style.height=targetH+'px';
-        }}
-        chart.resize({{width:targetW,height:targetH,silent:false}});
+        rebuildChartAtSize(targetW, targetH, true, false);
       }}
-      function updateZoomMode(isFS){{
-        if(!opt.dataZoom)return;
-        var xt=IS_DUAL?[0,1]:0;
-        if(isFS){{
-          var zr=getCurZoomRange(),ng=origGridNormal;
-          if(IS_DUAL&&Array.isArray(origGridNormal)&&origGridNormal.length>=2){{
-            ng=[{{top:14,height:'58%',left:6,right:origGridNormal[0].right,containLabel:false}},{{top:'75%',height:'14%',left:6,right:origGridNormal[1].right,containLabel:false}}];
-          }}else if(origGridNormal&&!Array.isArray(origGridNormal)){{
-            ng=Object.assign({{}},origGridNormal,{{bottom:44,top:24}});
-          }}
-          chart.setOption({{grid:ng,dataZoom:[{{type:'inside',xAxisIndex:xt,filterMode:'none',throttle:16,start:zr.start,end:zr.end}},{{type:'slider',show:true,xAxisIndex:xt,filterMode:'none',throttle:16,height:16,bottom:4,start:zr.start,end:zr.end}}]}});
-        }}else{{
-          try{{sessionStorage.removeItem(STORAGE_KEY);}}catch(e){{}}
-          chart.setOption({{grid:origGridNormal,dataZoom:[{{type:'inside',xAxisIndex:xt,filterMode:'none',throttle:16,start:0,end:100}},{{type:'slider',show:false,xAxisIndex:xt,filterMode:'none',throttle:16,start:0,end:100}}]}});
-          chart.dispatchAction({{type:'dataZoom',start:0,end:100}});
-        }}
-      }}
+
       function forceResetNormalView(){{
         try{{sessionStorage.removeItem(STORAGE_KEY);}}catch(e){{}}
-        var xt=IS_DUAL?[0,1]:0;
-        if(opt.dataZoom){{
-          chart.setOption({{
-            grid:origGridNormal,
-            dataZoom:[
-              {{type:'inside',xAxisIndex:xt,filterMode:'none',throttle:16,start:0,end:100}},
-              {{type:'slider',show:false,xAxisIndex:xt,filterMode:'none',throttle:16,start:0,end:100}}
-            ]
-          }},{{notMerge:false,lazyUpdate:false}});
-        }}
-        applyLayout(false);
-        try{{chart.dispatchAction({{type:'dataZoom',start:0,end:100}});}}catch(e){{}}
+        applyLayout(false, true);
       }}
+
       function triggerDoubleRafFsLayout(){{
         requestAnimationFrame(function(){{
           requestAnimationFrame(function(){{
-            applyLayout(true);
+            applyLayout(true, true);
             startFsVerifyLoop();
           }});
         }});
       }}
+
       function toggleFS(){{
         if(!ENABLE_FS)return;
         var d=document,isFS=isNativeFullscreen()||(wrap&&wrap.classList.contains('is-fs'));
@@ -2033,18 +2403,20 @@ def _render_echarts(
           osOrientationLocked=false;
           stopFsVerifyLoop();
           releaseScreenWakeLock();
-          setParentIframeFS(false);
+          if(screen.orientation&&screen.orientation.unlock)try{{screen.orientation.unlock();}}catch(e){{}}
           if(isNativeFullscreen()){{
             var ex=d.exitFullscreen||d.webkitExitFullscreen;
             if(ex)ex.call(d);
           }}else{{
+            setParentIframeFS(false);
             if(btn)btn.textContent='⛶ 横拡大';
             forceResetNormalView();
-            setTimeout(forceResetNormalView,140);
+            setTimeout(forceResetNormalView,120);
+            setTimeout(forceResetNormalView,350);
           }}
-          if(screen.orientation&&screen.orientation.unlock)try{{screen.orientation.unlock();}}catch(e){{}}
         }}
       }}
+
       function onFSChange(){{
         var isFS=isNativeFullscreen();
         if(!isFS){{
@@ -2055,14 +2427,14 @@ def _render_echarts(
           if(btn)btn.textContent='⛶ 横拡大';
           forceResetNormalView();
           setTimeout(forceResetNormalView,120);
-          setTimeout(forceResetNormalView,320);
+          setTimeout(forceResetNormalView,350);
         }}else{{
           requestScreenWakeLock();
           if(btn)btn.textContent='✕ 戻す';
-          updateZoomMode(true);
           triggerDoubleRafFsLayout();
         }}
       }}
+
       var rt=null;
       function scheduleResize(fromObserver){{
         var isFS=isNativeFullscreen()||(wrap&&wrap.classList.contains('is-fs'));
@@ -2070,7 +2442,7 @@ def _render_echarts(
         if(rt)clearTimeout(rt);
         rt=setTimeout(function(){{
           var curFs=isNativeFullscreen()||(wrap&&wrap.classList.contains('is-fs'));
-          applyLayout(curFs);
+          applyLayout(curFs, curFs);
           if(curFs) startFsVerifyLoop();
         }},60);
       }}
@@ -2098,9 +2470,9 @@ def _render_echarts(
         if(document.visibilityState==='visible'){{
           var isFS=isNativeFullscreen()||(wrap&&wrap.classList.contains('is-fs'));
           requestAnimationFrame(function(){{
-            applyLayout(isFS);
+            applyLayout(isFS, isFS);
             if(isFS) startFsVerifyLoop();
-            try{{chart.setOption({{}},{{notMerge:false,lazyUpdate:false}});}}catch(e){{}}
+            if(chart){{try{{chart.setOption({{}},{{notMerge:false,lazyUpdate:false}});}}catch(e){{}}}}
           }});
           if(isFS){{
             requestScreenWakeLock();
@@ -2114,7 +2486,7 @@ def _render_echarts(
       setTimeout(function(){{scheduleResize(false);}},280);
       {sound_and_ws_js}
     </script></body></html>"""
-    components.html(html_code, height=height + 2)
+    components.html(html_code, height=height + extra_h)
 
 
 def _render_live_clock(sync_interval: int = 15, active: bool = True, ws_badge_html: str = ""):
@@ -4414,7 +4786,7 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
     }
 # === PART 5 / 5 ===
 # =========================================================================
-# 8. 実測5軸レーダー・AIメモ生成・LAB共有・メイン関数（v22.1 完全版）
+# 8. 実測5軸レーダー・AIメモ生成・LAB共有・メイン関数（v22.2 完全版）
 # =========================================================================
 def _compute_real_5axis(info: dict, ovh_pct: float, gov_cnt: int) -> tuple:
     axes, vals, miss = [], [], []
@@ -4539,11 +4911,11 @@ def _format_lab_deep_context(lab_full: dict, lab_council: dict) -> str:
 
 
 def _render_unified_guide():
-    st.markdown('<div class="dd-guide-box"><b>v22.1 クオンツ＆プロ端末 操作ガイド</b><br>1. <b>非破壊15秒完全同期:</b> 「15s自動」ON時は重い過去計算とDB通信を完全分離・キャッシュ化し、チャートフレーム・マクロ帯・シナリオ配分・HUD・速報ティッカーを点滅ゼロで同期します。<br>2. <b>Cleanデフォルト＆ワンタップ重ね合わせ:</b> 場中は「実測・ライブ軌道・朝ロック・NOWピル・3分岐・VWAP・CVD」の最小コア表示に研ぎ澄まし、予測ファン・LAB TP/SL・LVN・節目はチャート直上チップから1タップで瞬時に重ねられます。<br>3. <b>横拡大フルスクリーン自己修復エンジン:</b> 「⛶ 横拡大」押下時にキャンバス寸法を直接固定＆自己修復監視ループで検証し、スマホ横持ちでも確実に画面いっぱいに描画します。<br>4. <b>音声＆電子音トリガー監視官:</b> チャート右上「🔇 音声OFF」をONにすると、Entry到達・+1.0R到達・TP到達・SL接近・速報重要ニュース検知を電子音と音声で即時通知します。<br>5. <b>1行コマンドドック（執行 / レーダー / シナリオ / 計算）:</b> チャート直下（PC表示時は右カラム）の4切替バーで執行管理と市場解析を瞬時に切り替えられます。</div>', unsafe_allow_html=True)
+    st.markdown('<div class="dd-guide-box"><b>v22.2 クオンツ＆プロ端末 操作ガイド</b><br>1. <b>非破壊15秒完全同期:</b> 「15s自動」ON時は重い過去計算とDB通信を完全分離・キャッシュ化し、チャートフレーム・マクロ帯・シナリオ配分・HUD・速報ティッカーを点滅ゼロで同期します。<br>2. <b>0ms クイックレイヤー即時反映:</b> チャート直上のオーバーレイチップ（予測ファン・LAB TP/SL・LVN・節目等）はブラウザ内で0ms即時合成描画されるため、通信待ちやWS再接続ゼロで瞬時に重ね合わせできます。<br>3. <b>横拡大フルスクリーン物理再生成エンジン:</b> 「⛶ 横拡大」押下時にキャンバスを明示寸法で物理再生成＆ピクセルバッファ監視ループで検証し、スマホ横持ちでも確実に画面いっぱいに描画します。<br>4. <b>音声＆電子音トリガー監視官:</b> チャート右上「🔇 音声OFF」をONにすると、Entry到達・+1.0R到達・TP到達・SL接近・速報重要ニュース検知を電子音と音声で即時通知します。<br>5. <b>1行コマンドドック（執行 / レーダー / シナリオ / 計算）:</b> チャート直下（PC表示時は右カラム）の4切替バーで執行管理と市場解析を瞬時に切り替えられます。</div>', unsafe_allow_html=True)
 
 
 # =========================================================================
-# 9. メインエントリ関数（YAMASHISHI DEEP DIVE v22.1 完全版）
+# 9. メインエントリ関数（YAMASHISHI DEEP DIVE v22.2 完全版）
 # =========================================================================
 def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイトレード", gemini_api_key: str = "", lab_ctx: dict = None):
     _inject_dd_css()
@@ -4556,7 +4928,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
 
     # 1行目：タイトル（左）＋ 操作ガイド ＋ LABへ戻る
     h1, h2, h3 = st.columns([2.25, 0.85, 0.90])
-    h1.markdown('<div class="dd-cmd-header"><div class="dd-cmd-title">YAMASHISHI DEEP DIVE<span>v22.1</span></div><div class="dd-cmd-sub">非破壊15s完全同期・500本MC確率・音声監視・速報検知</div></div>', unsafe_allow_html=True)
+    h1.markdown('<div class="dd-cmd-header"><div class="dd-cmd-title">YAMASHISHI DEEP DIVE<span>v22.2</span></div><div class="dd-cmd-sub">非破壊15s完全同期・0msレイヤー切替・500本MC・音声監視</div></div>', unsafe_allow_html=True)
     with h2:
         with (st.popover("操作ガイド", use_container_width=True) if hasattr(st, "popover") else st.expander("操作ガイド")):
             _render_unified_guide()
@@ -4673,6 +5045,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
     db_cache_key = f"dd_db_cache_{fc}"
     hist_base_cache_key = f"dd_hist_base_{fc}_{market_today_str}"
     snap_cache_key = f"dd_snap_cache_{fc}_{in_style}"
+    live_feed_cache_key = f"dd_live_feeds_{fc}_{market_today_str}"
 
     def _build_news_alert_meta(nr_dict: dict) -> tuple:
         if not isinstance(nr_dict, dict):
@@ -4687,6 +5060,27 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             return nid, str(brk.get("title"))[:24], str(brk.get("sent") or "")
         return "", "", ""
 
+    def _fetch_live_feeds_cached(force_refresh: bool = False) -> tuple:
+        now_f = time.time()
+        c_lf = st.session_state.get(live_feed_cache_key)
+        if (not force_refresh) and isinstance(c_lf, dict) and (now_f - float(c_lf.get("ts", 0.0))) < 15.0:
+            return c_lf["df_5m"], c_lf["df_1m"], c_lf["macro_data"], c_lf["df_bench_5m"]
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            f_live = ex.submit(_load_stock_live_only, fc)
+            f_mac = ex.submit(_load_macro_data, is_jp)
+            f_bnc = ex.submit(_load_benchmark_5m, is_jp)
+            df_5m_r, df_1m_r = f_live.result()
+            macro_r = f_mac.result()
+            bench_r = f_bnc.result()
+        st.session_state[live_feed_cache_key] = {
+            "ts": now_f,
+            "df_5m": df_5m_r,
+            "df_1m": df_1m_r,
+            "macro_data": macro_r,
+            "df_bench_5m": bench_r,
+        }
+        return df_5m_r, df_1m_r, macro_r, bench_r
+
     def _compute_live_snapshot(is_patch_tick: bool = False) -> dict:
         wi_idx_k, wi_fx_k = f"dd_whatif_idx_{fc}", f"dd_whatif_fx_{fc}"
         wi_sig = f"{round(float(st.session_state.get(wi_idx_k, 0.0) or 0.0), 3)}:{round(float(st.session_state.get(wi_fx_k, 0.0) or 0.0), 3)}"
@@ -4694,11 +5088,11 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         ps_sig = str(st.session_state.get("dd_preset_sel", "📈 今の予測"))
         cm_sig = str(st.session_state.get("dd_chart_mode", "⚡ 両方重ね"))
         full_sig = f"{wi_sig}|{anc_sig}|{ps_sig}|{cm_sig}"
-        bkt_now = int(time.time() // 13)
+        now_snap_ts = time.time()
 
         if not is_patch_tick:
             c_sn = st.session_state.get(snap_cache_key)
-            if isinstance(c_sn, dict) and c_sn.get("bkt") == bkt_now and c_sn.get("sig") == full_sig and isinstance(c_sn.get("snap"), dict):
+            if isinstance(c_sn, dict) and (now_snap_ts - float(c_sn.get("ts", 0.0))) < 45.0 and c_sn.get("sig") == full_sig and isinstance(c_sn.get("snap"), dict):
                 return c_sn["snap"]
 
         if is_patch_tick and (time.time() - float(st.session_state.get(news_ts_key, 0) or 0) >= 120):
@@ -4712,14 +5106,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             st.session_state[news_ts_key] = time.time()
 
         news_res_cur = cached_st["news_res"]
-
-        with ThreadPoolExecutor(max_workers=3) as ex:
-            f_live = ex.submit(_load_stock_live_only, fc)
-            f_mac = ex.submit(_load_macro_data, is_jp)
-            f_bnc = ex.submit(_load_benchmark_5m, is_jp)
-            df_5m, df_1m = f_live.result()
-            macro_data = f_mac.result()
-            df_bench_5m = f_bnc.result()
+        df_5m, df_1m, macro_data, df_bench_5m = _fetch_live_feeds_cached(force_refresh=is_patch_tick)
 
         last_1d_str = df_1d.index[-1].strftime("%Y-%m-%d") if hasattr(df_1d.index[-1], "strftime") else str(df_1d.index[-1])[:10]
         curr_px_1d = float(df_1d["Close"].iloc[-1])
@@ -4875,8 +5262,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             "short_3way": short_3way, "cur_vwap_now": cur_vwap_now, "scen_probs": scen_probs, "fusion": fusion,
             "ev_is_long": ev_is_long, "ev_tp_ref": ev_tp_ref, "ev_sl_ref": ev_sl_ref, "ev_pulse": ev_pulse, "z1_pay": z1_pay,
         }
-        if not is_patch_tick:
-            st.session_state[snap_cache_key] = {"bkt": bkt_now, "sig": full_sig, "snap": snap_built}
+        st.session_state[snap_cache_key] = {"ts": now_snap_ts, "sig": full_sig, "snap": snap_built}
         return snap_built
 
     def _build_3way_branch_styles(p_up: int, p_fl: int, p_dn: int) -> tuple:
@@ -4925,11 +5311,6 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         disp_live_p50, disp_live_p85, disp_live_p15, disp_live_bdiff, disp_live_p32, disp_live_bdiff_in = snap["disp_live_p50"], snap["disp_live_p85"], snap["disp_live_p15"], snap["disp_live_bdiff"], snap["disp_live_p32"], snap["disp_live_bdiff_in"]
         short_3way, cur_vwap_now, scen_probs, fusion = snap["short_3way"], snap["cur_vwap_now"], snap["scen_probs"], snap["fusion"]
         ev_is_long, ev_tp_ref, ev_sl_ref, ev_pulse, z1_pay = snap["ev_is_long"], snap["ev_tp_ref"], snap["ev_sl_ref"], snap["ev_pulse"], snap["z1_pay"]
-
-        def _scale_live(arr):
-            if not traj["has_actual"] or la_idx < 0: return [round(v * shock_mult, 2) if v is not None else None for v in arr]
-            den = max(n_sl_tot - 1 - la_idx, 1)
-            return [None if v is None else (round(float(v), 2) if i <= la_idx else round(float(v) * (1.0 + (shock_ext_pct / 100.0) * ((i - la_idx) / den)), 2)) for i, v in enumerate(arr)]
 
         # テレメトリーバー統合（時計 ＋ 米国株WS READY を高さ22pxの1行に統合）
         ws_inline_badge = f'<span style="color:#38bdf8;font-weight:800;">● WS READY</span>&nbsp;<span style="color:#64748b;">({html.escape(fc)})</span>' if ws_active_us else ""
@@ -5288,29 +5669,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                     else:
                         pmi, prl = 0, ["場中30分・3分岐点線（スコア比%）", "流動性真空帯（LVN加速ゾーン）", "VWAP", "VWAP±σ", "前日/当日高安（PDH/PDL/HOD/LOD）", "心理的キリ番節目", "出来高"] + (["LAB×DD 統合エントリー帯/+1.0R", "LAB TP/SL"] if active_lab else [])
 
-                    quick_chip_map = [
-                        ("予測ファン", "予測レンジ帯（ファン）"),
-                        ("類似Top-1", "類似実測波形（Top-1）"),
-                        ("LVN真空帯", "流動性真空帯（LVN加速ゾーン）"),
-                        ("高ボラ帯", "高ボラ狩り場帯"),
-                        ("押目・利確帯", "押目・利確ゾーン"),
-                        ("PDH/PDL", "前日/当日高安（PDH/PDL/HOD/LOD）"),
-                        ("キリ番", "心理的キリ番節目"),
-                        ("出来高急増◆", "出来高急増（◆ 2.5x+）"),
-                        ("類似スパゲッティ", "類似日スパゲッティ軌道"),
-                        ("VWAP±σ", "VWAP±σ"),
-                        ("ORB", "寄り30分高安（ORB）"),
-                    ]
-                    if active_lab:
-                        quick_chip_map.insert(1, ("LAB TP/SL", "LAB TP/SL"))
-                        quick_chip_map.insert(2, ("統合Entry/+1R", "LAB×DD 統合エントリー帯/+1.0R"))
-
-                    chip_labels = [c[0] for c in quick_chip_map]
-                    opt_to_lbl = {v: k for k, v in quick_chip_map}
-                    chip_key = f"dd_quick_chips_{sel_preset}_{is_short}"
                     spsig = f"{sel_preset}::{is_short}"
-
-                    # ウィジェット生成前に session_state を初期化・整合（StreamlitWidgetAlreadyInstantiatedError防止）
                     if st.session_state.get("dd_last_preset") != sel_preset or st.session_state.get("dd_last_style_sig") != spsig:
                         init_opts = [x for x in prl if x in line_opts]
                         st.session_state.update({
@@ -5318,31 +5677,12 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                             "dd_last_style_sig": spsig,
                             "dd_chart_mode": cur_snap["modes"][pmi],
                             "dd_opt_lines": init_opts,
-                            chip_key: [lbl for lbl, opt_nm in quick_chip_map if opt_nm in init_opts],
                         })
                     else:
                         if "dd_opt_lines" not in st.session_state:
                             st.session_state["dd_opt_lines"] = [x for x in prl if x in line_opts]
                         else:
                             st.session_state["dd_opt_lines"] = [x for x in st.session_state["dd_opt_lines"] if x in line_opts]
-                        if chip_key not in st.session_state:
-                            cur_s = set(st.session_state["dd_opt_lines"])
-                            st.session_state[chip_key] = [lbl for lbl, opt_nm in quick_chip_map if opt_nm in cur_s]
-                        else:
-                            st.session_state[chip_key] = [x for x in (st.session_state[chip_key] or []) if x in chip_labels]
-
-                    def _on_opt_lines_change(_ck=chip_key, _qmap=quick_chip_map):
-                        cur_set = set(st.session_state.get("dd_opt_lines") or [])
-                        st.session_state[_ck] = [lbl for lbl, opt_nm in _qmap if opt_nm in cur_set]
-
-                    def _on_quick_chips_change(_ck=chip_key, _o2l=opt_to_lbl, _lopts=line_opts):
-                        picked_set = set(st.session_state.get(_ck) or [])
-                        cur_list = list(st.session_state.get("dd_opt_lines") or [])
-                        next_list = [x for x in cur_list if x in _lopts and (x not in _o2l or _o2l[x] in picked_set)]
-                        for opt_nm, lbl in _o2l.items():
-                            if lbl in picked_set and opt_nm not in next_list and opt_nm in _lopts:
-                                next_list.append(opt_nm)
-                        st.session_state["dd_opt_lines"] = next_list
 
                     med_info = cur_snap["traj"].get("medoid_analog")
                     med_cap = f" ｜ 最類似実測: {med_info['date']} (Gap {med_info['gap_pct']:+.2f}% / ATR補正×{med_info.get('amp_scale',1.0):.2f})" if ("類似実測波形（Top-1）" in (st.session_state.get("dd_opt_lines") or []) and isinstance(med_info, dict) and med_info.get("date")) else ""
@@ -5353,38 +5693,13 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                         with (st.popover("設定", use_container_width=True) if hasattr(st, "popover") else st.expander("設定")):
                             chart_mode = st.radio("軌道モード", cur_snap["modes"], index=pmi, key="dd_chart_mode")
                             st.toggle("紫線を始値に合わせる", value=False, key="dd_anchor_locked_open", help="ONで朝ロック予測の紫線を当日最初の実測始値へ平行移動して波形比較しやすくします")
-                            opt_lines = st.multiselect("表示レイヤー", line_opts, key="dd_opt_lines", on_change=_on_opt_lines_change)
+                            opt_lines = st.multiselect("表示レイヤー", line_opts, key="dd_opt_lines")
                             if not is_jp:
                                 st.text_input("Finnhub APIキー (米国株WS用)", type="password", key="dd_finnhub_key_input", placeholder="secrets未設定時に一時入力")
                             st.caption(mode_desc_full)
 
-                    # チャート直上のワンタップ・オーバーレイ切替チップ（設定ポップオーバーと双方向同期）
-                    st.markdown('<div class="dd-quick-ovl-bar">', unsafe_allow_html=True)
-                    if hasattr(st, "pills"):
-                        st.pills(
-                            "クイックレイヤー",
-                            chip_labels,
-                            selection_mode="multi",
-                            label_visibility="collapsed",
-                            key=chip_key,
-                            on_change=_on_quick_chips_change,
-                        )
-                    else:
-                        cur_opt_set = set(opt_lines)
-                        q_cols = st.columns(5)
-                        for qi_idx, (chip_lbl, opt_nm) in enumerate(quick_chip_map[:5]):
-                            is_on = opt_nm in cur_opt_set
-                            def _toggle_opt_btn(_opt=opt_nm, _is_on=is_on):
-                                cur_l = list(st.session_state.get("dd_opt_lines") or [])
-                                st.session_state["dd_opt_lines"] = [x for x in cur_l if x != _opt] if _is_on else (cur_l if _opt in cur_l else cur_l + [_opt])
-                            q_cols[qi_idx].button(
-                                f"{'✓ ' if is_on else ''}{chip_lbl}",
-                                key=f"dd_qbtn_{qi_idx}_{sel_preset}",
-                                use_container_width=True,
-                                type="primary" if is_on else "secondary",
-                                on_click=_toggle_opt_btn,
-                            )
-                    st.markdown('</div>', unsafe_allow_html=True)
+                    opt_set = set(opt_lines or [])
+                    cfg_sig_str = f"{sel_preset}|{chart_mode}|{','.join(sorted(opt_set))}|{bool(active_lab)}|{bool(cur_snap['traj'].get('has_actual'))}"
 
                     finnhub_k_now = _get_finnhub_key()
                     ws_live_sym = fc if ((not is_jp) and finnhub_k_now) else ""
@@ -5398,12 +5713,15 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
 
                     _hb = lambda t, c, p="insideEndTop": {"formatter": t, "color": c, "fontSize": 8.0, "fontWeight": "bold", "position": p, "backgroundColor": "rgba(5,8,17,.88)", "padding": [1, 4], "borderRadius": 3, "distance": 4}
                     _vb = lambda t, c: {"formatter": t, "color": c, "fontSize": 7.8, "rotate": 0, "position": "insideStartBottom", "backgroundColor": "rgba(5,8,17,.85)", "padding": [1, 3], "borderRadius": 3, "distance": 4}
-                    _ref_ml = lambda rd, cp: [{"yAxis": round(float(px), 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.0, "opacity": 0.50}, "label": _hb(f"{lbl} {_fmt_cur(px, is_jp)}", col, pos)} for lbl, k, col, pos in (("HOD", "hod", "#f43f5e", "insideEndTop"), ("PDH", "pdh", "#fb7185", "insideEndTop"), ("PDC", "pdc", "#94a3b8", "insideEndBottom"), ("PDL", "pdl", "#34d399", "insideEndBottom"), ("LOD", "lod", "#10b981", "insideEndBottom")) if "前日/当日高安（PDH/PDL/HOD/LOD）" in opt_lines and cp > 0 and (px := rd.get(k)) and px > 0 and abs(float(px) - cp) / cp <= 0.06]
 
-                    def _append_now_and_pos_marklines(ml_arr: list, cp: float):
+                    def _build_pdh_lines(rd, cp):
+                        return [{"yAxis": round(float(px), 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.0, "opacity": 0.50}, "label": _hb(f"{lbl} {_fmt_cur(px, is_jp)}", col, pos)} for lbl, k, col, pos in (("HOD", "hod", "#f43f5e", "insideEndTop"), ("PDH", "pdh", "#fb7185", "insideEndTop"), ("PDC", "pdc", "#94a3b8", "insideEndBottom"), ("PDL", "pdl", "#34d399", "insideEndBottom"), ("LOD", "lod", "#10b981", "insideEndBottom")) if cp > 0 and (px := rd.get(k)) and px > 0 and abs(float(px) - cp) / cp <= 0.06]
+
+                    def _build_now_and_pos_marklines(cp: float) -> list:
+                        out_ml = []
                         if cp and cp > 0:
                             now_txt = f"NOW {int(round(cp)):,}円" if is_jp else f"NOW ${cp:.2f}"
-                            ml_arr.append({
+                            out_ml.append({
                                 "name": "NOW_LINE",
                                 "yAxis": round(float(cp), 2),
                                 "lineStyle": {"color": "rgba(255,255,255,0.45)", "type": "dotted", "width": 1.0},
@@ -5421,29 +5739,49 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                                     "distance": 3,
                                 },
                             })
-                        if not (isinstance(pos_state, dict) and pos_state.get("active") and cp > 0):
-                            return
-                        pep = float(pos_state.get("entry", 0.0) or 0.0)
-                        psl = float(pos_state.get("trail_sl") or pos_state.get("sl") or 0.0)
-                        if pep > 0 and abs(pep - cp) / cp <= 0.15:
-                            ml_arr.append({"yAxis": round(pep, 2), "lineStyle": {"color": "#fde047", "type": "solid", "width": 1.2, "opacity": 0.72}, "label": _hb(f"MY ENTRY {_fmt_cur(pep, is_jp)}", "#fde047", "insideEndTop")})
-                        if psl > 0 and abs(psl - cp) / cp <= 0.15:
-                            ml_arr.append({"yAxis": round(psl, 2), "lineStyle": {"color": "#f43f5e", "type": "dashed", "width": 1.2, "opacity": 0.72}, "label": _hb(f"MY SL {_fmt_cur(psl, is_jp)}", "#fca5a5", "insideEndBottom")})
+                        if isinstance(pos_state, dict) and pos_state.get("active") and cp > 0:
+                            pep = float(pos_state.get("entry", 0.0) or 0.0)
+                            psl = float(pos_state.get("trail_sl") or pos_state.get("sl") or 0.0)
+                            if pep > 0 and abs(pep - cp) / cp <= 0.15:
+                                out_ml.append({"yAxis": round(pep, 2), "lineStyle": {"color": "#fde047", "type": "solid", "width": 1.2, "opacity": 0.72}, "label": _hb(f"MY ENTRY {_fmt_cur(pep, is_jp)}", "#fde047", "insideEndTop")})
+                            if psl > 0 and abs(psl - cp) / cp <= 0.15:
+                                out_ml.append({"yAxis": round(psl, 2), "lineStyle": {"color": "#f43f5e", "type": "dashed", "width": 1.2, "opacity": 0.72}, "label": _hb(f"MY SL {_fmt_cur(psl, is_jp)}", "#fca5a5", "insideEndBottom")})
+                        return out_ml
+
+                    def _build_chip_defs(data_flags: dict) -> list:
+                        raw_chips = [
+                            ("fan", "予測ファン", "予測レンジ帯（ファン）"),
+                        ]
+                        if active_lab:
+                            raw_chips.extend([
+                                ("lab_tpsl", "LAB TP/SL", "LAB TP/SL"),
+                                ("lab_entry", "統合Entry/+1R", "LAB×DD 統合エントリー帯/+1.0R"),
+                            ])
+                        raw_chips.extend([
+                            ("top1", "類似Top-1", "類似実測波形（Top-1）"),
+                            ("lvn", "LVN真空帯", "流動性真空帯（LVN加速ゾーン）"),
+                            ("hvol", "高ボラ帯", "高ボラ狩り場帯"),
+                            ("dip_peak", "押目・利確帯", "押目・利確ゾーン"),
+                            ("pdh", "PDH/PDL", "前日/当日高安（PDH/PDL/HOD/LOD）"),
+                            ("round", "キリ番", "心理的キリ番節目"),
+                            ("spikes", "出来高急増◆", "出来高急増（◆ 2.5x+）"),
+                            ("spaghetti", "類似スパゲッティ", "類似日スパゲッティ軌道"),
+                            ("vwap_sd", "VWAP±σ", "VWAP±σ"),
+                            ("orb", "ORB", "寄り30分高安（ORB）"),
+                        ])
+                        return [
+                            {
+                                "id": cid,
+                                "label": clbl,
+                                "has_data": bool(data_flags.get(cid, False)),
+                                "default_on": bool(opt_nm in opt_set),
+                            }
+                            for cid, clbl, opt_nm in raw_chips
+                        ]
 
                     if use_1m_zoom:
-                        z1 = z1_c; ml1 = _ref_ml(cur_snap["ref_levels"], cp_c)
-                        if "心理的キリ番節目" in opt_lines and cur_snap["round_level"] > 0 and cp_c > 0 and abs(cur_snap["round_level"] - cp_c) / cp_c <= 0.05:
-                            ml1.append({"yAxis": cur_snap["round_level"], "lineStyle": {"color": "rgba(250,204,21,.45)", "type": "dotted", "width": 1.0}, "label": _hb(f"節目 {_fmt_cur(cur_snap['round_level'], is_jp)}", "#fde047")})
-                        if cur_snap["fusion"].get("has_lab") and "LAB×DD 統合エントリー帯/+1.0R" in opt_lines and cp_c > 0 and abs(cur_snap["fusion"]["fusion_half_r_px"] - cp_c) / cp_c <= 0.08:
-                            ml1.append({"yAxis": cur_snap["fusion"]["fusion_half_r_px"], "lineStyle": {"color": "#facc15", "type": "dashed", "width": 1.1, "opacity": 0.65}, "label": _hb(f"+1.0R半分 {_fmt_cur(cur_snap['fusion']['fusion_half_r_px'], is_jp)}", "#fde047")})
-                        if active_lab and "LAB TP/SL" in opt_lines and cp_c > 0:
-                            for lbl, ks, col, pos in (("TP", ("tp", "raw_tp"), "#10b981", "insideEndTop"), ("SL", ("sl", "raw_sl"), "#ef4444", "insideEndBottom")):
-                                v = float(active_lab.get(ks[0], active_lab.get(ks[1], 0.0)) or 0.0)
-                                if v > 0 and abs(v - cp_c) / cp_c <= 0.08: ml1.append({"yAxis": round(v, 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.1, "opacity": 0.68}, "label": _hb(f"{lbl} {_fmt_cur(v, is_jp)}", "#6ee7b7" if lbl == "TP" else "#fca5a5", pos)})
-                        _append_now_and_pos_marklines(ml1, cp_c)
-                        ml1_c = _declutter_marklines(ml1, cp_c, 0.85, False); rp1 = 58 if is_jp else 52
-
-                        # 未来領域シェード（1分足ズーム：現在足から右10分エリア）
+                        z1 = z1_c
+                        base_ml_1m = _build_now_and_pos_marklines(cp_c)
                         ma1_data = []
                         if len(z1["times"]) >= 11:
                             fut_start_1m = z1["times"][-11]
@@ -5452,27 +5790,71 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                                 {"xAxis": fut_start_1m, "itemStyle": {"color": "rgba(56,189,248,0.035)"}},
                                 {"xAxis": fut_end_1m},
                             ])
-                            ml1_c.append({"xAxis": fut_start_1m, "lineStyle": {"color": "rgba(56,189,248,0.28)", "type": "solid", "width": 1.0}, "label": {"show": False}})
+                            base_ml_1m.append({"xAxis": fut_start_1m, "lineStyle": {"color": "rgba(56,189,248,0.28)", "type": "solid", "width": 1.0}, "label": {"show": False}})
+
+                        pdh_ml_1m = _build_pdh_lines(cur_snap["ref_levels"], cp_c)
+                        round_ml_1m = [{"yAxis": cur_snap["round_level"], "lineStyle": {"color": "rgba(250,204,21,.45)", "type": "dotted", "width": 1.0}, "label": _hb(f"節目 {_fmt_cur(cur_snap['round_level'], is_jp)}", "#fde047")}] if (cur_snap["round_level"] > 0 and cp_c > 0 and abs(cur_snap["round_level"] - cp_c) / cp_c <= 0.05) else []
+                        lab_entry_ml_1m = [{"yAxis": cur_snap["fusion"]["fusion_half_r_px"], "lineStyle": {"color": "#facc15", "type": "dashed", "width": 1.1, "opacity": 0.65}, "label": _hb(f"+1.0R半分 {_fmt_cur(cur_snap['fusion']['fusion_half_r_px'], is_jp)}", "#fde047")}] if (cur_snap["fusion"].get("has_lab") and cp_c > 0 and abs(cur_snap["fusion"]["fusion_half_r_px"] - cp_c) / cp_c <= 0.08) else []
+                        lab_tpsl_ml_1m = []
+                        if active_lab and cp_c > 0:
+                            for lbl, ks, col, pos in (("TP", ("tp", "raw_tp"), "#10b981", "insideEndTop"), ("SL", ("sl", "raw_sl"), "#ef4444", "insideEndBottom")):
+                                v = float(active_lab.get(ks[0], active_lab.get(ks[1], 0.0)) or 0.0)
+                                if v > 0 and abs(v - cp_c) / cp_c <= 0.08:
+                                    lab_tpsl_ml_1m.append({"yAxis": round(v, 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.1, "opacity": 0.68}, "label": _hb(f"{lbl} {_fmt_cur(v, is_jp)}", "#6ee7b7" if lbl == "TP" else "#fca5a5", pos)})
 
                         (nm_u1, col_u1, ls_u1, el_u1, z_u1), (nm_f1, col_f1, ls_f1, el_f1, z_f1), (nm_d1, col_d1, ls_d1, el_d1, z_d1) = _build_3way_branch_styles(z1["p_up"], z1["p_flat"], z1["p_down"])
 
-                        s_1m = [
-                            {"name": "1分足", "type": "candlestick", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["ohlc"], "itemStyle": {"color": "#10b981", "color0": "#ef4444", "borderColor": "#10b981", "borderColor0": "#ef4444", "borderWidth": 1}, "markArea": {"silent": True, "data": ma1_data} if ma1_data else {}, "z": 14},
-                            {"name": "9EMA", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["ema9"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 1.15, "opacity": 0.55}, "emphasis": {"lineStyle": {"width": 2.0, "opacity": 1.0}}, "smooth": 0.12, "showSymbol": False, "z": 7},
-                            {"name": "20EMA", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["ema20"], "itemStyle": {"color": "#c084fc"}, "lineStyle": {"color": "#c084fc", "width": 1.15, "opacity": 0.50}, "emphasis": {"lineStyle": {"width": 2.0, "opacity": 1.0}}, "smooth": 0.12, "showSymbol": False, "z": 6},
-                            {"name": "VWAP", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["vwap"], "itemStyle": {"color": "#fbbf24"}, "lineStyle": {"color": "#fbbf24", "width": 1.15, "type": "dotted", "opacity": 0.55}, "emphasis": {"lineStyle": {"width": 2.0, "opacity": 1.0}}, "showSymbol": False, "markLine": {"symbol": ["none", "none"], "data": ml1_c} if ml1_c else {}, "z": 6},
-                            {"name": nm_u1, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["up_path"], "itemStyle": {"color": col_u1}, "lineStyle": ls_u1, "smooth": 0.15, "showSymbol": False, "endLabel": el_u1, "z": z_u1},
-                            {"name": nm_f1, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["flat_path"], "itemStyle": {"color": col_f1}, "lineStyle": ls_f1, "smooth": 0.15, "showSymbol": False, "endLabel": el_f1, "z": z_f1},
-                            {"name": nm_d1, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["down_path"], "itemStyle": {"color": col_d1}, "lineStyle": ls_d1, "smooth": 0.15, "showSymbol": False, "endLabel": el_d1, "z": z_d1},
-                            {"name": "1分出来高", "type": "bar", "xAxisIndex": 1, "yAxisIndex": 1, "data": z1["vol_bars"], "barMaxWidth": 5, "markLine": {"symbol": ["none", "none"], "silent": True, "data": [{"yAxis": z1["avg_vol_1m"], "lineStyle": {"color": "rgba(148,163,184,.30)", "type": "dashed", "width": 1}, "label": {"show": False}}]} if z1["avg_vol_1m"] > 0 else {}},
-                            {"name": "疑似CVD", "type": "line", "xAxisIndex": 1, "yAxisIndex": 2, "data": z1["cvd"], "itemStyle": {"color": "#22d3ee"}, "lineStyle": {"color": "#22d3ee", "width": 1.5}, "areaStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "rgba(34,211,238,0.14)"}, {"offset": 1, "color": "rgba(34,211,238,0.0)"}]}}, "showSymbol": False},
+                        s_1m_base = [
+                            {"id": "1分足", "name": "1分足", "type": "candlestick", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["ohlc"], "itemStyle": {"color": "#10b981", "color0": "#ef4444", "borderColor": "#10b981", "borderColor0": "#ef4444", "borderWidth": 1}, "z": 14},
+                            {"id": "9EMA", "name": "9EMA", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["ema9"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 1.15, "opacity": 0.55}, "emphasis": {"lineStyle": {"width": 2.0, "opacity": 1.0}}, "smooth": 0.12, "showSymbol": False, "z": 7},
+                            {"id": "20EMA", "name": "20EMA", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["ema20"], "itemStyle": {"color": "#c084fc"}, "lineStyle": {"color": "#c084fc", "width": 1.15, "opacity": 0.50}, "emphasis": {"lineStyle": {"width": 2.0, "opacity": 1.0}}, "smooth": 0.12, "showSymbol": False, "z": 6},
+                            {"id": "VWAP", "name": "VWAP", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["vwap"], "itemStyle": {"color": "#fbbf24"}, "lineStyle": {"color": "#fbbf24", "width": 1.15, "type": "dotted", "opacity": 0.55}, "emphasis": {"lineStyle": {"width": 2.0, "opacity": 1.0}}, "showSymbol": False, "z": 6},
+                            {"id": nm_u1, "name": nm_u1, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["up_path"], "itemStyle": {"color": col_u1}, "lineStyle": ls_u1, "smooth": 0.15, "showSymbol": False, "endLabel": el_u1, "z": z_u1},
+                            {"id": nm_f1, "name": nm_f1, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["flat_path"], "itemStyle": {"color": col_f1}, "lineStyle": ls_f1, "smooth": 0.15, "showSymbol": False, "endLabel": el_f1, "z": z_f1},
+                            {"id": nm_d1, "name": nm_d1, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": z1["down_path"], "itemStyle": {"color": col_d1}, "lineStyle": ls_d1, "smooth": 0.15, "showSymbol": False, "endLabel": el_d1, "z": z_d1},
+                            {"id": "1分出来高", "name": "1分出来高", "type": "bar", "xAxisIndex": 1, "yAxisIndex": 1, "data": z1["vol_bars"], "barMaxWidth": 5, "markLine": {"symbol": ["none", "none"], "silent": True, "data": [{"yAxis": z1["avg_vol_1m"], "lineStyle": {"color": "rgba(148,163,184,.30)", "type": "dashed", "width": 1}, "label": {"show": False}}]} if z1["avg_vol_1m"] > 0 else {}},
+                            {"id": "疑似CVD", "name": "疑似CVD", "type": "line", "xAxisIndex": 1, "yAxisIndex": 2, "data": z1["cvd"], "itemStyle": {"color": "#22d3ee"}, "lineStyle": {"color": "#22d3ee", "width": 1.5}, "areaStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "rgba(34,211,238,0.14)"}, {"offset": 1, "color": "rgba(34,211,238,0.0)"}]}}, "showSymbol": False},
                         ]
-                        for _s in s_1m:
-                            _s.setdefault("id", _s["name"])
+
+                        ovl_layers_1m = {
+                            "fan": {"series": [], "markLines": [], "markAreas": [], "heatAreas": []},
+                            "lab_tpsl": {"series": [], "markLines": lab_tpsl_ml_1m, "markAreas": [], "heatAreas": []},
+                            "lab_entry": {"series": [], "markLines": lab_entry_ml_1m, "markAreas": [], "heatAreas": []},
+                            "top1": {"series": [], "markLines": [], "markAreas": [], "heatAreas": []},
+                            "lvn": {"series": [], "markLines": [], "markAreas": [], "heatAreas": []},
+                            "hvol": {"series": [], "markLines": [], "markAreas": [], "heatAreas": []},
+                            "dip_peak": {"series": [], "markLines": [], "markAreas": [], "heatAreas": []},
+                            "pdh": {"series": [], "markLines": pdh_ml_1m, "markAreas": [], "heatAreas": []},
+                            "round": {"series": [], "markLines": round_ml_1m, "markAreas": [], "heatAreas": []},
+                            "spikes": {"series": [], "markLines": [], "markAreas": [], "heatAreas": []},
+                            "spaghetti": {"series": [], "markLines": [], "markAreas": [], "heatAreas": []},
+                            "vwap_sd": {"series": [], "markLines": [], "markAreas": [], "heatAreas": []},
+                            "orb": {"series": [], "markLines": [], "markAreas": [], "heatAreas": []},
+                        }
+                        chips_1m = _build_chip_defs({
+                            "lab_tpsl": bool(lab_tpsl_ml_1m),
+                            "lab_entry": bool(lab_entry_ml_1m),
+                            "pdh": bool(pdh_ml_1m),
+                            "round": bool(round_ml_1m),
+                        })
+                        ovl_cat_1m = {
+                            "cfg_sig": f"1m|{cfg_sig_str}",
+                            "curr_px": float(cp_c),
+                            "is_jp": bool(is_jp),
+                            "mark_host_series": "VWAP",
+                            "vol_host_series": "1分出来高",
+                            "dip_peak_slots": [],
+                            "chips": chips_1m,
+                            "base": {"series": s_1m_base, "markLines": base_ml_1m, "markAreas": ma1_data},
+                            "layers": ovl_layers_1m,
+                        }
+
+                        rp1 = 58 if is_jp else 52
                         _render_echarts(
-                            {"backgroundColor": "#050811", "legend": {"show": False}, "axisPointer": {"link": [{"xAxisIndex": "all"}]}, "grid": [{"top": 12, "height": "65%", "left": 6, "right": rp1, "containLabel": False}, {"top": "77%", "height": "17%", "left": 6, "right": rp1, "containLabel": False}], "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1], "filterMode": "none"}], "xAxis": [{"type": "category", "gridIndex": 0, "boundaryGap": True, "data": z1["times"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"show": False}}, {"type": "category", "gridIndex": 1, "boundaryGap": True, "data": z1["times"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}], "yAxis": [{"type": "value", "gridIndex": 0, "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.04)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "gridIndex": 1, "show": False, "axisPointer": {"show": False}}, {"type": "value", "gridIndex": 1, "position": "right", "scale": True, "splitLine": {"show": False}, "axisLabel": {"color": "#22d3ee", "fontSize": 8}}], "series": s_1m},
+                            {"backgroundColor": "#050811", "legend": {"show": False}, "axisPointer": {"link": [{"xAxisIndex": "all"}]}, "grid": [{"top": 12, "height": "65%", "left": 6, "right": rp1, "containLabel": False}, {"top": "77%", "height": "17%", "left": 6, "right": rp1, "containLabel": False}], "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1], "filterMode": "none"}], "xAxis": [{"type": "category", "gridIndex": 0, "boundaryGap": True, "data": z1["times"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"show": False}}, {"type": "category", "gridIndex": 1, "boundaryGap": True, "data": z1["times"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}], "yAxis": [{"type": "value", "gridIndex": 0, "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.04)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "gridIndex": 1, "show": False, "axisPointer": {"show": False}}, {"type": "value", "gridIndex": 1, "position": "right", "scale": True, "splitLine": {"show": False}, "axisLabel": {"color": "#22d3ee", "fontSize": 8}}], "series": s_1m_base},
                             height=chart_h, use_hud_tooltip=True, is_jp=is_jp, enable_fullscreen=True, is_dual_grid=True, chart_key=f"dd_1m_{fc}",
                             finnhub_key=finnhub_k_now, live_symbol=ws_live_sym, is_1m_mode=True, pos_ctx=pos_state, alert_ctx=alert_payload,
+                            overlay_catalog=ovl_cat_1m,
                         )
                         _render_chart_footer_and_legend(
                             tr_c, chart_mode, opt_lines, cur_snap["short_3way"], cur_snap["exp_reg"],
@@ -5484,46 +5866,241 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                         )
                     else:
                         oa_cap = f" ｜ 紫線始値補正ON (寄付Gap誤差 {cur_snap['open_anchor_info']['gap_err_pct']:+.2f}%)" if (cur_snap["open_anchor_info"].get("applied") and chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね")) else ""
-                        ml_data = _ref_ml(cur_snap["ref_levels"], cp_c)
-                        if tr_c["lunch_idx"] is not None: ml_data.append({"xAxis": tr_c["slots"][tr_c["lunch_idx"]], "lineStyle": {"color": "rgba(148,163,184,.28)", "type": "dashed", "width": 1.0}, "label": _vb("昼休", "#94a3b8")})
-                        if "転換時間帯ガイド" in opt_lines:
-                            for mts, mtl in ([("09:15", "一巡"), ("14:30", "機関"), ("15:25", "引け")] if is_jp else [("10:00", "指標"), ("11:30", "欧州引"), ("15:50", "MOC")]):
-                                if mts in tr_c["slots"]: ml_data.append({"xAxis": mts, "lineStyle": {"color": "rgba(125,211,252,.18)", "type": "dotted", "width": 1.0}, "label": _vb(mtl, "rgba(148,163,184,.80)")})
-                        if tr_c["gap_open15"].get("show_gap_target") and cur_snap["prev_px"] > 0: ml_data.append({"yAxis": round(cur_snap["prev_px"], 2), "lineStyle": {"color": "#f97316", "type": "dashed", "width": 1.1, "opacity": 0.65}, "label": _hb(f"窓埋目標 {_fmt_cur(cur_snap['prev_px'], is_jp)}", "#fdba74")})
-                        if "心理的キリ番節目" in opt_lines and cur_snap["round_level"] > 0: ml_data.append({"yAxis": cur_snap["round_level"], "lineStyle": {"color": "rgba(250,204,21,.45)", "type": "dotted", "width": 1.0}, "label": _hb(f"節目 {_fmt_cur(cur_snap['round_level'], is_jp)}", "#fde047")})
-                        if "寄り30分高安（ORB）" in opt_lines and tr_c["orb_high"] and tr_c["orb_low"]:
-                            ml_data.extend([{"yAxis": tr_c["orb_high"], "lineStyle": {"color": "rgba(56,189,248,.38)", "type": "dashed", "width": 1.0}, "label": _hb("ORB高", "#7dd3fc")}, {"yAxis": tr_c["orb_low"], "lineStyle": {"color": "rgba(244,63,94,.38)", "type": "dashed", "width": 1.0}, "label": _hb("ORB安", "#fda4af", "insideEndBottom")}])
-                        if cur_snap["exp_active"] and tr_c["orb_high"] and tr_c["orb_low"] and (orng := max(float(tr_c["orb_high"]) - float(tr_c["orb_low"]), 0.0)) > 0 and cp_c > 0:
-                            oext = round(float(tr_c["orb_low"]) + orng * 1.618, 2) if cur_snap["exp_dir"] == "UP" else round(max(float(tr_c["orb_high"]) - orng * 1.618, cp_c * 0.5), 2)
-                            if abs(oext - cp_c) / cp_c <= 0.14: ml_data.append({"yAxis": oext, "lineStyle": {"color": "rgba(34,211,238,.55)" if cur_snap["exp_dir"] == "UP" else "rgba(251,113,133,.55)", "type": "dotted", "width": 1.1}, "label": _hb(f"ORB拡張1.618 {_fmt_cur(oext, is_jp)}", "#67e8f9" if cur_snap["exp_dir"] == "UP" else "#fda4af", "insideEndTop" if cur_snap["exp_dir"] == "UP" else "insideEndBottom")})
-                        if cur_snap["fusion"].get("has_lab") and "LAB×DD 統合エントリー帯/+1.0R" in opt_lines and cp_c > 0 and abs(cur_snap["fusion"]["fusion_half_r_px"] - cp_c) / cp_c <= 0.12:
-                            ml_data.append({"yAxis": cur_snap["fusion"]["fusion_half_r_px"], "lineStyle": {"color": "#facc15", "type": "dashed", "width": 1.1, "opacity": 0.65}, "label": _hb(f"+1.0R半分 {_fmt_cur(cur_snap['fusion']['fusion_half_r_px'], is_jp)}", "#fde047")})
 
+                        # 1. 常時表示コア markLines / markAreas
+                        base_ml_5m = _build_now_and_pos_marklines(cp_c)
+                        if tr_c["lunch_idx"] is not None:
+                            base_ml_5m.append({"xAxis": tr_c["slots"][tr_c["lunch_idx"]], "lineStyle": {"color": "rgba(148,163,184,.28)", "type": "dashed", "width": 1.0}, "label": _vb("昼休", "#94a3b8")})
+                        if "転換時間帯ガイド" in opt_set:
+                            for mts, mtl in ([("09:15", "一巡"), ("14:30", "機関"), ("15:25", "引け")] if is_jp else [("10:00", "指標"), ("11:30", "欧州引"), ("15:50", "MOC")]):
+                                if mts in tr_c["slots"]:
+                                    base_ml_5m.append({"xAxis": mts, "lineStyle": {"color": "rgba(125,211,252,.18)", "type": "dotted", "width": 1.0}, "label": _vb(mtl, "rgba(148,163,184,.80)")})
+                        if tr_c["gap_open15"].get("show_gap_target") and cur_snap["prev_px"] > 0:
+                            base_ml_5m.append({"yAxis": round(cur_snap["prev_px"], 2), "lineStyle": {"color": "#f97316", "type": "dashed", "width": 1.1, "opacity": 0.65}, "label": _hb(f"窓埋目標 {_fmt_cur(cur_snap['prev_px'], is_jp)}", "#fdba74")})
+
+                        base_ma_5m = []
+                        if tr_c["has_actual"] and 0 <= cur_snap["la_idx"] < cur_snap["n_sl_tot"] - 1:
+                            now_slot_str = tr_c["slots"][cur_snap["la_idx"]]
+                            base_ml_5m.append({"xAxis": now_slot_str, "lineStyle": {"color": "rgba(56,189,248,0.32)", "type": "solid", "width": 1.0}, "label": {"show": False}})
+                            base_ma_5m.append([
+                                {"xAxis": now_slot_str, "itemStyle": {"color": "rgba(56,189,248,0.032)"}},
+                                {"xAxis": tr_c["slots"][-1]},
+                            ])
+
+                        # 2. 常時表示コア series
+                        s_base_5m = []
+                        show_locked_series = bool(chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね") and (tr_c.get("is_locked") or not tr_c.get("has_actual")))
+                        if "VWAP" in opt_set and tr_c["has_actual"]:
+                            s_base_5m.append({"id": "VWAP", "name": "VWAP", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": tr_c["vwap"], "itemStyle": {"color": "#fbbf24"}, "lineStyle": {"color": "#fbbf24", "width": 1.15, "type": "dotted", "opacity": 0.55}, "emphasis": {"lineStyle": {"width": 2.0, "opacity": 1.0}}, "showSymbol": False, "z": 6})
+                        if show_locked_series:
+                            ib = chart_mode == "⚡ 両方重ね"
+                            is_anc_lk = bool(cur_snap["open_anchor_info"].get("applied") and tr_c.get("is_locked"))
+                            base_lk_name = "朝ロック(始値補正)" if is_anc_lk else "朝ロック"
+                            lkn, lkc, lks = ("朝ロック(無効化済)", "rgba(148,163,184,.28)", {"color": "rgba(148,163,184,.28)", "width": 1.0, "type": "dotted"}) if cur_snap["exp_active"] else (base_lk_name, "#c084fc" if ib else "#38bdf8", {"color": "#c084fc" if ib else "#38bdf8", "width": 1.2 if ib else 1.8, "type": "dashed" if ib else "solid", "opacity": 0.52 if ib else 0.90})
+                            s_base_5m.append({"id": lkn, "name": lkn, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cur_snap["disp_locked_p50"], "itemStyle": {"color": lkc}, "lineStyle": lks, "emphasis": {"lineStyle": {"width": 2.2, "opacity": 1.0}}, "smooth": 0.12, "showSymbol": False, "z": 8})
+                        if chart_mode in ("🔴 ライブ修正", "⚡ 両方重ね"):
+                            s_base_5m.append({"id": "ライブ修正", "name": "ライブ修正", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cur_snap["disp_live_p50"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 2.0, "shadowBlur": 8, "shadowColor": "rgba(56,189,248,.42)"}, "smooth": 0.12, "showSymbol": False, "z": 10})
+                        if tr_c["has_actual"]:
+                            s_base_5m.append({
+                                "id": "当日実測",
+                                "name": "当日実測",
+                                "type": "line",
+                                "xAxisIndex": 0,
+                                "yAxisIndex": 0,
+                                "data": tr_c["actual"],
+                                "itemStyle": {"color": "#ffffff"},
+                                "lineStyle": {"color": "#ffffff", "width": 2.5, "shadowBlur": 8, "shadowColor": "rgba(255,255,255,.45)"},
+                                "areaStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "rgba(255,255,255,0.14)"}, {"offset": 1, "color": "rgba(255,255,255,0.0)"}]}},
+                                "smooth": False,
+                                "showSymbol": False,
+                                "z": 14,
+                            })
+
+                        s3w_c = cur_snap["short_3way"]
+                        show_3w = bool("場中30分・3分岐点線（スコア比%）" in opt_set and s3w_c.get("active"))
+                        if show_3w:
+                            for nm, pk, col, ls_3w, el_3w, z_3w in zip(
+                                ("上昇分岐", "横ばい分岐", "下落分岐"),
+                                ("up_path", "flat_path", "down_path"),
+                                *zip(*[(c, ls, el, z) for _, c, ls, el, z in _build_3way_branch_styles(s3w_c["p_up"], s3w_c["p_flat"], s3w_c["p_down"])]),
+                            ):
+                                s_base_5m.append({"id": nm, "name": nm, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": s3w_c[pk], "itemStyle": {"color": col}, "lineStyle": ls_3w, "smooth": 0.15, "showSymbol": False, "endLabel": el_3w, "z": z_3w})
+
+                        is_near_close = bool(tr_c["has_actual"] and cur_snap["la_idx"] >= 0 and (cur_snap["n_sl_tot"] - 1 - cur_snap["la_idx"]) < 6)
+                        skip_dip_peak_marks = bool(is_near_close and cur_snap["use_live_basis"])
+
+                        rpts_all = []
+                        if not skip_dip_peak_marks:
+                            rpts_all.extend([
+                                {"name": "押目", "value": [cur_snap["active_dip_time"], cur_snap["active_dip_px"]], "itemStyle": {"color": "#10b981", "borderColor": "#050811", "borderWidth": 1}},
+                                {"name": "高値", "value": [cur_snap["active_peak_time"], cur_snap["active_peak_px"]], "itemStyle": {"color": "#f43f5e", "borderColor": "#050811", "borderWidth": 1}},
+                            ])
+                        if tr_c["has_actual"] and cur_snap["la_idx"] >= 0:
+                            rpts_all.append({"name": "NOW", "value": [tr_c["slots"][cur_snap["la_idx"]], tr_c["actual"][cur_snap["la_idx"]]], "itemStyle": {"color": "#ffffff"}})
+                        if tr_c["cvd_div"].get("marker"):
+                            rpts_all.append({"name": tr_c["cvd_div"]["marker"]["name"], "value": [tr_c["cvd_div"]["marker"]["time"], tr_c["cvd_div"]["marker"]["price"]], "itemStyle": {"color": tr_c["cvd_div"]["marker"]["color"], "borderColor": "#050811", "borderWidth": 1}})
+
+                        decluttered_pts = _declutter_pulse_points(rpts_all, tr_c["slots"])
+                        now_pts = [pt for pt in decluttered_pts if str(pt.get("name", "")) == "NOW"]
+                        pin_pts = [pt for pt in decluttered_pts if str(pt.get("name", "")) != "NOW"]
+                        if pin_pts:
+                            s_base_5m.append({"id": "重要ピン", "name": "重要ピン", "type": "scatter", "xAxisIndex": 0, "yAxisIndex": 0, "data": pin_pts, "symbolSize": 6, "label": {"show": True, "position": "top", "formatter": "{b}", "color": "#e2e8f0", "fontSize": 8.4, "fontWeight": "bold"}, "z": 14})
+                        s_base_5m.append({"id": "重要点", "name": "重要点", "type": "effectScatter", "xAxisIndex": 0, "yAxisIndex": 0, "data": now_pts, "symbolSize": 8, "rippleEffect": {"brushType": "stroke", "scale": 2.8}, "label": {"show": True, "position": "top", "formatter": "{b}", "color": "#ffffff", "fontSize": 8.8, "fontWeight": "bold"}, "z": 15})
+
+                        s_base_5m.append({"id": "平均出来高", "name": "平均出来高", "type": "line", "xAxisIndex": 1, "yAxisIndex": 1, "data": tr_c["vols"], "lineStyle": {"color": "rgba(148,163,184,.30)", "width": 1.0, "type": "dashed"}, "showSymbol": False, "silent": True})
+                        if tr_c["has_actual"] and any(v is not None for v in tr_c["actual_vols"]):
+                            s_base_5m.append({"id": "当日出来高", "name": "当日出来高", "type": "bar", "xAxisIndex": 1, "yAxisIndex": 1, "data": [{"value": 0, "itemStyle": {"color": "transparent"}} if vi is None else {"value": vi, "itemStyle": {"color": "rgba(16,185,129,.48)" if di > 0 else "rgba(239,68,68,.48)"}} for vi, di in zip(tr_c["actual_vols"], tr_c["actual_dirs"])], "barMaxWidth": 4})
+                            s_base_5m.append({"id": "疑似CVD", "name": "疑似CVD", "type": "line", "xAxisIndex": 1, "yAxisIndex": 2, "data": tr_c["cvd_arr"], "itemStyle": {"color": "#22d3ee"}, "lineStyle": {"color": "#22d3ee", "width": 1.5}, "areaStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "rgba(34,211,238,0.14)"}, {"offset": 1, "color": "rgba(34,211,238,0.0)"}]}}, "showSymbol": False, "markLine": {"symbol": ["none", "none"], "silent": True, "data": [{"yAxis": 0, "lineStyle": {"color": "rgba(148,163,184,.25)", "type": "dotted", "width": 1}, "label": {"show": False}}]}})
+
+                        # 3. 各クイックレイヤーの事前構築（ON/OFFに関わらず全候補を生成）
+                        ilv = chart_mode in ("🔴 ライブ修正", "⚡ 両方重ね") and tr_c["has_actual"]
+                        c15, cbd, c32, cbdi = (cur_snap["disp_live_p15"], cur_snap["disp_live_bdiff"], cur_snap["disp_live_p32"], cur_snap["disp_live_bdiff_in"]) if ilv else (cur_snap["disp_locked_p15"], cur_snap["disp_locked_bdiff"], cur_snap["disp_locked_p32"], cur_snap["disp_locked_bdiff_in"])
+                        fan_series = [
+                            {"id": "outer_base", "name": "outer_base", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": c15, "stack": "fan_out", "lineStyle": {"opacity": 0}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 1},
+                            {"id": "10-90%分位帯", "name": "10-90%分位帯", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cbd, "stack": "fan_out", "lineStyle": {"opacity": 0}, "areaStyle": {"color": "rgba(99,102,241,.05)"}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 1},
+                            {"id": "inner_base", "name": "inner_base", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": c32, "stack": "fan_in", "lineStyle": {"opacity": 0}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 2},
+                            {"id": "コア帯", "name": "コア帯", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cbdi, "stack": "fan_in", "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"opacity": 0}, "areaStyle": {"color": "rgba(56,189,248,.11)"}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 2},
+                        ]
+
+                        top1_series = []
+                        if isinstance(med_info, dict) and med_info.get("data"):
+                            sc_m = cur_snap["shock_mult"]
+                            d_m = [round(v * sc_m, 2) if v is not None else None for v in med_info["data"]]
+                            top1_series.append({"id": "類似実測(Top-1)", "name": "類似実測(Top-1)", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": d_m, "itemStyle": {"color": "#f59e0b"}, "lineStyle": {"color": "#f59e0b", "width": 1.15, "opacity": 0.48}, "emphasis": {"lineStyle": {"width": 2.0, "opacity": 1.0}}, "smooth": 0.12, "showSymbol": False, "z": 6})
+
+                        spag_series = []
+                        for ap in tr_c["knn_match"].get("analog_paths", []):
+                            sc_a = cur_snap["shock_mult"]
+                            d_a = [round(v * sc_a, 2) if v is not None else None for v in ap["data"]]
+                            spag_series.append({"id": f"類似_{ap['date']}", "name": f"類似_{ap['date']}", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": d_a, "lineStyle": {"color": "#94a3b8", "width": 0.85, "opacity": 0.12}, "emphasis": {"lineStyle": {"width": 1.6, "opacity": 0.75}}, "smooth": 0.15, "showSymbol": False, "z": 2})
+
+                        vwap_sd_series = [
+                            {"id": nm, "name": nm, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": tr_c[k], "lineStyle": {"color": c, "width": 0.85, "type": tp, "opacity": 0.45}, "emphasis": {"lineStyle": {"width": 1.5, "opacity": 0.95}}, "showSymbol": False, "z": 5}
+                            for nm, k, c, tp in (("VWAP+1σ", "vwap_p1", "rgba(251,191,36,.55)", "dashed"), ("VWAP-1σ", "vwap_m1", "rgba(251,191,36,.55)", "dashed"), ("VWAP+2σ", "vwap_p2", "rgba(239,68,68,.48)", "dotted"), ("VWAP-2σ", "vwap_m2", "rgba(16,185,129,.48)", "dotted"))
+                        ] if tr_c["has_actual"] else []
+
+                        spikes_series = [
+                            {"id": "出来高急増", "name": "出来高急増", "type": "scatter", "xAxisIndex": 0, "yAxisIndex": 0, "symbol": "diamond", "symbolSize": 7, "data": [{"value": [sp["time"], sp["price"]], "itemStyle": {"color": "#10b981" if sp["dir"] > 0 else "#ef4444", "borderColor": "#ffffff", "borderWidth": 1}} for sp in tr_c["vol_spikes"]], "z": 12}
+                        ] if tr_c["vol_spikes"] else []
+
+                        lvn_ma = []
+                        if cur_snap["lvn_zones"]:
+                            for lz in cur_snap["lvn_zones"]:
+                                l_bg = "rgba(34,211,238,.045)" if lz.get("dir") == "UP" else "rgba(244,114,182,.045)"
+                                l_bd = "rgba(34,211,238,.25)" if lz.get("dir") == "UP" else "rgba(244,114,182,.25)"
+                                l_tc = "#67e8f9" if lz.get("dir") == "UP" else "#f9a8d4"
+                                lvn_ma.append([{"name": "LVN真空帯", "yAxis": lz["lo"], "itemStyle": {"color": l_bg, "borderColor": l_bd, "borderWidth": 0.5}, "label": {"position": "insideMiddleTop", "color": l_tc, "fontSize": 7.6, "backgroundColor": "rgba(5,8,17,.88)", "padding": [1, 3], "borderRadius": 2}}, {"yAxis": lz["hi"]}])
+
+                        dip_peak_ma, dip_peak_heat, dip_peak_slots = [], [], []
+                        if cur_snap["vp"]["overhead_pct"] >= 25.0 and not cur_snap["exp_active"]:
+                            dip_peak_ma.append([{"name": "売り壁", "yAxis": round(cur_snap["vp"]["res_px"] * 0.996, 2), "itemStyle": {"color": "rgba(168,85,247,.055)", "borderColor": "rgba(168,85,247,.25)", "borderWidth": 0.5}, "label": {"position": "insideMiddleTop", "color": "#d8b4fe", "fontSize": 7.8, "backgroundColor": "rgba(5,8,17,.88)", "padding": [1, 3], "borderRadius": 2}}, {"yAxis": round(cur_snap["vp"]["res_px"] * 1.004, 2)}])
+
+                        cdi, cpi = (tr_c["live_dip_idx"], tr_c["live_peak_idx"]) if cur_snap["use_live_basis"] else (tr_c["locked_dip_idx"], tr_c["locked_peak_idx"])
+                        if not skip_dip_peak_marks:
+                            for idx_center in (cdi, cpi):
+                                for k_off in range(-4, 5):
+                                    s_i = idx_center + k_off
+                                    if 0 <= s_i < cur_snap["n_sl_tot"]:
+                                        dip_peak_slots.append(tr_c["slots"][s_i])
+                            dip_peak_heat.append([
+                                {"name": "押目帯", "xAxis": tr_c["slots"][max(0, cdi - 2)], "y": "73.5%", "itemStyle": {"color": "rgba(16,185,129,.55)"}, "label": {"show": True, "position": "top", "distance": 1, "color": "#6ee7b7", "fontSize": 7.6, "backgroundColor": "rgba(5,8,17,.90)", "padding": [0, 3], "borderRadius": 2}},
+                                {"xAxis": tr_c["slots"][min(cur_snap["n_sl_tot"] - 1, cdi + 2)], "y": "75.2%"},
+                            ])
+                            dip_peak_heat.append([
+                                {"name": "利確帯", "xAxis": tr_c["slots"][max(0, cpi - 2)], "y": "73.5%", "itemStyle": {"color": "rgba(239,68,68,.55)"}, "label": {"show": True, "position": "top", "distance": 1, "color": "#fca5a5", "fontSize": 7.6, "backgroundColor": "rgba(5,8,17,.90)", "padding": [0, 3], "borderRadius": 2}},
+                                {"xAxis": tr_c["slots"][min(cur_snap["n_sl_tot"] - 1, cpi + 2)], "y": "75.2%"},
+                            ])
+
+                        hvol_heat = []
+                        for hz in tr_c.get("high_vol_zones", []):
+                            show_hz_lbl = bool(hz.get("show_label", hz.get("width_slots", 3) >= 3))
+                            hvol_heat.append([
+                                {"name": f"±{hz['avg_move_pct']:.1f}%", "xAxis": hz["start_slot"], "y": "73.5%", "itemStyle": {"color": "rgba(245,158,11,.38)"}, "label": {"show": show_hz_lbl, "position": "top", "distance": 1, "color": "#fbbf24", "fontSize": 7.4, "backgroundColor": "rgba(5,8,17,.88)", "padding": [0, 3], "borderRadius": 2}},
+                                {"xAxis": hz["end_slot"], "y": "75.2%"},
+                            ])
+
+                        pdh_ml_5m = _build_pdh_lines(cur_snap["ref_levels"], cp_c)
+                        round_ml_5m = [{"yAxis": cur_snap["round_level"], "lineStyle": {"color": "rgba(250,204,21,.45)", "type": "dotted", "width": 1.0}, "label": _hb(f"節目 {_fmt_cur(cur_snap['round_level'], is_jp)}", "#fde047")}] if cur_snap["round_level"] > 0 else []
+                        orb_ml_5m = []
+                        if tr_c["orb_high"] and tr_c["orb_low"]:
+                            orb_ml_5m.extend([{"yAxis": tr_c["orb_high"], "lineStyle": {"color": "rgba(56,189,248,.38)", "type": "dashed", "width": 1.0}, "label": _hb("ORB高", "#7dd3fc")}, {"yAxis": tr_c["orb_low"], "lineStyle": {"color": "rgba(244,63,94,.38)", "type": "dashed", "width": 1.0}, "label": _hb("ORB安", "#fda4af", "insideEndBottom")}])
+                            if cur_snap["exp_active"] and (orng := max(float(tr_c["orb_high"]) - float(tr_c["orb_low"]), 0.0)) > 0 and cp_c > 0:
+                                oext = round(float(tr_c["orb_low"]) + orng * 1.618, 2) if cur_snap["exp_dir"] == "UP" else round(max(float(tr_c["orb_high"]) - orng * 1.618, cp_c * 0.5), 2)
+                                if abs(oext - cp_c) / cp_c <= 0.14:
+                                    orb_ml_5m.append({"yAxis": oext, "lineStyle": {"color": "rgba(34,211,238,.55)" if cur_snap["exp_dir"] == "UP" else "rgba(251,113,133,.55)", "type": "dotted", "width": 1.1}, "label": _hb(f"ORB拡張1.618 {_fmt_cur(oext, is_jp)}", "#67e8f9" if cur_snap["exp_dir"] == "UP" else "#fda4af", "insideEndTop" if cur_snap["exp_dir"] == "UP" else "insideEndBottom")})
+
+                        lab_entry_ml_5m, lab_entry_ma_5m = [], []
+                        if cur_snap["fusion"].get("has_lab") and cp_c > 0:
+                            if abs(cur_snap["fusion"]["fusion_half_r_px"] - cp_c) / cp_c <= 0.12:
+                                lab_entry_ml_5m.append({"yAxis": cur_snap["fusion"]["fusion_half_r_px"], "lineStyle": {"color": "#facc15", "type": "dashed", "width": 1.1, "opacity": 0.65}, "label": _hb(f"+1.0R半分 {_fmt_cur(cur_snap['fusion']['fusion_half_r_px'], is_jp)}", "#fde047")})
+                            if cur_snap["fusion"]["entry_zone_hi"] > cur_snap["fusion"]["entry_zone_lo"] > 0 and abs(cur_snap["fusion"]["entry_zone_lo"] - cp_c) / cp_c <= 0.12:
+                                lab_entry_ma_5m.append([{"name": "統合Entry帯", "yAxis": cur_snap["fusion"]["entry_zone_lo"], "itemStyle": {"color": "rgba(16,185,129,.05)", "borderColor": "rgba(16,185,129,.28)", "borderWidth": 0.6}, "label": {"position": "insideMiddleTop", "color": "#6ee7b7", "fontSize": 7.8, "backgroundColor": "rgba(5,8,17,.88)", "padding": [1, 4], "borderRadius": 2}}, {"yAxis": cur_snap["fusion"]["entry_zone_hi"]}])
+
+                        lab_tpsl_ml_5m = []
                         lab_tpsl_hidden = False
-                        if active_lab and "LAB TP/SL" in opt_lines and cp_c > 0:
+                        if active_lab and cp_c > 0:
                             for lbl, ks, col, pos in (("TP", ("tp", "raw_tp"), "#10b981", "insideEndTop"), ("SL", ("sl", "raw_sl"), "#ef4444", "insideEndBottom")):
                                 v = float(active_lab.get(ks[0], active_lab.get(ks[1], 0.0)) or 0.0)
                                 if v > 0:
-                                    if abs(v - cp_c) / cp_c <= 0.12: ml_data.append({"yAxis": round(v, 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.1, "opacity": 0.68}, "label": _hb(f"{lbl} {_fmt_cur(v, is_jp)}", "#6ee7b7" if lbl == "TP" else "#fca5a5", pos)})
-                                    else: lab_tpsl_hidden = True
+                                    if abs(v - cp_c) / cp_c <= 0.12:
+                                        lab_tpsl_ml_5m.append({"yAxis": round(v, 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.1, "opacity": 0.68}, "label": _hb(f"{lbl} {_fmt_cur(v, is_jp)}", "#6ee7b7" if lbl == "TP" else "#fca5a5", pos)})
+                                    else:
+                                        lab_tpsl_hidden = True
                             d2a = active_lab.get("daily_2y") if isinstance(active_lab.get("daily_2y"), dict) else {}
                             m10a = active_lab.get("macro_10y") if isinstance(active_lab.get("macro_10y"), dict) else {}
                             for la, rp, ca in (("OB支持", active_lab.get("ob_support_px"), "#34d399"), ("HVN壁", d2a.get("hvn_wall_price"), "#c084fc"), ("10Y POC", m10a.get("poc_10y_price"), "#fbbf24")):
                                 try:
                                     if rp is not None and float(rp) > 0 and abs(float(rp) - cp_c) / cp_c <= 0.12:
-                                        ml_data.append({"yAxis": round(float(rp), 2), "lineStyle": {"color": ca, "type": "dotted", "width": 1.0, "opacity": 0.55}, "label": _hb(f"{la} {_fmt_cur(float(rp), is_jp)}", ca)})
-                                except Exception: pass
+                                        lab_tpsl_ml_5m.append({"yAxis": round(float(rp), 2), "lineStyle": {"color": ca, "type": "dotted", "width": 1.0, "opacity": 0.55}, "label": _hb(f"{la} {_fmt_cur(float(rp), is_jp)}", ca)})
+                                except Exception:
+                                    pass
 
-                        _append_now_and_pos_marklines(ml_data, cp_c)
+                        ovl_layers_5m = {
+                            "fan": {"series": fan_series, "markLines": [], "markAreas": [], "heatAreas": []},
+                            "lab_tpsl": {"series": [], "markLines": lab_tpsl_ml_5m, "markAreas": [], "heatAreas": []},
+                            "lab_entry": {"series": [], "markLines": lab_entry_ml_5m, "markAreas": lab_entry_ma_5m, "heatAreas": []},
+                            "top1": {"series": top1_series, "markLines": [], "markAreas": [], "heatAreas": []},
+                            "lvn": {"series": [], "markLines": [], "markAreas": lvn_ma, "heatAreas": []},
+                            "hvol": {"series": [], "markLines": [], "markAreas": [], "heatAreas": hvol_heat},
+                            "dip_peak": {"series": [], "markLines": [], "markAreas": dip_peak_ma, "heatAreas": dip_peak_heat},
+                            "pdh": {"series": [], "markLines": pdh_ml_5m, "markAreas": [], "heatAreas": []},
+                            "round": {"series": [], "markLines": round_ml_5m, "markAreas": [], "heatAreas": []},
+                            "spikes": {"series": spikes_series, "markLines": [], "markAreas": [], "heatAreas": []},
+                            "spaghetti": {"series": spag_series, "markLines": [], "markAreas": [], "heatAreas": []},
+                            "vwap_sd": {"series": vwap_sd_series, "markLines": [], "markAreas": [], "heatAreas": []},
+                            "orb": {"series": [], "markLines": orb_ml_5m, "markAreas": [], "heatAreas": []},
+                        }
 
-                        # 過去（実測）と未来（予測）の空間分離（現在時刻に極細ヘアライン）
-                        if tr_c["has_actual"] and 0 <= cur_snap["la_idx"] < cur_snap["n_sl_tot"] - 1:
-                            now_slot_str = tr_c["slots"][cur_snap["la_idx"]]
-                            ml_data.append({"xAxis": now_slot_str, "lineStyle": {"color": "rgba(56,189,248,0.32)", "type": "solid", "width": 1.0}, "label": {"show": False}})
+                        chips_5m = _build_chip_defs({
+                            "fan": bool(fan_series),
+                            "lab_tpsl": bool(lab_tpsl_ml_5m),
+                            "lab_entry": bool(lab_entry_ml_5m or lab_entry_ma_5m),
+                            "top1": bool(top1_series),
+                            "lvn": bool(lvn_ma),
+                            "hvol": bool(hvol_heat),
+                            "dip_peak": bool(dip_peak_ma or dip_peak_heat),
+                            "pdh": bool(pdh_ml_5m),
+                            "round": bool(round_ml_5m),
+                            "spikes": bool(spikes_series),
+                            "spaghetti": bool(spag_series),
+                            "vwap_sd": bool(vwap_sd_series),
+                            "orb": bool(orb_ml_5m),
+                        })
 
-                        cdi, cpi = (tr_c["live_dip_idx"], tr_c["live_peak_idx"]) if cur_snap["use_live_basis"] else (tr_c["locked_dip_idx"], tr_c["locked_peak_idx"])
-                        ml_cfg = {"symbol": ["none", "none"], "data": _declutter_marklines(ml_data, cp_c, 0.85, bool(cdi <= 6 or cpi <= 6))} if ml_data else {}
-                        full_mode_note = f"{mode_desc_full}{oa_cap}{' ※LAB TP/SLの一部は現在値±12%外のため非表示' if lab_tpsl_hidden else ''}"
+                        mark_host_5m = "ライブ修正" if (chart_mode in ("🔴 ライブ修正", "⚡ 両方重ね")) else (s_base_5m[0]["name"] if s_base_5m else "当日実測")
+                        ovl_cat_5m = {
+                            "cfg_sig": f"5m|{cfg_sig_str}",
+                            "curr_px": float(cp_c),
+                            "is_jp": bool(is_jp),
+                            "mark_host_series": mark_host_5m,
+                            "vol_host_series": "平均出来高",
+                            "dip_peak_slots": dip_peak_slots,
+                            "chips": chips_5m,
+                            "base": {"series": s_base_5m, "markLines": base_ml_5m, "markAreas": base_ma_5m},
+                            "layers": ovl_layers_5m,
+                        }
+
+                        full_mode_note = f"{mode_desc_full}{oa_cap}{' ※LAB TP/SLの一部は現在値±12%外のため非表示' if (lab_tpsl_hidden and 'LAB TP/SL' in opt_set) else ''}"
 
                         if chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね"):
                             if tr_c["verify"]["has_verify"]:
@@ -5540,148 +6117,12 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                             elif tr_c["has_actual"] and not tr_c["is_locked"]:
                                 st.markdown('<div class="dd-sync-warn"><b>本日は寄り前2時間以内の事前ロックがないため「朝ロック検証」対象外</b><br>リーク防止のため、寄り前2時間以内に保存された予測のみを答え合わせ対象としています（現在はライブ修正軌道を基準に表示中）。</div>', unsafe_allow_html=True)
 
-                        is_near_close = bool(tr_c["has_actual"] and cur_snap["la_idx"] >= 0 and (cur_snap["n_sl_tot"] - 1 - cur_snap["la_idx"]) < 6)
-                        skip_dip_peak_marks = bool(is_near_close and cur_snap["use_live_basis"])
-
-                        # 価格帯系markArea（極薄0.04〜0.06）＋ 未来領域シェード（全面縦塗りは廃止し下段ヒートバーへ分離）
-                        ma_data = []
-                        if tr_c["has_actual"] and 0 <= cur_snap["la_idx"] < cur_snap["n_sl_tot"] - 1:
-                            ma_data.append([
-                                {"xAxis": tr_c["slots"][cur_snap["la_idx"]], "itemStyle": {"color": "rgba(56,189,248,0.032)"}},
-                                {"xAxis": tr_c["slots"][-1]},
-                            ])
-                        if cur_snap["fusion"].get("has_lab") and "LAB×DD 統合エントリー帯/+1.0R" in opt_lines and cp_c > 0 and cur_snap["fusion"]["entry_zone_hi"] > cur_snap["fusion"]["entry_zone_lo"] > 0 and abs(cur_snap["fusion"]["entry_zone_lo"] - cp_c) / cp_c <= 0.12:
-                            ma_data.append([{"name": "統合Entry帯", "yAxis": cur_snap["fusion"]["entry_zone_lo"], "itemStyle": {"color": "rgba(16,185,129,.05)", "borderColor": "rgba(16,185,129,.28)", "borderWidth": 0.6}, "label": {"position": "insideMiddleTop", "color": "#6ee7b7", "fontSize": 7.8, "backgroundColor": "rgba(5,8,17,.88)", "padding": [1, 4], "borderRadius": 2}}, {"yAxis": cur_snap["fusion"]["entry_zone_hi"]}])
-                        if "流動性真空帯（LVN加速ゾーン）" in opt_lines and cur_snap["lvn_zones"]:
-                            for lz in cur_snap["lvn_zones"]:
-                                l_bg = "rgba(34,211,238,.045)" if lz.get("dir") == "UP" else "rgba(244,114,182,.045)"
-                                l_bd = "rgba(34,211,238,.25)" if lz.get("dir") == "UP" else "rgba(244,114,182,.25)"
-                                l_tc = "#67e8f9" if lz.get("dir") == "UP" else "#f9a8d4"
-                                ma_data.append([{"name": "LVN真空帯", "yAxis": lz["lo"], "itemStyle": {"color": l_bg, "borderColor": l_bd, "borderWidth": 0.5}, "label": {"position": "insideMiddleTop", "color": l_tc, "fontSize": 7.6, "backgroundColor": "rgba(5,8,17,.88)", "padding": [1, 3], "borderRadius": 2}}, {"yAxis": lz["hi"]}])
-                        if "押目・利確ゾーン" in opt_lines and cur_snap["vp"]["overhead_pct"] >= 25.0 and not cur_snap["exp_active"]:
-                            ma_data.append([{"name": "売り壁", "yAxis": round(cur_snap["vp"]["res_px"] * 0.996, 2), "itemStyle": {"color": "rgba(168,85,247,.055)", "borderColor": "rgba(168,85,247,.25)", "borderWidth": 0.5}, "label": {"position": "insideMiddleTop", "color": "#d8b4fe", "fontSize": 7.8, "backgroundColor": "rgba(5,8,17,.88)", "padding": [1, 3], "borderRadius": 2}}, {"yAxis": round(cur_snap["vp"]["res_px"] * 1.004, 2)}])
-                        ma_cfg = {"silent": True, "data": ma_data} if ma_data else {}
-
-                        # 下段グリッド（出来高エリア）上端に描画する「タイムライン・ヒートバー」用のmarkArea構築（文字被り防止）
-                        ma_heat_bottom = []
-                        occ_slots = set()
-                        if "押目・利確ゾーン" in opt_lines and not skip_dip_peak_marks:
-                            for idx_center in (cdi, cpi):
-                                for k_off in range(-4, 5):
-                                    s_i = idx_center + k_off
-                                    if 0 <= s_i < cur_snap["n_sl_tot"]:
-                                        occ_slots.add(tr_c["slots"][s_i])
-                            ma_heat_bottom.append([
-                                {"name": "押目帯", "xAxis": tr_c["slots"][max(0, cdi - 2)], "y": "73.5%", "itemStyle": {"color": "rgba(16,185,129,.55)"}, "label": {"show": True, "position": "top", "distance": 1, "color": "#6ee7b7", "fontSize": 7.6, "backgroundColor": "rgba(5,8,17,.90)", "padding": [0, 3], "borderRadius": 2}},
-                                {"xAxis": tr_c["slots"][min(cur_snap["n_sl_tot"] - 1, cdi + 2)], "y": "75.2%"},
-                            ])
-                            ma_heat_bottom.append([
-                                {"name": "利確帯", "xAxis": tr_c["slots"][max(0, cpi - 2)], "y": "73.5%", "itemStyle": {"color": "rgba(239,68,68,.55)"}, "label": {"show": True, "position": "top", "distance": 1, "color": "#fca5a5", "fontSize": 7.6, "backgroundColor": "rgba(5,8,17,.90)", "padding": [0, 3], "borderRadius": 2}},
-                                {"xAxis": tr_c["slots"][min(cur_snap["n_sl_tot"] - 1, cpi + 2)], "y": "75.2%"},
-                            ])
-                        if "高ボラ狩り場帯" in opt_lines:
-                            for hz in tr_c.get("high_vol_zones", []):
-                                overlaps_dp = (hz["start_slot"] in occ_slots) or (hz["end_slot"] in occ_slots)
-                                show_hz_lbl = bool(hz.get("show_label", hz.get("width_slots", 3) >= 3) and not overlaps_dp)
-                                ma_heat_bottom.append([
-                                    {"name": f"±{hz['avg_move_pct']:.1f}%", "xAxis": hz["start_slot"], "y": "73.5%", "itemStyle": {"color": "rgba(245,158,11,.38)"}, "label": {"show": show_hz_lbl, "position": "top", "distance": 1, "color": "#fbbf24", "fontSize": 7.4, "backgroundColor": "rgba(5,8,17,.88)", "padding": [0, 3], "borderRadius": 2}},
-                                    {"xAxis": hz["end_slot"], "y": "75.2%"},
-                                ])
-
-                        s_list, l_names = [], []
-                        show_locked_series = bool(chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね") and (tr_c.get("is_locked") or not tr_c.get("has_actual")))
-                        if "予測レンジ帯（ファン）" in opt_lines:
-                            ilv = chart_mode in ("🔴 ライブ修正", "⚡ 両方重ね") and tr_c["has_actual"]
-                            c15, cbd, c32, cbdi = (cur_snap["disp_live_p15"], cur_snap["disp_live_bdiff"], cur_snap["disp_live_p32"], cur_snap["disp_live_bdiff_in"]) if ilv else (cur_snap["disp_locked_p15"], cur_snap["disp_locked_bdiff"], cur_snap["disp_locked_p32"], cur_snap["disp_locked_bdiff_in"])
-                            s_list.extend([
-                                {"name": "outer_base", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": c15, "stack": "fan_out", "lineStyle": {"opacity": 0}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 1},
-                                {"name": "10-90%分位帯", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cbd, "stack": "fan_out", "lineStyle": {"opacity": 0}, "areaStyle": {"color": "rgba(99,102,241,.05)"}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 1},
-                                {"name": "inner_base", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": c32, "stack": "fan_in", "lineStyle": {"opacity": 0}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 2},
-                                {"name": "コア帯", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cbdi, "stack": "fan_in", "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"opacity": 0}, "areaStyle": {"color": "rgba(56,189,248,.11)"}, "smooth": 0.15, "showSymbol": False, "silent": True, "z": 2},
-                            ]); l_names.append("コア帯")
-                        if "類似日スパゲッティ軌道" in opt_lines:
-                            for ap in tr_c["knn_match"].get("analog_paths", []):
-                                sc_a = cur_snap["shock_mult"]
-                                d_a = [round(v * sc_a, 2) if v is not None else None for v in ap["data"]]
-                                s_list.append({"name": f"類似_{ap['date']}", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": d_a, "lineStyle": {"color": "#94a3b8", "width": 0.85, "opacity": 0.12}, "emphasis": {"lineStyle": {"width": 1.6, "opacity": 0.75}}, "smooth": 0.15, "showSymbol": False, "z": 2})
-                        if "類似実測波形（Top-1）" in opt_lines and isinstance(med_info, dict) and med_info.get("data"):
-                            sc_m = cur_snap["shock_mult"]
-                            d_m = [round(v * sc_m, 2) if v is not None else None for v in med_info["data"]]
-                            s_list.append({"name": "類似実測(Top-1)", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": d_m, "itemStyle": {"color": "#f59e0b"}, "lineStyle": {"color": "#f59e0b", "width": 1.15, "opacity": 0.48}, "emphasis": {"lineStyle": {"width": 2.0, "opacity": 1.0}}, "smooth": 0.12, "showSymbol": False, "z": 6}); l_names.append("類似実測(Top-1)")
-                        if "VWAP" in opt_lines and tr_c["has_actual"]:
-                            s_list.append({"name": "VWAP", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": tr_c["vwap"], "itemStyle": {"color": "#fbbf24"}, "lineStyle": {"color": "#fbbf24", "width": 1.15, "type": "dotted", "opacity": 0.55}, "emphasis": {"lineStyle": {"width": 2.0, "opacity": 1.0}}, "showSymbol": False, "z": 6}); l_names.append("VWAP")
-                        if "VWAP±σ" in opt_lines and tr_c["has_actual"]:
-                            s_list.extend([{"name": nm, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": tr_c[k], "lineStyle": {"color": c, "width": 0.85, "type": tp, "opacity": 0.45}, "emphasis": {"lineStyle": {"width": 1.5, "opacity": 0.95}}, "showSymbol": False, "z": 5} for nm, k, c, tp in (("VWAP+1σ", "vwap_p1", "rgba(251,191,36,.55)", "dashed"), ("VWAP-1σ", "vwap_m1", "rgba(251,191,36,.55)", "dashed"), ("VWAP+2σ", "vwap_p2", "rgba(239,68,68,.48)", "dotted"), ("VWAP-2σ", "vwap_m2", "rgba(16,185,129,.48)", "dotted"))])
-                        if show_locked_series:
-                            ib = chart_mode == "⚡ 両方重ね"
-                            is_anc_lk = bool(cur_snap["open_anchor_info"].get("applied") and tr_c.get("is_locked"))
-                            base_lk_name = "朝ロック(始値補正)" if is_anc_lk else "朝ロック"
-                            lkn, lkc, lks = ("朝ロック(無効化済)", "rgba(148,163,184,.28)", {"color": "rgba(148,163,184,.28)", "width": 1.0, "type": "dotted"}) if cur_snap["exp_active"] else (base_lk_name, "#c084fc" if ib else "#38bdf8", {"color": "#c084fc" if ib else "#38bdf8", "width": 1.2 if ib else 1.8, "type": "dashed" if ib else "solid", "opacity": 0.52 if ib else 0.90})
-                            s_list.append({"name": lkn, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cur_snap["disp_locked_p50"], "itemStyle": {"color": lkc}, "lineStyle": lks, "emphasis": {"lineStyle": {"width": 2.2, "opacity": 1.0}}, "smooth": 0.12, "showSymbol": False, "markLine": ml_cfg, "markArea": ma_cfg, "z": 8}); l_names.append(lkn)
-                        if chart_mode in ("🔴 ライブ修正", "⚡ 両方重ね"):
-                            attach_marks_to_live = bool(chart_mode == "🔴 ライブ修正" or not show_locked_series)
-                            s_list.append({"name": "ライブ修正", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": cur_snap["disp_live_p50"], "itemStyle": {"color": "#38bdf8"}, "lineStyle": {"color": "#38bdf8", "width": 2.0, "shadowBlur": 8, "shadowColor": "rgba(56,189,248,.42)"}, "smooth": 0.12, "showSymbol": False, "markLine": ml_cfg if attach_marks_to_live else {}, "markArea": ma_cfg if attach_marks_to_live else {}, "z": 10}); l_names.append("ライブ修正")
-                        if tr_c["has_actual"]:
-                            s_list.append({
-                                "name": "当日実測",
-                                "type": "line",
-                                "xAxisIndex": 0,
-                                "yAxisIndex": 0,
-                                "data": tr_c["actual"],
-                                "itemStyle": {"color": "#ffffff"},
-                                "lineStyle": {"color": "#ffffff", "width": 2.5, "shadowBlur": 8, "shadowColor": "rgba(255,255,255,.45)"},
-                                "areaStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "rgba(255,255,255,0.14)"}, {"offset": 1, "color": "rgba(255,255,255,0.0)"}]}},
-                                "smooth": False,
-                                "showSymbol": False,
-                                "z": 14,
-                            }); l_names.insert(0, "当日実測")
-
-                        s3w_c = cur_snap["short_3way"]
-                        show_3w = bool("場中30分・3分岐点線（スコア比%）" in opt_lines and s3w_c.get("active"))
-                        if show_3w:
-                            for nm, pk, col, ls_3w, el_3w, z_3w in zip(
-                                ("上昇分岐", "横ばい分岐", "下落分岐"),
-                                ("up_path", "flat_path", "down_path"),
-                                *zip(*[(c, ls, el, z) for _, c, ls, el, z in _build_3way_branch_styles(s3w_c["p_up"], s3w_c["p_flat"], s3w_c["p_down"])]),
-                            ):
-                                s_list.append({"name": nm, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": s3w_c[pk], "itemStyle": {"color": col}, "lineStyle": ls_3w, "smooth": 0.15, "showSymbol": False, "endLabel": el_3w, "z": z_3w})
-                        if "出来高急増（◆ 2.5x+）" in opt_lines and tr_c["vol_spikes"]:
-                            s_list.append({"name": "出来高急増", "type": "scatter", "xAxisIndex": 0, "yAxisIndex": 0, "symbol": "diamond", "symbolSize": 7, "data": [{"value": [sp["time"], sp["price"]], "itemStyle": {"color": "#10b981" if sp["dir"] > 0 else "#ef4444", "borderColor": "#ffffff", "borderWidth": 1}} for sp in tr_c["vol_spikes"]], "z": 12})
-
-                        # 重要点（NOWのみ波紋effectScatter、押目/高値/CVD乖離はクリーンな静止ピンscatterに分離）
-                        rpts_all = []
-                        if not skip_dip_peak_marks:
-                            rpts_all.extend([
-                                {"name": "押目", "value": [cur_snap["active_dip_time"], cur_snap["active_dip_px"]], "itemStyle": {"color": "#10b981", "borderColor": "#050811", "borderWidth": 1}},
-                                {"name": "高値", "value": [cur_snap["active_peak_time"], cur_snap["active_peak_px"]], "itemStyle": {"color": "#f43f5e", "borderColor": "#050811", "borderWidth": 1}},
-                            ])
-                        if tr_c["has_actual"] and cur_snap["la_idx"] >= 0:
-                            rpts_all.append({"name": "NOW", "value": [tr_c["slots"][cur_snap["la_idx"]], tr_c["actual"][cur_snap["la_idx"]]], "itemStyle": {"color": "#ffffff"}})
-                        if tr_c["cvd_div"].get("marker"):
-                            rpts_all.append({"name": tr_c["cvd_div"]["marker"]["name"], "value": [tr_c["cvd_div"]["marker"]["time"], tr_c["cvd_div"]["marker"]["price"]], "itemStyle": {"color": tr_c["cvd_div"]["marker"]["color"], "borderColor": "#050811", "borderWidth": 1}})
-
-                        decluttered_pts = _declutter_pulse_points(rpts_all, tr_c["slots"])
-                        now_pts = [pt for pt in decluttered_pts if str(pt.get("name", "")) == "NOW"]
-                        pin_pts = [pt for pt in decluttered_pts if str(pt.get("name", "")) != "NOW"]
-
-                        if pin_pts:
-                            s_list.append({"name": "重要ピン", "type": "scatter", "xAxisIndex": 0, "yAxisIndex": 0, "data": pin_pts, "symbolSize": 6, "label": {"show": True, "position": "top", "formatter": "{b}", "color": "#e2e8f0", "fontSize": 8.4, "fontWeight": "bold"}, "z": 14})
-                        s_list.append({"name": "重要点", "type": "effectScatter", "xAxisIndex": 0, "yAxisIndex": 0, "data": now_pts, "symbolSize": 8, "rippleEffect": {"brushType": "stroke", "scale": 2.8}, "label": {"show": True, "position": "top", "formatter": "{b}", "color": "#ffffff", "fontSize": 8.8, "fontWeight": "bold"}, "z": 15})
-
-                        s_list.append({"name": "平均出来高", "type": "line", "xAxisIndex": 1, "yAxisIndex": 1, "data": tr_c["vols"], "lineStyle": {"color": "rgba(148,163,184,.30)", "width": 1.0, "type": "dashed"}, "markArea": {"silent": True, "data": ma_heat_bottom} if ma_heat_bottom else {}, "showSymbol": False, "silent": True})
-                        if tr_c["has_actual"] and any(v is not None for v in tr_c["actual_vols"]):
-                            s_list.append({"name": "当日出来高", "type": "bar", "xAxisIndex": 1, "yAxisIndex": 1, "data": [{"value": 0, "itemStyle": {"color": "transparent"}} if vi is None else {"value": vi, "itemStyle": {"color": "rgba(16,185,129,.48)" if di > 0 else "rgba(239,68,68,.48)"}} for vi, di in zip(tr_c["actual_vols"], tr_c["actual_dirs"])], "barMaxWidth": 4})
-                            s_list.append({"name": "疑似CVD", "type": "line", "xAxisIndex": 1, "yAxisIndex": 2, "data": tr_c["cvd_arr"], "itemStyle": {"color": "#22d3ee"}, "lineStyle": {"color": "#22d3ee", "width": 1.5}, "areaStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "rgba(34,211,238,0.14)"}, {"offset": 1, "color": "rgba(34,211,238,0.0)"}]}}, "showSymbol": False, "markLine": {"symbol": ["none", "none"], "silent": True, "data": [{"yAxis": 0, "lineStyle": {"color": "rgba(148,163,184,.25)", "type": "dotted", "width": 1}, "label": {"show": False}}]}})
-                            l_names.append("疑似CVD")
-
-                        for _s in s_list:
-                            _s.setdefault("id", _s["name"])
-
                         rp5 = (60 if is_jp else 54) if show_3w else (52 if is_jp else 46)
                         _render_echarts(
-                            {"backgroundColor": "#050811", "legend": {"show": False, "data": l_names}, "axisPointer": {"link": [{"xAxisIndex": "all"}]}, "grid": [{"top": 12, "height": "65%", "left": 6, "right": rp5, "containLabel": False}, {"top": "77%", "height": "17%", "left": 6, "right": rp5, "containLabel": False}], "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1], "filterMode": "none"}], "xAxis": [{"type": "category", "gridIndex": 0, "boundaryGap": False, "data": tr_c["slots"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"show": False}}, {"type": "category", "gridIndex": 1, "boundaryGap": False, "data": tr_c["slots"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}], "yAxis": [{"type": "value", "gridIndex": 0, "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.04)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "gridIndex": 1, "show": False, "axisPointer": {"show": False}}, {"type": "value", "gridIndex": 1, "position": "right", "scale": True, "splitLine": {"show": False}, "axisLabel": {"color": "#22d3ee", "fontSize": 8}}], "series": s_list},
+                            {"backgroundColor": "#050811", "legend": {"show": False}, "axisPointer": {"link": [{"xAxisIndex": "all"}]}, "grid": [{"top": 12, "height": "65%", "left": 6, "right": rp5, "containLabel": False}, {"top": "77%", "height": "17%", "left": 6, "right": rp5, "containLabel": False}], "dataZoom": [{"type": "inside", "xAxisIndex": [0, 1], "filterMode": "none"}], "xAxis": [{"type": "category", "gridIndex": 0, "boundaryGap": False, "data": tr_c["slots"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"show": False}}, {"type": "category", "gridIndex": 1, "boundaryGap": False, "data": tr_c["slots"], "axisLine": {"lineStyle": {"color": "rgba(148,163,184,.16)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9, "interval": "auto", "hideOverlap": True}}], "yAxis": [{"type": "value", "gridIndex": 0, "position": "right", "scale": True, "splitLine": {"lineStyle": {"color": "rgba(255,255,255,.04)"}}, "axisLabel": {"color": "#94a3b8", "fontSize": 9}}, {"type": "value", "gridIndex": 1, "show": False, "axisPointer": {"show": False}}, {"type": "value", "gridIndex": 1, "position": "right", "scale": True, "splitLine": {"show": False}, "axisLabel": {"color": "#22d3ee", "fontSize": 8}}], "series": s_base_5m},
                             height=chart_h, use_hud_tooltip=True, is_jp=is_jp, enable_fullscreen=True, is_dual_grid=True, chart_key=f"dd_5m_{fc}",
                             finnhub_key=finnhub_k_now, live_symbol=ws_live_sym, is_1m_mode=False, pos_ctx=pos_state, alert_ctx=alert_payload,
+                            overlay_catalog=ovl_cat_5m,
                         )
 
                         _render_chart_footer_and_legend(
