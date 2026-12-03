@@ -1473,7 +1473,7 @@ def _render_echarts(
             return item;
           }});
           if (changed) {{
-            out.push({{ id: s.id || s.name, name: s.name, markLine: {{ data: nextMlData }} }});
+            out.push({{ id: s.id || s.name, name: s.name, type: s.type, markLine: {{ data: nextMlData }} }});
           }}
         }}
       }}
@@ -1587,7 +1587,15 @@ def _render_echarts(
         if (!chart) return;
         var curOpt = chart.getOption();
         if (!curOpt || !Array.isArray(curOpt.series)) return;
-        var patchSeries = [];
+
+        var patchMap = {{}};
+        function mergePatchObj(sObj, extra) {{
+          var key = String(sObj.id || sObj.name);
+          if (!patchMap[key]) {{
+            patchMap[key] = {{ id: key, name: sObj.name, type: sObj.type }};
+          }}
+          Object.assign(patchMap[key], extra);
+        }}
 
         for (var i = 0; i < curOpt.series.length; i++) {{
           var s = curOpt.series[i];
@@ -1596,7 +1604,7 @@ def _render_echarts(
           var hasElUpd = Object.prototype.hasOwnProperty.call(endLabelMap, sName);
           var hasLsUpd = Object.prototype.hasOwnProperty.call(lineStyleMap, sName);
           if (hasDataUpd || hasElUpd || hasLsUpd) {{
-            var obj = {{ id: s.id || sName, name: sName }};
+            var extraObj = {{}};
             if (hasDataUpd) {{
               var nextData = seriesMap[sName];
               if (HAS_WS_CONN && latestPx !== null && latestPx > 0 && Array.isArray(nextData)) {{
@@ -1623,16 +1631,16 @@ def _render_echarts(
                   }}
                 }}
               }}
-              obj.data = nextData;
+              extraObj.data = nextData;
             }}
             if (hasElUpd) {{
               var elSpec = endLabelMap[sName];
-              obj.endLabel = (typeof elSpec === 'object' && elSpec !== null) ? elSpec : {{ formatter: elSpec }};
+              extraObj.endLabel = (typeof elSpec === 'object' && elSpec !== null) ? elSpec : {{ formatter: elSpec }};
             }}
             if (hasLsUpd && typeof lineStyleMap[sName] === 'object') {{
-              obj.lineStyle = lineStyleMap[sName];
+              extraObj.lineStyle = lineStyleMap[sName];
             }}
-            patchSeries.push(obj);
+            mergePatchObj(s, extraObj);
           }}
         }}
 
@@ -1640,11 +1648,18 @@ def _render_echarts(
           var mlPatches = updateNowMarkLineInSeries(curOpt.series, pxNow);
           if (mlPatches && mlPatches.length > 0) {{
             for (var mIdx = 0; mIdx < mlPatches.length; mIdx++) {{
-              patchSeries.push(mlPatches[mIdx]);
+              var mp = mlPatches[mIdx];
+              var mpKey = String(mp.id || mp.name);
+              if (patchMap[mpKey]) {{
+                patchMap[mpKey].markLine = mp.markLine;
+              }} else {{
+                patchMap[mpKey] = mp;
+              }}
             }}
           }}
         }}
 
+        var patchSeries = Object.keys(patchMap).map(function(k) {{ return patchMap[k]; }});
         var optPatch = {{}};
         if (patchSeries.length > 0) optPatch.series = patchSeries;
         if (Array.isArray(p.x_times) && p.x_times.length > 0 && Array.isArray(curOpt.xAxis)) {{
@@ -1780,7 +1795,15 @@ def _render_echarts(
           }}
         }}
 
-        var updatedSeries = [];
+        var wsPatchMap = {{}};
+        function mergeWsPatch(sObj, extra) {{
+          var key = String(sObj.id || sObj.name);
+          if (!wsPatchMap[key]) {{
+            wsPatchMap[key] = {{ id: key, name: sObj.name, type: sObj.type }};
+          }}
+          Object.assign(wsPatchMap[key], extra);
+        }}
+
         for (var i = 0; i < curOpt.series.length; i++) {{
           var s = curOpt.series[i];
           if (!IS_1M_MODE && s.name === '当日実測' && Array.isArray(s.data)) {{
@@ -1793,7 +1816,7 @@ def _render_echarts(
             }}
             if (idx >= 0) {{
               s.data[idx] = pxRounded;
-              updatedSeries.push({{ id: s.id || '当日実測', name: '当日実測', data: s.data }});
+              mergeWsPatch(s, {{ data: s.data }});
             }}
           }} else if (!IS_1M_MODE && s.name === '重要点' && Array.isArray(s.data)) {{
             var changedPt = false;
@@ -1805,7 +1828,7 @@ def _render_echarts(
               }}
             }}
             if (changedPt) {{
-              updatedSeries.push({{ id: s.id || '重要点', name: '重要点', data: s.data }});
+              mergeWsPatch(s, {{ data: s.data }});
             }}
           }} else if (IS_1M_MODE && !skip1mBarOverwrite && s.name === '1分足' && Array.isArray(s.data)) {{
             var k = s.data.length - 11;
@@ -1816,7 +1839,7 @@ def _render_echarts(
               var curHi = Number(bar[3]);
               if (!isNaN(curLo)) bar[2] = Number(Math.min(curLo, pxRounded).toFixed(2));
               if (!isNaN(curHi)) bar[3] = Number(Math.max(curHi, pxRounded).toFixed(2));
-              updatedSeries.push({{ id: s.id || '1分足', name: '1分足', data: s.data }});
+              mergeWsPatch(s, {{ data: s.data }});
             }}
           }}
         }}
@@ -1824,10 +1847,17 @@ def _render_echarts(
         var mlWsPatches = updateNowMarkLineInSeries(curOpt.series, pxRounded);
         if (mlWsPatches && mlWsPatches.length > 0) {{
           for (var mw = 0; mw < mlWsPatches.length; mw++) {{
-            updatedSeries.push(mlWsPatches[mw]);
+            var mpw = mlWsPatches[mw];
+            var mpwKey = String(mpw.id || mpw.name);
+            if (wsPatchMap[mpwKey]) {{
+              wsPatchMap[mpwKey].markLine = mpw.markLine;
+            }} else {{
+              wsPatchMap[mpwKey] = mpw;
+            }}
           }}
         }}
 
+        var updatedSeries = Object.keys(wsPatchMap).map(function(k) {{ return wsPatchMap[k]; }});
         if (updatedSeries.length > 0) {{
           chart.setOption({{ series: updatedSeries }}, {{ notMerge: false, lazyUpdate: true }});
         }}
