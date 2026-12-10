@@ -1207,13 +1207,25 @@ def _dispatch_live_patch(chart_key: str, patch_payload: dict):
               if (!el) return;
               var spec = domUpd[elId];
               if (spec && typeof spec === 'object') {{
-                if (spec.text !== undefined) el.textContent = spec.text;
+                if (spec.text !== undefined) {{
+                  if (el.firstChild && el.firstChild.nodeType === 3) {{
+                    el.firstChild.nodeValue = String(spec.text);
+                  }}
+                }}
                 if (spec.color) el.style.color = spec.color;
                 if (spec.borderColor) el.style.borderLeftColor = spec.borderColor;
                 if (spec.width !== undefined) el.style.width = spec.width;
                 if (spec.display !== undefined) el.style.display = spec.display;
-                if (spec.html !== undefined) el.innerHTML = spec.html;
                 if (spec.className !== undefined) el.className = spec.className;
+                if (spec.href !== undefined) {{
+                  if (spec.href) {{
+                    el.setAttribute('href', spec.href);
+                    el.style.pointerEvents = 'auto';
+                  }} else {{
+                    el.removeAttribute('href');
+                    el.style.pointerEvents = 'none';
+                  }}
+                }}
               }}
             }});
           }}
@@ -5675,15 +5687,26 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                     cat_tick = cur_news_r.get("catalyst_alert") if isinstance(cur_news_r, dict) else None
                     if isinstance(cat_tick, dict) and cat_tick.get("active") and cat_tick.get("title"):
                         t_cls = "dd-breaking-ticker bull" if cat_tick.get("dir") == "POS" else "dd-breaking-ticker"
-                        t_tag = f"速報材料:{html.escape(str(cat_tick.get('kw') or '重要'))} [{cat_tick.get('age_min', 1)}分前]"
-                        t_body = html.escape(str(cat_tick.get("title")))
-                        st.markdown(f'<div id="dd-breaking-ticker" class="{t_cls}"><span style="font-weight:800;flex-shrink:0;">{t_tag}</span><span>{t_body}</span></div>', unsafe_allow_html=True)
+                        t_tag = f"速報材料:{cat_tick.get('kw') or '重要'} [{cat_tick.get('age_min', 1)}分前]"
+                        t_body = str(cat_tick.get("title"))
+                        t_href, t_disp = "", "flex"
                     elif isinstance(brk, dict) and brk.get("title"):
                         t_cls = "dd-breaking-ticker bull" if brk.get("sent") == "POS" else "dd-breaking-ticker"
                         t_tag = f"{'速報(買い)' if brk.get('sent')=='POS' else ('速報(売り)' if brk.get('sent')=='NEG' else '速報')} [{brk.get('age_min',1)}分前]"
-                        st.markdown(f'<div id="dd-breaking-ticker" class="{t_cls}"><span style="font-weight:800;flex-shrink:0;">{t_tag}</span><a href="{html.escape(brk.get("link") or "#")}" target="_blank" style="color:inherit;text-decoration:none;overflow:hidden;text-overflow:ellipsis;">{html.escape(brk["title"])} ({html.escape(brk.get("source") or "速報")})</a></div>', unsafe_allow_html=True)
+                        t_body = f"{brk['title']} ({brk.get('source') or '速報'})"
+                        t_href, t_disp = str(brk.get("link") or ""), "flex"
                     else:
-                        st.markdown('<div id="dd-breaking-ticker" class="dd-breaking-ticker" style="display:none;"></div>', unsafe_allow_html=True)
+                        t_cls, t_tag, t_body, t_href, t_disp = "dd-breaking-ticker", "\u00A0", "\u00A0", "", "none"
+
+                    href_attr = f' href="{html.escape(t_href)}"' if t_href else ""
+                    pe_style = "auto" if t_href else "none"
+                    st.markdown(
+                        f'<div id="dd-breaking-ticker" class="{t_cls}" style="display:{t_disp};">'
+                        f'<span id="dd-brk-tag" style="font-weight:800;flex-shrink:0;">{html.escape(t_tag)}</span>'
+                        f'<a id="dd-brk-link"{href_attr} target="_blank" style="color:inherit;text-decoration:none;overflow:hidden;text-overflow:ellipsis;pointer-events:{pe_style};">{html.escape(t_body)}</a>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
 
                     is_short = in_style in ("デイトレード", "スキャルピング")
                     line_opts = ["場中30分・3分岐点線（スコア比%）", "類似実測波形（Top-1）", "高ボラ狩り場帯", "流動性真空帯（LVN加速ゾーン）", "予測レンジ帯（ファン）", "類似日スパゲッティ軌道", "転換時間帯ガイド", "押目・利確ゾーン", "VWAP", "VWAP±σ", "前日/当日高安（PDH/PDL/HOD/LOD）", "心理的キリ番節目", "寄り30分高安（ORB）", "出来高急増（◆ 2.5x+）", "出来高"] + (["LAB×DD 統合エントリー帯/+1.0R", "LAB TP/SL"] if active_lab else [])
@@ -6384,20 +6407,15 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         brk_tick = news_r_now.get("breaking_news") if isinstance(news_r_now, dict) else None
         if isinstance(cat_tick, dict) and cat_tick.get("active") and cat_tick.get("title"):
             t_cls = "dd-breaking-ticker bull" if cat_tick.get("dir") == "POS" else "dd-breaking-ticker"
-            t_tag = f"速報材料:{html.escape(str(cat_tick.get('kw') or '重要'))} [{cat_tick.get('age_min', 1)}分前]"
-            dom_updates["dd-breaking-ticker"] = {
-                "display": "flex",
-                "className": t_cls,
-                "html": f'<span style="font-weight:800;flex-shrink:0;">{t_tag}</span><span>{html.escape(str(cat_tick.get("title")))}</span>',
-            }
+            dom_updates["dd-breaking-ticker"] = {"display": "flex", "className": t_cls}
+            dom_updates["dd-brk-tag"] = {"text": f"速報材料:{cat_tick.get('kw') or '重要'} [{cat_tick.get('age_min', 1)}分前]"}
+            dom_updates["dd-brk-link"] = {"text": str(cat_tick.get("title")), "href": ""}
         elif isinstance(brk_tick, dict) and brk_tick.get("title"):
             t_cls = "dd-breaking-ticker bull" if brk_tick.get("sent") == "POS" else "dd-breaking-ticker"
             t_tag = f"{'速報(買い)' if brk_tick.get('sent')=='POS' else ('速報(売り)' if brk_tick.get('sent')=='NEG' else '速報')} [{brk_tick.get('age_min',1)}分前]"
-            dom_updates["dd-breaking-ticker"] = {
-                "display": "flex",
-                "className": t_cls,
-                "html": f'<span style="font-weight:800;flex-shrink:0;">{t_tag}</span><a href="{html.escape(brk_tick.get("link") or "#")}" target="_blank" style="color:inherit;text-decoration:none;overflow:hidden;text-overflow:ellipsis;">{html.escape(brk_tick["title"])} ({html.escape(brk_tick.get("source") or "速報")})</a>',
-            }
+            dom_updates["dd-breaking-ticker"] = {"display": "flex", "className": t_cls}
+            dom_updates["dd-brk-tag"] = {"text": t_tag}
+            dom_updates["dd-brk-link"] = {"text": f"{brk_tick['title']} ({brk_tick.get('source') or '速報'})", "href": str(brk_tick.get("link") or "")}
         else:
             dom_updates["dd-breaking-ticker"] = {"display": "none"}
 
