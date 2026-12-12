@@ -575,7 +575,7 @@ def normalize_ohlcv_df(df_raw: pd.DataFrame, min_rows: int = 5):
     df["_trade_date"] = idx.strftime("%Y-%m-%d"); df["_bar_hm"] = idx.strftime("%H:%M")
     return df
 
-_DB_LOCK, _MEM_CACHE, _MEM_HASH_CACHE = threading.RLock(), {}, {}
+_DB_LOCK, _MEM_CACHE, _MEM_HASH_CACHE, _SB_WRITE_SEQ = threading.RLock(), {}, {}, {}
 _PREFETCH_DONE = False
 _CONN_LOCAL = threading.local()
 if "client_uuid" not in st.session_state: st.session_state["client_uuid"] = str(uuid.uuid4())
@@ -685,6 +685,12 @@ def db_prefetch_core_keys(force: bool = False):
 
 db_prefetch_core_keys()
 
+def _supabase_async_upsert_worker(key: str, val, seq: int):
+    with _DB_LOCK:
+        if _SB_WRITE_SEQ.get(key) != seq:
+            return
+    _supabase_rest_upsert(key, val)
+
 def db_get(key: str, default_val, deepcopy_result: bool = False):
     with _DB_LOCK:
         if key in _MEM_CACHE:
@@ -709,7 +715,9 @@ def db_get(key: str, default_val, deepcopy_result: bool = False):
                     _MEM_CACHE[key] = val
                     _MEM_HASH_CACHE[key] = hashlib.md5(str(row[0]).encode("utf-8")).hexdigest()
                     if _get_supabase_config()[0]:
-                        threading.Thread(target=_supabase_rest_upsert, args=(key, copy.deepcopy(val)), daemon=True).start()
+                        seq = _SB_WRITE_SEQ.get(key, 0) + 1
+                        _SB_WRITE_SEQ[key] = seq
+                        threading.Thread(target=_supabase_async_upsert_worker, args=(key, copy.deepcopy(val), seq), daemon=True).start()
                     return copy.deepcopy(val) if deepcopy_result else val
         except Exception as e: record_system_error(f"db_get:{key}", e)
         _MEM_CACHE[key] = copy.deepcopy(default_val)
@@ -737,7 +745,9 @@ def db_set(key: str, val):
         except Exception as e: record_system_error(f"db_set:{key}", e)
         try:
             if _get_supabase_config()[0]:
-                threading.Thread(target=_supabase_rest_upsert, args=(key, val_copy), daemon=True).start()
+                seq = _SB_WRITE_SEQ.get(key, 0) + 1
+                _SB_WRITE_SEQ[key] = seq
+                threading.Thread(target=_supabase_async_upsert_worker, args=(key, val_copy, seq), daemon=True).start()
         except Exception: pass
 
 def _derive_crypto_key(salt: bytes) -> bytes: return hashlib.pbkdf2_hmac("sha256", SECRET_KEY.encode(), salt, 60000, 32)
@@ -830,10 +840,7 @@ def save_llm_encrypted(model: str, api_key: str):
 def load_sec(): return db_get("sec", {"banned_fps": {}, "banned_emails": {}, "banned_pins": {}, "banned_names": [], "spoof_logs": [], "device_bio_map": {}}, deepcopy_result=True)
 def load_mail_db(): return db_get("mail", {"logs": [], "messages": []}, deepcopy_result=True)
 
-_PERSISTENT_MEMBER_SEEDS = (
-    {"email": "yamashishi007722@gmail.com", "name": "常", "dd_allowed": False},
-    {"email": "porukos8t8t@gmail.com", "name": "やましし", "dd_allowed": True},
-)
+_PERSISTENT_MEMBER_SEEDS = ()
 
 def load_mem():
     db = db_get("mem", {}, deepcopy_result=True)
@@ -962,18 +969,21 @@ def sync_lab_intel_to_shared(r: dict, council_turns: list = None, rel_news_list:
     return entry
 
 def sync_dd_intel_from_session(fc: str):
-    if not fc:
+    dd_latest = st.session_state.get("dd_latest_result")
+    raw_target = fc
+    if isinstance(dd_latest, dict) and dd_latest:
+        raw_target = str(dd_latest.get("full_code") or dd_latest.get("code") or fc).strip()
+    if not raw_target:
         return
-    fc_u = str(fc).strip().upper()
+    fc_u = str(raw_target).strip().upper()
+    if re.match(r"^[0-9]{3}[0-9A-Z]$", fc_u):
+        fc_u = f"{fc_u}.T"
     intel_map = load_shared_ticker_intel()
     prev = dict(intel_map.get(fc_u)) if isinstance(intel_map.get(fc_u), dict) else {}
-    dd_latest = st.session_state.get("dd_latest_result")
     dd_in_hub = prev.get("dd_result")
     updated_dd = None
     if isinstance(dd_latest, dict) and dd_latest:
-        d_code = str(dd_latest.get("full_code") or dd_latest.get("code") or fc_u).strip().upper()
-        if d_code in (fc_u, fc_u.replace(".T", "")):
-            updated_dd = dd_latest
+        updated_dd = dd_latest
     elif isinstance(dd_in_hub, dict) and dd_in_hub:
         updated_dd = dd_in_hub
     if updated_dd is not None:
@@ -1131,7 +1141,7 @@ def test_single_llm_api(mod: str, key: str) -> tuple:
                 st.session_state["last_working_gemini_auth"] = auth_label
                 return True, f"接続成功 [認識キー: {key_preview}] (稼働モデル: {m_test}{' (※' + mod + 'から自動フォールバック)' if m_test != mod else ''}{' / 認証方式: ' + auth_label if (use_bearer or use_query_key) else ''})\n応答: {txt.strip()[:40]}"
             except HttpResponseError as he:
-                model_errors.append(f"・{m_test} [{auth_label}]: HTTP {he.code} ({re.sub(r'\\s+', ' ', he.body)[:120] or he.reason})")
+                model_errors.append(f"・{m_test} [{auth_label}]: HTTP {he.code} ({re.sub(r'\s+', ' ', he.body)[:120] or he.reason})")
                 if he.code == 404: break
                 if he.code in (400, 401, 403): time.sleep(0.05); continue
                 break
@@ -1532,7 +1542,10 @@ def check_auth():
                 is_b, _ = check_and_log_ban_spoof(chk_em, (u_info or {}).get("name", ""), cfp, rhfp, hash_pin(chk_pin, chk_em) if chk_pin else "", "コード照会")
                 if is_b or (u_info and u_info.get("status") == "banned"): st.error("💀 このアカウントまたは端末は永久BANされています。")
                 elif not u_info: st.error("❌ 該当する申請データが見つかりません。")
-                elif u_info.get("pin_hash") and not verify_pin(u_info.get("pin_hash", ""), chk_pin, chk_em): st.error("🚫 暗証番号(PIN)が一致しません。")
+                elif not u_info.get("pin_hash"):
+                    st.error("🚫 このアカウントはPIN未設定のためコード照会できません。管理者にお問い合わせください。")
+                elif not verify_pin(u_info.get("pin_hash", ""), chk_pin, chk_em):
+                    st.error("🚫 暗証番号(PIN)が一致しません。")
                 elif u_info.get("status") == "approved":
                     if len(u_info.get("pin_hash", "")) < 24: u_info["pin_hash"] = hash_pin(chk_pin, chk_em); db[chk_em] = u_info; db_set("mem", db)
                     st.success(f"🎉 本人確認完了・承認済みです！専用アクセスコード: **`{u_info.get('passcode', gen_code(chk_em))}`**")
@@ -2267,7 +2280,9 @@ def discover_challenger_tickers(existing_codes_tuple: tuple) -> list:
                 scored_cands = []
                 for c, n, g, t in pool_candidates:
                     try:
-                        df_c = (raw_5d[c] if (len(cand_codes) > 1 and c in raw_5d) else raw_5d).dropna(subset=["Close", "Volume"])
+                        df_raw_c = _extract_ticker_df(raw_5d, c, len(cand_codes))
+                        if df_raw_c is None: continue
+                        df_c = df_raw_c.dropna(subset=["Close", "Volume"])
                         if len(df_c) >= 2:
                             cl, vo = df_c["Close"].values.astype(float), df_c["Volume"].values.astype(float)
                             rvol = float(vo[-1]) / max(float(np.mean(vo[:-1])) if len(vo) > 1 else float(vo[-1]), 1.0)
@@ -3468,12 +3483,14 @@ def fetch_earnings_days_left(full_code: str):
         future_days = []
         for d_item in dates_found:
             if d_item is None: continue
-            dt_obj = d_item.date() if hasattr(d_item, "date") else pd.to_datetime(str(d_item), errors="coerce").date()
-            if dt_obj is not None:
-                diff_d = (dt_obj - today_d).days
-                if 0 <= diff_d <= 7:
-                    bdays = int(np.busday_count(today_d.isoformat(), dt_obj.isoformat()))
-                    future_days.append(bdays)
+            ts = d_item if hasattr(d_item, "date") else pd.to_datetime(str(d_item), errors="coerce")
+            if ts is None or pd.isna(ts):
+                continue
+            dt_obj = ts.date()
+            diff_d = (dt_obj - today_d).days
+            if 0 <= diff_d <= 7:
+                bdays = int(np.busday_count(today_d.isoformat(), dt_obj.isoformat()))
+                future_days.append(bdays)
         return min(future_days) if future_days else None
     except Exception:
         return None
@@ -5636,7 +5653,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                             ret_pct, base_100_profit = realized_ret_rate * 100.0, (avg_entry_px * BASE_LOT) * realized_ret_rate
 
                         is_win_bool = True if result_category == "WIN" else (False if result_category == "LOSE" else None)
-                        stock_ledger["verified"][entry_d] = {"date": exit_date_act, "entry_date": entry_d, "entry_hm": entry_hm_act, "exit_date": entry_d, "hold_days": 1, "signal_date": prev_d, "plan_short": f"{sig_tactic}({sig_mode[:10]})", "entry_price": round(avg_entry_px, 4), "exit_price": round(exit_px, 4), "entry_str": fmt_px(avg_entry_px, is_jp, full_code) if result_category != "NOTRADE" else f"待機 {fmt_px(sig_plan_px, is_jp, full_code)}", "exit_str": fmt_px(exit_px, is_jp, full_code) if result_category != "NOTRADE" else "未約定", "outcome": outcome, "result_category": result_category, "is_win": is_win_bool, "return_pct": round(ret_pct, 2), "r_mult": round(float(r_multiple_final), 2), "base_100_profit": round(base_100_profit, 2)}
+                        stock_ledger["verified"][entry_d] = {"date": entry_d, "entry_date": entry_d, "entry_hm": entry_hm_act, "exit_date": entry_d, "hold_days": 1, "signal_date": prev_d, "plan_short": f"{sig_tactic}({sig_mode[:10]})", "entry_price": round(avg_entry_px, 4), "exit_price": round(exit_px, 4), "entry_str": fmt_px(avg_entry_px, is_jp, full_code) if result_category != "NOTRADE" else f"待機 {fmt_px(sig_plan_px, is_jp, full_code)}", "exit_str": fmt_px(exit_px, is_jp, full_code) if result_category != "NOTRADE" else "未約定", "outcome": outcome, "result_category": result_category, "is_win": is_win_bool, "return_pct": round(ret_pct, 2), "r_mult": round(float(r_multiple_final), 2), "base_100_profit": round(base_100_profit, 2)}
                     except Exception as e_day: record_system_error("forward_test_day_loop", e_day, f"Code: {full_code}, Date: {prev_d}"); continue
         except Exception as e: record_system_error("record_and_verify_daily_Forward_test", e, f"Code: {full_code}")
 
@@ -5963,6 +5980,7 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
         emp_implied_expect = float(np.clip(55.0 + ev_r * 32.0, 15.0, 96.0))
         expect_pct = round(float(np.clip((1.0 - bayes_w) * pre_bayes_expect + bayes_w * emp_implied_expect, 5.0, 98.5)), 1)
         calibrated_expect_pct = expect_pct
+        eff_news_delta_for_base = (abs(news_catalyst_adj) * 0.65 if (is_short_now and is_bearish_news) else (-news_catalyst_adj * 0.50 if is_short_now else news_catalyst_adj)) * (1.0 - bayes_w)
 
         edge = round((expect_pct - 50.0) / 10.0 + abs(ofi_z) * 0.5, 2)
         if strat.get("side") == "SHORT":
@@ -5972,7 +5990,7 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
 
         macro_10y_serializable = {k: v for k, v in macro_10y.items() if k != "df_weekly_clean"}
         daily_2y_serializable = {k: v for k, v in daily_2y.items() if k not in ("df_daily_clean", "daily_rs_alpha_map")}
-        return {"full_code": code, "code": code.replace(".T", ""), "name": name, "genre": genre, "theme": theme, "combat_tier": combat_prof["tier_class"], "combat_cost_pct": round(combat_prof["cost_rate"] * 100, 2), "exec_grade": exec_grade, "exec_score": exec_score, "exec_detail": exec_detail, "earnings_days_left": earnings_days_left, "news_catalyst_adj": round(news_catalyst_adj, 1), "news_catalyst_label": news_catalyst_label, "base_expect_no_news": round(float(np.clip(expect_pct - (abs(news_catalyst_adj) * 0.65 if (is_short_now and is_bearish_news) else (-news_catalyst_adj * 0.50 if is_short_now else news_catalyst_adj)), 5.0, 98.5)), 1), "base_buzz_hits": base_buzz_hits, "rs_alpha": rs_alpha, "intraday_rs_30m": intraday_rs_30m, "or15_low": or15_low_today, "or15_high": or15_high_today, "pdh": pdh_val, "pdl": pdl_val, "ob_support_px": ob_support_px, "ob_high_px": ob_high_px, "limit_up_px": limit_up_px, "limit_down_px": limit_down_px, "limit_up_tight": limit_up_tight, "vwap_p1": vwap_p1, "vwap_p2": vwap_p2, "vwap_m1": vwap_m1, "vwap_m2": vwap_m2, "vwap_over_2sigma": vwap_over_2sigma, "vwap_slope_up": vwap_slope_up, "last_bar_vol_spike": last_bar_vol_spike, "ev_r": ev_r, "calibrated_expect_pct": calibrated_expect_pct, "style_fit_bonus": round(style_fit_bonus, 1), "macro_10y": macro_10y_serializable, "daily_2y": daily_2y_serializable, "price": fmt_px(cv, is_jp, code), "raw_close": cv, "raw_tp": tpv, "raw_sl": slv, "raw_vwap": vwap_rounded, "tp_price": fmt_px(tpv, is_jp, code), "tp_pct": tp_pct_disp, "sl_price": fmt_px(slv, is_jp, code), "sl_pct": sl_pct_disp, "vwap_price": fmt_px(vwap_rounded, is_jp, code), "inst_score": int(np.clip(round((ms["ms_score"] + inst_flow_score) * 0.5), 10, 99)), "vpin": q_adv["vpin"], "ofi_z": round(ofi_z, 2), "yz_vol": q_adv["yz_vol"], "cvar95": q_adv["cvar95"], "eff_pct": q_adv["eff_pct"], "kelly_pct": kelly_pct, "bb_exp_ratio": q_adv["bb_exp_ratio"], "vol_spike_bull_pct": q_adv["vol_spike_bull_pct"], "upper_wick_pressure": u_wick_now, "lower_wick_support": l_wick_now, "bull_edge": bull_edge, "bear_edge": bear_edge, "q_score": qm["q_score"], "q_tunnel": qm["q_tunnel"], "q_coherence": qm["q_coherence"], "q_entropy": qm["q_entropy"], "q_state": qm["q_state"], "ms_score": ms["ms_score"], "hurst": ms["hurst"], "kyle_lambda": ms["kyle_lambda"], "kyle_stealth": ms["kyle_stealth"], "ms_regime": ms["ms_regime"], "expect_pct": round(expect_pct, 1), "surge_attention_score": q_adv["surge_attention_score"], "rvol": q_adv["rvol"], "news_hits": news_hits, "pts_est_price": fmt_px(pest, is_jp, code), "pts_gap_pct": pgap, "pts_label_title": pts_label_title, "diff": round(day_ret, 2), "prob": gu_prob_pct, "intraday_win_rate": intraday_bull_pct, "total_win_rate": round(tot_win, 1), "rsi": q_adv["rsi"], "payoff": q_adv["payoff"], "edge": edge, "ai_score": int(np.clip(round(expect_pct * 0.92 + 4), 10, 99)), "tier_num": t_num, "tier_label": t_lbl, "tier_color": t_col, "tier_bg": t_bg, "lot_info": lot_info, "strat": strat, "forward_test": forward_test}
+        return {"full_code": code, "code": code.replace(".T", ""), "name": name, "genre": genre, "theme": theme, "combat_tier": combat_prof["tier_class"], "combat_cost_pct": round(combat_prof["cost_rate"] * 100, 2), "exec_grade": exec_grade, "exec_score": exec_score, "exec_detail": exec_detail, "earnings_days_left": earnings_days_left, "news_catalyst_adj": round(news_catalyst_adj, 1), "news_catalyst_label": news_catalyst_label, "news_bayes_weight": round(float(1.0 - bayes_w), 4), "rel_news_title": rel_news_title, "prev_trend_weak": prev_trend_weak, "base_expect_no_news": round(float(np.clip(expect_pct - eff_news_delta_for_base, 5.0, 98.5)), 1), "base_buzz_hits": base_buzz_hits, "rs_alpha": rs_alpha, "intraday_rs_30m": intraday_rs_30m, "or15_low": or15_low_today, "or15_high": or15_high_today, "pdh": pdh_val, "pdl": pdl_val, "ob_support_px": ob_support_px, "ob_high_px": ob_high_px, "limit_up_px": limit_up_px, "limit_down_px": limit_down_px, "limit_up_tight": limit_up_tight, "vwap_p1": vwap_p1, "vwap_p2": vwap_p2, "vwap_m1": vwap_m1, "vwap_m2": vwap_m2, "vwap_over_2sigma": vwap_over_2sigma, "vwap_slope_up": vwap_slope_up, "last_bar_vol_spike": last_bar_vol_spike, "ev_r": ev_r, "calibrated_expect_pct": calibrated_expect_pct, "style_fit_bonus": round(style_fit_bonus, 1), "macro_10y": macro_10y_serializable, "daily_2y": daily_2y_serializable, "price": fmt_px(cv, is_jp, code), "raw_close": cv, "raw_tp": tpv, "raw_sl": slv, "raw_vwap": vwap_rounded, "tp_price": fmt_px(tpv, is_jp, code), "tp_pct": tp_pct_disp, "sl_price": fmt_px(slv, is_jp, code), "sl_pct": sl_pct_disp, "vwap_price": fmt_px(vwap_rounded, is_jp, code), "inst_score": int(np.clip(round((ms["ms_score"] + inst_flow_score) * 0.5), 10, 99)), "vpin": q_adv["vpin"], "ofi_z": round(ofi_z, 2), "yz_vol": q_adv["yz_vol"], "cvar95": q_adv["cvar95"], "eff_pct": q_adv["eff_pct"], "kelly_pct": kelly_pct, "bb_exp_ratio": q_adv["bb_exp_ratio"], "vol_spike_bull_pct": q_adv["vol_spike_bull_pct"], "upper_wick_pressure": u_wick_now, "lower_wick_support": l_wick_now, "bull_edge": bull_edge, "bear_edge": bear_edge, "q_score": qm["q_score"], "q_tunnel": qm["q_tunnel"], "q_coherence": qm["q_coherence"], "q_entropy": qm["q_entropy"], "q_state": qm["q_state"], "ms_score": ms["ms_score"], "hurst": ms["hurst"], "kyle_lambda": ms["kyle_lambda"], "kyle_stealth": ms["kyle_stealth"], "ms_regime": ms["ms_regime"], "expect_pct": round(expect_pct, 1), "surge_attention_score": q_adv["surge_attention_score"], "rvol": q_adv["rvol"], "news_hits": news_hits, "pts_est_price": fmt_px(pest, is_jp, code), "pts_gap_pct": pgap, "pts_label_title": pts_label_title, "diff": round(day_ret, 2), "prob": gu_prob_pct, "intraday_win_rate": intraday_bull_pct, "total_win_rate": round(tot_win, 1), "rsi": q_adv["rsi"], "payoff": q_adv["payoff"], "edge": edge, "ai_score": int(np.clip(round(expect_pct * 0.92 + 4), 10, 99)), "tier_num": t_num, "tier_label": t_lbl, "tier_color": t_col, "tier_bg": t_bg, "lot_info": lot_info, "strat": strat, "forward_test": forward_test}
     except Exception as e: record_system_error("analyze_df", e, f"Code: {code}"); return None
 # === PART 4/5 END ===
 # === PART 5/5 START ===
@@ -6107,6 +6125,7 @@ def _apply_news_overlay_fast(items: list, news_by_code: dict) -> list:
         is_short = (str((it.get("strat") or {}).get("side", "LONG")).upper() == "SHORT")
         base_exp = float(it.get("base_expect_no_news", it.get("expect_pct", 50.0)))
         base_buzz = int(it.get("base_buzz_hits", it.get("news_hits", 0)))
+        news_w = float(it.get("news_bayes_weight", 1.0))
 
         if rel_n:
             n_title = str(rel_n.get("title", ""))
@@ -6122,7 +6141,7 @@ def _apply_news_overlay_fast(items: list, news_by_code: dict) -> list:
                 cat_adj = min(6.5, 1.5 + max(0.0, imp_sc - 65.0) * 0.10 + (2.0 if is_brk_n else 0.0) + (1.0 if is_crs_n else 0.0))
                 cat_lbl = f"⚡ 好材料速報反応 (+{cat_adj:.1f}pt): {n_title[:28]}"
                 eff_delta = (-cat_adj * 0.50) if is_short else cat_adj
-            new_exp = round(float(np.clip(base_exp + eff_delta, 5.0, 98.5)), 1)
+            new_exp = round(float(np.clip(base_exp + eff_delta * news_w, 5.0, 98.5)), 1)
             it["news_catalyst_adj"] = round(cat_adj, 1)
             it["news_catalyst_label"] = cat_lbl
             it["news_hits"] = max(base_buzz, len(matched_news))
@@ -6300,8 +6319,8 @@ def _scale_stock_item_for_user(item: dict, style: str, total_cap: float, risk_pc
                 f"{r.get('sl_price', '-')}({sl_sign}{r.get('sl_pct', 0.0)}%)",
                 {"q_score": r.get("q_score", 50), "q_tunnel": r.get("q_tunnel", 50.0)},
                 {"ms_score": r.get("ms_score", 50), "hurst": r.get("hurst", 0.5), "kyle_stealth": r.get("kyle_stealth", 50.0)},
-                name=r.get("name", ""), theme=r.get("theme", ""), pgap=float(r.get("pts_gap_pct", 0.0)),
-                expect_pct=float(r.get("expect_pct", 50.0)), full_code=code, genre=r.get("genre", ""),
+                name=r.get("name", ""), theme=r.get("theme", ""), rel_news_title=str(r.get("rel_news_title", "")), pgap=float(r.get("pts_gap_pct", 0.0)),
+                expect_pct=float(r.get("expect_pct", 50.0)), prev_trend_weak=bool(r.get("prev_trend_weak", False)), full_code=code, genre=r.get("genre", ""),
                 upper_wick_pressure=float(r.get("upper_wick_pressure", 0.0)), lower_wick_support=float(r.get("lower_wick_support", 0.0)),
                 cv=cv, vwap_today=float(r.get("raw_vwap", cv)), rs_alpha=float(r.get("rs_alpha", 0.0)),
                 macro_10y=r.get("macro_10y", {}), daily_2y=r.get("daily_2y", {})
