@@ -363,7 +363,7 @@ UPCOMING_IPO_WATCHLIST = [
         "stage_label": "🟣 米国メガIPO監視候補（宇宙・衛星通信）",
         "name": "SpaceX / Starlink（スペースX・スターリンク）",
         "market": "米国NASDAQ / NYSE（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場実態検証中",
+        "listing_date_disp": "マルチソース上場検証中",
         "offer_info": "市場データ・SEC登録情報照合中",
         "bb_info": "SEC EDGAR / 市場取引ステータス照合中",
         "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス（観測）",
@@ -1362,6 +1362,9 @@ div[data-testid="stPills"] button, div[data-testid="stRadio"] label{
     padding:4px 9px!important;
     min-height:28px!important;
 }
+.cross-filter-strip{background:rgba(15,23,42,0.78);border:1px solid rgba(56,189,248,0.24);border-radius:8px;padding:6px 10px;margin:4px 0 8px 0;font-size:11px;}
+.cross-filter-count{font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#7dd3fc;font-weight:700;margin-top:2px;}
+.tab-guide-banner{background:rgba(14,165,233,0.12);border:1px solid rgba(56,189,248,0.34);border-left:3px solid #38bdf8;border-radius:7px;padding:6px 10px;margin:4px 0 8px 0;font-size:11px;color:#e0f2fe;line-height:1.55;}
 .brand-luxury{font-family:'Cinzel',serif!important;font-size:clamp(16px,4.2vw,23px)!important;font-weight:800!important;letter-spacing:clamp(1px,0.5vw,3px)!important;background:linear-gradient(90deg,#f8fafc 0%,#38bdf8 50%,#a855f7 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;line-height:1.25;white-space:nowrap!important;display:block;width:100%;}
 .glass-header{background:radial-gradient(circle at top right,rgba(168,85,247,0.14),transparent 60%),linear-gradient(145deg,#0f172a 0%,#070b14 100%);border:1px solid rgba(148,163,184,0.2);border-radius:12px;padding:10px 13px;margin-bottom:6px;box-shadow:0 8px 24px rgba(0,0,0,0.5);}
 .lab-thin-ribbon{display:flex!important;flex-wrap:nowrap!important;align-items:center!important;overflow-x:auto!important;-webkit-overflow-scrolling:touch!important;scrollbar-width:none!important;gap:6px!important;padding:3px 2px!important;margin-bottom:6px!important;white-space:nowrap!important;}
@@ -1511,7 +1514,7 @@ if "user_prefs_loaded" not in st.session_state or st.session_state.get("last_loa
     st.session_state["watchlist"] = user_saved_watchlist; st.session_state["user_prefs_loaded"] = True; st.session_state["last_loaded_user"] = cu_active
     st.session_state["_last_saved_prefs_hash"] = hashlib.md5(json.dumps({"user": cu_active, "prefs": user_saved_prefs}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
-defaults = {"active_debates": {}, "council_threads": {}, "council_meta": {}, "debate_round_seed": {}, "watchlist": user_saved_watchlist, "navigation_page": "TOP", "selected_news_item": None, "custom_search_code": "", "active_category": "🏆 総合TOP5", "last_cat": "🏆 総合TOP5", "nav_history": [], "scroll_top_trig": 0, "scroll_target_id": "", "focused_stock_item": None, "prev_focused_stock_item": None, "agent_roster": saved_agents, "stock_dialogue_signatures": {}, "news_ai_deep_cache": {}, "last_audit_similarity_penalty": 0, "last_working_gemini_model": "", "last_working_gemini_auth": "", "force_close_sidebar_trig": 0, "last_synced_style": "", "journal_audit_results": {}, "dd_lab_ctx": None, "shared_ticker_intel": db_get("shared_ticker_intel", {})}
+defaults = {"active_debates": {}, "council_threads": {}, "council_meta": {}, "debate_round_seed": {}, "watchlist": user_saved_watchlist, "navigation_page": "TOP", "selected_news_item": None, "custom_search_code": "", "active_parent_group": "🏆 ランキング", "active_category": "🏆 総合TOP5", "last_cat": "🏆 総合TOP5", "nav_history": [], "scroll_top_trig": 0, "scroll_target_id": "", "focused_stock_item": None, "prev_focused_stock_item": None, "agent_roster": saved_agents, "stock_dialogue_signatures": {}, "news_ai_deep_cache": {}, "last_audit_similarity_penalty": 0, "last_working_gemini_model": "", "last_working_gemini_auth": "", "force_close_sidebar_trig": 0, "last_synced_style": "", "journal_audit_results": {}, "dd_lab_ctx": None, "shared_ticker_intel": db_get("shared_ticker_intel", {})}
 for k, v in defaults.items():
     if k not in st.session_state: st.session_state[k] = v
 if not isinstance(st.session_state.get("shared_ticker_intel"), dict):
@@ -1524,6 +1527,7 @@ def _cb_reset_to_top():
     st.session_state["prev_focused_stock_item"] = None
     st.session_state["custom_search_code"] = ""
     st.session_state["selected_news_item"] = None
+    st.session_state["active_parent_group"] = "🏆 ランキング"
     st.session_state["active_category"] = "🏆 総合TOP5"
     st.session_state["last_cat"] = "🏆 総合TOP5"
     if "search_code_input" in st.session_state:
@@ -5590,7 +5594,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                             ret_pct, base_100_profit = realized_ret_rate * 100.0, (avg_entry_px * BASE_LOT) * realized_ret_rate
 
                         is_win_bool = True if result_category == "WIN" else (False if result_category == "LOSE" else None)
-                        stock_ledger["verified"][entry_d] = {"date": entry_d, "entry_date": entry_d, "entry_hm": entry_hm_act, "exit_date": entry_d, "hold_days": 1, "signal_date": prev_d, "plan_short": f"{sig_tactic}({sig_mode[:10]})", "entry_price": round(avg_entry_px, 4), "exit_price": round(exit_px, 4), "entry_str": fmt_px(avg_entry_px, is_jp, full_code) if result_category != "NOTRADE" else f"待機 {fmt_px(sig_plan_px, is_jp, full_code)}", "exit_str": fmt_px(exit_px, is_jp, full_code) if result_category != "NOTRADE" else "未約定", "outcome": outcome, "result_category": result_category, "is_win": is_win_bool, "return_pct": round(ret_pct, 2), "r_mult": round(float(r_multiple_final), 2), "base_100_profit": round(base_100_profit, 2)}
+                        stock_ledger["verified"][entry_d] = {"date": exit_date_act, "entry_date": entry_d, "entry_hm": entry_hm_act, "exit_date": entry_d, "hold_days": 1, "signal_date": prev_d, "plan_short": f"{sig_tactic}({sig_mode[:10]})", "entry_price": round(avg_entry_px, 4), "exit_price": round(exit_px, 4), "entry_str": fmt_px(avg_entry_px, is_jp, full_code) if result_category != "NOTRADE" else f"待機 {fmt_px(sig_plan_px, is_jp, full_code)}", "exit_str": fmt_px(exit_px, is_jp, full_code) if result_category != "NOTRADE" else "未約定", "outcome": outcome, "result_category": result_category, "is_win": is_win_bool, "return_pct": round(ret_pct, 2), "r_mult": round(float(r_multiple_final), 2), "base_100_profit": round(base_100_profit, 2)}
                     except Exception as e_day: record_system_error("forward_test_day_loop", e_day, f"Code: {full_code}, Date: {prev_d}"); continue
         except Exception as e: record_system_error("record_and_verify_daily_Forward_test", e, f"Code: {full_code}")
 
@@ -6798,11 +6802,113 @@ def _top5_eligibility_key(item: dict) -> tuple:
     exp_val = float(item.get("fusion_expect_pct", item.get("expect_pct", 0.0)))
     return (eligible, exp_val)
 
+def _is_large_non_spec_stock(x: dict) -> bool:
+    return (
+        x.get("genre") != "小型急騰・仕手・モメンタム"
+        and "Tier3" not in str(x.get("combat_tier", ""))
+        and x.get("full_code") not in SMALL_MOMENTUM_SPEC_CODES
+    )
+
+def _apply_cross_tab_filters(items: list, mkt_filter: str, excl_small: bool, grade_ab_only: bool, excl_earnings: bool) -> list:
+    out = []
+    for x in (items or []):
+        fc = str(x.get("full_code", ""))
+        if mkt_filter == "🇯🇵 日本株のみ" and ".T" not in fc:
+            continue
+        if mkt_filter == "🇺🇸 米国株のみ" and ".T" in fc:
+            continue
+        if excl_small and not _is_large_non_spec_stock(x):
+            continue
+        if grade_ab_only and int(x.get("exec_score", 0)) < 4:
+            continue
+        if excl_earnings:
+            ed = x.get("earnings_days_left")
+            if ed is not None and int(ed) <= 3:
+                continue
+        out.append(x)
+    return out
+
+def _render_strict_tab_with_fallback(
+    primary_items: list,
+    runner_up_items: list,
+    kp: str,
+    shared_intel_snapshot: dict,
+    news_by_code_snapshot: dict,
+    banner_html: str = ""
+):
+    if banner_html:
+        st.markdown(banner_html, unsafe_allow_html=True)
+    if primary_items:
+        for i, r in enumerate(primary_items[:5], 1):
+            render_card(r, rank=i, kp=kp, shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+        return
+    st.warning("現在、厳格条件をすべて満たす該当銘柄はありません（無理なエントリーは見送り推奨）。")
+    if runner_up_items:
+        st.markdown("##### ⚠️ 次点候補（一部条件未達・様子見参考）")
+        for i, r in enumerate(runner_up_items[:3], 1):
+            render_card(r, rank=i, kp=f"{kp}_sub", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+    else:
+        st.caption("※現在、次点候補に該当する銘柄もありません。")
+
 def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int, investment_style: str, shared_intel_snapshot: dict, news_by_code_snapshot: dict, cu: str):
-    cats = ["🏆 総合TOP5", "⚛️ ボラティリティ突破TOP10", "🏛️ 5分足需給ミクロTOP10", "🚨 重大ニュース＆連動株", "🎟️ 直近IPO・グロース実測分析", "🏦 BVC-VPIN・CLV資金フロー", "🔥 出来高サージ＆市場注目度", "📋 監視シート", "📓 トレード日誌＆AI監査"] + [f"📂 {g}" for g in DYNAMIC_GENRES]
+    parent_groups = ["🏆 ランキング", "📡 市況・IPO", "📂 セクター別", "📋 運用管理"]
+    group_children = {
+        "🏆 ランキング": [
+            "🏆 総合TOP5",
+            "🤖 自動売買推奨TOP5",
+            "🏛️ 大型限定TOP5",
+            "🔥 LAB×DD同期TOP5",
+            "📉 空売り厳選TOP5",
+            "🚀 青天井LVN TOP5",
+            "📈 検証エリートTOP5",
+            "⚛️ ボラティリティ突破TOP10",
+            "🏛️ 5分足需給ミクロTOP10",
+            "🏦 BVC-VPIN・CLV資金フロー",
+            "🔥 出来高サージ＆市場注目度",
+        ],
+        "📡 市況・IPO": [
+            "🚨 重大ニュース＆連動株",
+            "🎟️ 直近IPO・グロース実測分析",
+        ],
+        "📂 セクター別": [f"📂 {g}" for g in DYNAMIC_GENRES],
+        "📋 運用管理": [
+            "📋 監視シート",
+            "📓 トレード日誌＆AI監査",
+        ],
+    }
+
     st.markdown(f'<div class="compact-bar-label"><span>📂 QUANTITATIVE STRATEGY ({investment_style.split(" ")[1]})</span></div>', unsafe_allow_html=True)
+
+    cur_cat = st.session_state.get("active_category", "🏆 総合TOP5")
+    inferred_parent = next((pg for pg, ch_list in group_children.items() if cur_cat in ch_list), "🏆 ランキング")
+    if st.session_state.get("active_parent_group") not in parent_groups:
+        st.session_state["active_parent_group"] = inferred_parent
+    elif cur_cat not in group_children.get(st.session_state["active_parent_group"], []):
+        st.session_state["active_parent_group"] = inferred_parent
+
+    def _on_parent_change():
+        nw_pg = st.session_state.get("active_parent_selector")
+        if nw_pg and nw_pg in group_children:
+            st.session_state["active_parent_group"] = nw_pg
+            ch_opts = group_children[nw_pg]
+            if st.session_state.get("active_category") not in ch_opts:
+                old_c = st.session_state.get("last_cat")
+                if old_c:
+                    st.session_state["nav_history"].append(old_c)
+                st.session_state["active_category"] = ch_opts[0]
+                st.session_state["last_cat"] = ch_opts[0]
+
+    pg_idx = parent_groups.index(st.session_state["active_parent_group"])
+    if hasattr(st, "pills"):
+        st.pills("親グループ", parent_groups, default=parent_groups[pg_idx], selection_mode="single", label_visibility="collapsed", key="active_parent_selector", on_change=_on_parent_change)
+    else:
+        st.radio("親グループ", parent_groups, index=pg_idx, horizontal=True, label_visibility="collapsed", key="active_parent_selector", on_change=_on_parent_change)
+
+    active_pg = st.session_state["active_parent_group"]
+    cats = group_children[active_pg]
     if st.session_state.get("active_category") not in cats:
-        st.session_state["active_category"] = "🏆 総合TOP5"
+        st.session_state["active_category"] = cats[0]
+        st.session_state["last_cat"] = cats[0]
 
     def _on_cat_change():
         nw = st.session_state.get("active_category_selector")
@@ -6816,11 +6922,148 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
     else:
         st.radio("カテゴリ", cats, index=cat_idx, horizontal=True, label_visibility="collapsed", key="active_category_selector", on_change=_on_cat_change)
 
-    sel_cat, surv = st.session_state.get("active_category"), cut_stocks(sorted(all_res, key=_top5_eligibility_key, reverse=True), survival_cut_pct)
+    sel_cat = st.session_state.get("active_category")
+
+    mkt_filter = st.session_state.get("cross_mkt_filter", "🌐 全て")
+    excl_small = bool(st.session_state.get("cross_excl_small", False))
+    grade_ab_only = bool(st.session_state.get("cross_grade_ab", False))
+    excl_earnings = bool(st.session_state.get("cross_excl_earn", False))
+
+    if active_pg in ("🏆 ランキング", "📂 セクター別"):
+        st.markdown('<div class="cross-filter-strip">', unsafe_allow_html=True)
+        fc_mkt, fc_chk1, fc_chk2, fc_chk3 = st.columns([1.45, 1.05, 1.0, 1.1])
+        mkt_opts = ["🌐 全て", "🇯🇵 日本株のみ", "🇺🇸 米国株のみ"]
+        cur_mkt_idx = mkt_opts.index(mkt_filter) if mkt_filter in mkt_opts else 0
+        mkt_filter = fc_mkt.selectbox("市場", mkt_opts, index=cur_mkt_idx, label_visibility="collapsed", key="cross_mkt_filter")
+        excl_small = fc_chk1.checkbox("🚫 小型・仕手除外", value=excl_small, key="cross_excl_small")
+        grade_ab_only = fc_chk2.checkbox("🟢 Grade-A/B限定", value=grade_ab_only, key="cross_grade_ab")
+        excl_earnings = fc_chk3.checkbox("🚫 決算3日以内除外", value=excl_earnings, key="cross_excl_earn")
+
+        is_any_filter_on = (mkt_filter != "🌐 全て") or excl_small or grade_ab_only or excl_earnings
+        filtered_all_res = _apply_cross_tab_filters(all_res, mkt_filter, excl_small, grade_ab_only, excl_earnings)
+        if is_any_filter_on:
+            st.markdown(f'<div class="cross-filter-count">🔎 フィルタ適用中: {len(filtered_all_res)} / {len(all_res)}銘柄</div>', unsafe_allow_html=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+    else:
+        filtered_all_res = list(all_res)
+
+    surv = cut_stocks(sorted(filtered_all_res, key=_top5_eligibility_key, reverse=True), survival_cut_pct)
 
     if sel_cat == "🏆 総合TOP5":
         top5_sorted = sorted(surv, key=_top5_eligibility_key, reverse=True)[:5]
         for i, r in enumerate(top5_sorted, 1): render_card(r, rank=i, kp="top5", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+    elif sel_cat == "🤖 自動売買推奨TOP5":
+        def _auto_trade_sort_key(x: dict) -> tuple:
+            ft = x.get("forward_test") or {}
+            sync_flag = 1 if x.get("dd_sync_ok") is True else 0
+            score_val = (
+                float(ft.get("sqn", 0.0)) * 12.0
+                + min(float(ft.get("profit_factor", 0.0)), 5.0) * 8.0
+                + float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0))) * 0.5
+            )
+            return (sync_flag, score_val)
+
+        auto_strict = []
+        for x in filtered_all_res:
+            ft = x.get("forward_test") or {}
+            ed = x.get("earnings_days_left")
+            if (
+                int(x.get("exec_score", 0)) >= 4
+                and "Tier3" not in str(x.get("combat_tier", ""))
+                and x.get("full_code") not in SMALL_MOMENTUM_SPEC_CODES
+                and (ed is None or int(ed) > 3)
+                and not bool(x.get("vwap_over_2sigma", False))
+                and not bool(x.get("limit_up_tight", False))
+                and int(ft.get("total_days", 0)) >= 4
+                and float(ft.get("profit_factor", 0.0)) >= 1.3
+                and float(ft.get("sqn", 0.0)) >= 1.2
+                and float(ft.get("max_dd_pct", 99.0)) <= 5.0
+            ):
+                auto_strict.append(x)
+        auto_strict.sort(key=_auto_trade_sort_key, reverse=True)
+
+        auto_runner_up = []
+        if not auto_strict:
+            for x in filtered_all_res:
+                ft = x.get("forward_test") or {}
+                if (
+                    int(x.get("exec_score", 0)) >= 4
+                    and "Tier3" not in str(x.get("combat_tier", ""))
+                    and x.get("full_code") not in SMALL_MOMENTUM_SPEC_CODES
+                    and float(ft.get("profit_factor", 0.0)) >= 1.0
+                ):
+                    auto_runner_up.append(x)
+            auto_runner_up.sort(key=_auto_trade_sort_key, reverse=True)
+
+        banner = '<div class="tab-guide-banner">🤖 <b>機械執行向け安全フィルタ適用中</b>（Grade-A/B・Tier3除外・決算3日以内除外・過熱除外・PF≥1.3 / SQN≥1.2 / 最大DD≤5%）</div>'
+        _render_strict_tab_with_fallback(auto_strict, auto_runner_up, "autotop5", shared_intel_snapshot, news_by_code_snapshot, banner_html=banner)
+    elif sel_cat == "🏛️ 大型限定TOP5":
+        large_strict = [x for x in filtered_all_res if _is_large_non_spec_stock(x)]
+        large_strict.sort(key=_top5_eligibility_key, reverse=True)
+        large_runner_up = sorted(filtered_all_res, key=_top5_eligibility_key, reverse=True) if not large_strict else []
+        _render_strict_tab_with_fallback(large_strict, large_runner_up, "largetop5", shared_intel_snapshot, news_by_code_snapshot)
+    elif sel_cat == "🔥 LAB×DD同期TOP5":
+        dd_sync_strict = [
+            x for x in filtered_all_res
+            if bool(x.get("has_dd_intel", False)) and x.get("dd_sync_ok") is True
+        ]
+        dd_sync_strict.sort(key=lambda x: float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0))), reverse=True)
+        dd_sync_runner_up = []
+        if not dd_sync_strict:
+            dd_sync_runner_up = [x for x in filtered_all_res if bool(x.get("has_dd_intel", False))]
+            dd_sync_runner_up.sort(key=lambda x: float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0))), reverse=True)
+        _render_strict_tab_with_fallback(dd_sync_strict, dd_sync_runner_up, "ddsynctop5", shared_intel_snapshot, news_by_code_snapshot)
+    elif sel_cat == "📉 空売り厳選TOP5":
+        short_strict = [
+            x for x in filtered_all_res
+            if str((x.get("strat") or {}).get("side", "LONG")).upper() == "SHORT"
+            and int(x.get("exec_score", 0)) >= 4
+        ]
+        short_strict.sort(key=lambda x: float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0))), reverse=True)
+        short_runner_up = []
+        if not short_strict:
+            short_runner_up = [
+                x for x in filtered_all_res
+                if str((x.get("strat") or {}).get("side", "LONG")).upper() == "SHORT"
+            ]
+            short_runner_up.sort(key=lambda x: float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0))), reverse=True)
+        _render_strict_tab_with_fallback(short_strict, short_runner_up, "shorttop5", shared_intel_snapshot, news_by_code_snapshot)
+    elif sel_cat == "🚀 青天井LVN TOP5":
+        lvn_strict = [
+            x for x in filtered_all_res
+            if bool((x.get("daily_2y") or {}).get("is_lvn_breakout", False))
+            and float((x.get("daily_2y") or {}).get("hvn_wall_price", 0.0)) == 0.0
+            and float(x.get("intraday_rs_30m", 0.0)) > 0.0
+        ]
+        lvn_strict.sort(key=lambda x: (int(x.get("exec_score", 0)) >= 4, float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0)))), reverse=True)
+        lvn_runner_up = []
+        if not lvn_strict:
+            lvn_runner_up = [
+                x for x in filtered_all_res
+                if bool((x.get("daily_2y") or {}).get("is_lvn_breakout", False))
+                or float((x.get("daily_2y") or {}).get("pos_52w_pct", 0.0)) >= 92.0
+            ]
+            lvn_runner_up.sort(key=lambda x: (int(x.get("exec_score", 0)) >= 4, float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0)))), reverse=True)
+        _render_strict_tab_with_fallback(lvn_strict, lvn_runner_up, "lvntop5", shared_intel_snapshot, news_by_code_snapshot)
+    elif sel_cat == "📈 検証エリートTOP5":
+        elite_strict = []
+        for x in filtered_all_res:
+            ft = x.get("forward_test") or {}
+            if (
+                int(ft.get("total_days", 0)) >= 5
+                and float(ft.get("actual_win_rate", 0.0)) >= 55.0
+                and float(ft.get("profit_factor", 0.0)) >= 1.5
+            ):
+                elite_strict.append(x)
+        elite_strict.sort(key=lambda x: (float((x.get("forward_test") or {}).get("sqn", 0.0)), float((x.get("forward_test") or {}).get("profit_factor", 0.0))), reverse=True)
+        elite_runner_up = []
+        if not elite_strict:
+            for x in filtered_all_res:
+                ft = x.get("forward_test") or {}
+                if int(ft.get("total_days", 0)) >= 3 and float(ft.get("profit_factor", 0.0)) >= 1.2:
+                    elite_runner_up.append(x)
+            elite_runner_up.sort(key=lambda x: (float((x.get("forward_test") or {}).get("sqn", 0.0)), float((x.get("forward_test") or {}).get("profit_factor", 0.0))), reverse=True)
+        _render_strict_tab_with_fallback(elite_strict, elite_runner_up, "elitetop5", shared_intel_snapshot, news_by_code_snapshot)
     elif sel_cat == "⚛️ ボラティリティ突破TOP10":
         for i, r in enumerate(sorted(surv, key=lambda x: x["q_score"], reverse=True)[:10], 1): render_card(r, rank=i, kp="qtop", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
     elif sel_cat == "🏛️ 5分足需給ミクロTOP10":
@@ -7040,7 +7283,10 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
                         save_trade_journal(cu, j_entries)
                         st.rerun()
     elif sel_cat.startswith("📂 "):
-        for i, r in enumerate(cut_stocks(g_res.get(sel_cat.replace("📂 ", ""), []), survival_cut_pct), 1): render_card(r, rank=i, kp=f"g_{sel_cat}", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+        target_genre = sel_cat.replace("📂 ", "")
+        genre_items_filtered = _apply_cross_tab_filters(g_res.get(target_genre, []), mkt_filter, excl_small, grade_ab_only, excl_earnings)
+        for i, r in enumerate(cut_stocks(genre_items_filtered, survival_cut_pct), 1):
+            render_card(r, rank=i, kp=f"g_{sel_cat}", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
 
     if st.session_state.get("focused_stock_item") or st.session_state.get("custom_search_code") or st.session_state.get("navigation_page") != "TOP":
         _app_rerun()
