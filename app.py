@@ -363,7 +363,7 @@ UPCOMING_IPO_WATCHLIST = [
         "stage_label": "🟣 米国メガIPO監視候補（宇宙・衛星通信）",
         "name": "SpaceX / Starlink（スペースX・スターリンク）",
         "market": "米国NASDAQ / NYSE（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場検証中",
+        "listing_date_disp": "マルチソース上場実態検証中",
         "offer_info": "市場データ・SEC登録情報照合中",
         "bb_info": "SEC EDGAR / 市場取引ステータス照合中",
         "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス（観測）",
@@ -1362,8 +1362,62 @@ div[data-testid="stPills"] button, div[data-testid="stRadio"] label{
     padding:4px 9px!important;
     min-height:28px!important;
 }
-.cross-filter-strip{background:rgba(15,23,42,0.78);border:1px solid rgba(56,189,248,0.24);border-radius:8px;padding:6px 10px;margin:4px 0 8px 0;font-size:11px;}
-.cross-filter-count{font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#7dd3fc;font-weight:700;margin-top:2px;}
+div[data-testid="stElementContainer"]:has(div.cross-filter-marker),div.element-container:has(div.cross-filter-marker){display:none!important;height:0!important;margin:0!important;padding:0!important;}
+div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"]{
+    display:grid!important;
+    grid-template-columns:repeat(2,minmax(0,1fr))!important;
+    gap:6px 8px!important;
+    align-items:center!important;
+    background:rgba(15,23,42,0.82)!important;
+    border:1px solid rgba(56,189,248,0.26)!important;
+    border-radius:9px!important;
+    padding:7px 9px!important;
+    margin:4px 0 6px 0!important;
+    box-shadow:0 3px 12px rgba(0,0,0,0.35)!important;
+}
+@media (min-width:640px){
+    div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"]{
+        grid-template-columns:1.15fr 1fr 1fr 1.1fr!important;
+        gap:8px!important;
+    }
+}
+div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"] > div[data-testid="column"]{
+    width:100%!important;
+    min-width:0!important;
+    flex:unset!important;
+}
+div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"] [data-testid="stVerticalBlock"]{
+    gap:0!important;
+}
+div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"] div[data-baseweb="select"] > div{
+    min-height:30px!important;
+    height:30px!important;
+    font-size:11px!important;
+    background-color:rgba(2,6,23,0.88)!important;
+    border-color:rgba(56,189,248,0.38)!important;
+    border-radius:6px!important;
+}
+div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"] label[data-baseweb="checkbox"]{
+    background:rgba(2,6,23,0.72)!important;
+    border:1px solid rgba(148,163,184,0.24)!important;
+    border-radius:6px!important;
+    padding:4px 7px!important;
+    min-height:30px!important;
+    width:100%!important;
+    display:flex!important;
+    align-items:center!important;
+    margin:0!important;
+    box-sizing:border-box!important;
+}
+div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"] label[data-baseweb="checkbox"] p{
+    font-size:10.8px!important;
+    font-weight:700!important;
+    white-space:nowrap!important;
+    overflow:hidden!important;
+    text-overflow:ellipsis!important;
+    margin:0!important;
+}
+.cross-filter-count{font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#7dd3fc;font-weight:700;margin:0 0 6px 2px;}
 .tab-guide-banner{background:rgba(14,165,233,0.12);border:1px solid rgba(56,189,248,0.34);border-left:3px solid #38bdf8;border-radius:7px;padding:6px 10px;margin:4px 0 8px 0;font-size:11px;color:#e0f2fe;line-height:1.55;}
 .brand-luxury{font-family:'Cinzel',serif!important;font-size:clamp(16px,4.2vw,23px)!important;font-weight:800!important;letter-spacing:clamp(1px,0.5vw,3px)!important;background:linear-gradient(90deg,#f8fafc 0%,#38bdf8 50%,#a855f7 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;line-height:1.25;white-space:nowrap!important;display:block;width:100%;}
 .glass-header{background:radial-gradient(circle at top right,rgba(168,85,247,0.14),transparent 60%),linear-gradient(145deg,#0f172a 0%,#070b14 100%);border:1px solid rgba(148,163,184,0.2);border-radius:12px;padding:10px 13px;margin-bottom:6px;box-shadow:0 8px 24px rgba(0,0,0,0.5);}
@@ -6813,9 +6867,9 @@ def _apply_cross_tab_filters(items: list, mkt_filter: str, excl_small: bool, gra
     out = []
     for x in (items or []):
         fc = str(x.get("full_code", ""))
-        if mkt_filter == "🇯🇵 日本株のみ" and ".T" not in fc:
+        if mkt_filter in ("🇯🇵 日本株のみ", "🇯🇵 日本株") and ".T" not in fc:
             continue
-        if mkt_filter == "🇺🇸 米国株のみ" and ".T" in fc:
+        if mkt_filter in ("🇺🇸 米国株のみ", "🇺🇸 米国株") and ".T" in fc:
             continue
         if excl_small and not _is_large_non_spec_stock(x):
             continue
@@ -6930,20 +6984,19 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
     excl_earnings = bool(st.session_state.get("cross_excl_earn", False))
 
     if active_pg in ("🏆 ランキング", "📂 セクター別"):
-        st.markdown('<div class="cross-filter-strip">', unsafe_allow_html=True)
-        fc_mkt, fc_chk1, fc_chk2, fc_chk3 = st.columns([1.45, 1.05, 1.0, 1.1])
-        mkt_opts = ["🌐 全て", "🇯🇵 日本株のみ", "🇺🇸 米国株のみ"]
+        st.markdown('<div class="cross-filter-marker"></div>', unsafe_allow_html=True)
+        fc_mkt, fc_chk1, fc_chk2, fc_chk3 = st.columns([1.15, 1.0, 1.0, 1.1])
+        mkt_opts = ["🌐 全て", "🇯🇵 日本株", "🇺🇸 米国株"]
         cur_mkt_idx = mkt_opts.index(mkt_filter) if mkt_filter in mkt_opts else 0
         mkt_filter = fc_mkt.selectbox("市場", mkt_opts, index=cur_mkt_idx, label_visibility="collapsed", key="cross_mkt_filter")
-        excl_small = fc_chk1.checkbox("🚫 小型・仕手除外", value=excl_small, key="cross_excl_small")
-        grade_ab_only = fc_chk2.checkbox("🟢 Grade-A/B限定", value=grade_ab_only, key="cross_grade_ab")
-        excl_earnings = fc_chk3.checkbox("🚫 決算3日以内除外", value=excl_earnings, key="cross_excl_earn")
+        excl_small = fc_chk1.checkbox("🚫 小型除外", value=excl_small, key="cross_excl_small")
+        grade_ab_only = fc_chk2.checkbox("🟢 Grade-A/B", value=grade_ab_only, key="cross_grade_ab")
+        excl_earnings = fc_chk3.checkbox("🚫 決算3日除外", value=excl_earnings, key="cross_excl_earn")
 
         is_any_filter_on = (mkt_filter != "🌐 全て") or excl_small or grade_ab_only or excl_earnings
         filtered_all_res = _apply_cross_tab_filters(all_res, mkt_filter, excl_small, grade_ab_only, excl_earnings)
         if is_any_filter_on:
             st.markdown(f'<div class="cross-filter-count">🔎 フィルタ適用中: {len(filtered_all_res)} / {len(all_res)}銘柄</div>', unsafe_allow_html=True)
-        st.markdown('</div>', unsafe_allow_html=True)
     else:
         filtered_all_res = list(all_res)
 
