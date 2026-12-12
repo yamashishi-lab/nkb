@@ -1654,7 +1654,7 @@ def render_user_manual_page():
                 ("OR15（オープニングレンジ15分高値・安値）", "寄り付きから最初の15分間（5分足3本分）で形成された高値（OR15 High）と安値（OR15 Low）のレンジです。朝一番の迷いが凝縮された価格帯であり、OR15安値を維持したまま高値をブレイクすると強いトレンドが発生しやすくなります。", "【実戦の見方】OR15安値を明確に割り込んだ銘柄は、その日の買いシナリオを撤回します。"),
                 ("PDH（前日高値）・PDL（前日安値）＆ ストップ高上限", "PDHは前営業日の最高値、PDLは前営業日の最安値です。PDHを上抜けると前日の売り方の損切りを巻き込んで上昇が加速しやすく、逆にPDH付近で跳ね返されるとダブルトップになりやすい節目です。日本株は前日終値に基づく東証公式の値幅制限（ストップ高）も自動計算して目標上限をキャップします。", "【実戦の見方】PDHブレイク後のサポレジ転換（PDHが支持線に変わる動き）は絶好の順張りポイントです。"),
                 ("LVN（上値真空地帯）と HVN（直上しこり壁）", "過去1年間の価格帯別出来高（Volume Profile）を20段階に分解し、現在値の少し上（+1%〜+6%）に過去の売買が極端に少ない『真空地帯（LVN）』があれば抵抗なく急伸しやすく、逆に過去の出来高が極端に溜まった『しこり壁（HVN）』があれば戻り売りで上値を抑えられやすくなります。", "【実戦の見方】HVNしこり壁が直上にある場合、システムは自動的に利確目標(TP)を壁の少し手前に安全調整します。"),
-                ("機関オーダーブロック（OB支持帯）", "当日5分足の中で『平均出来高の2.2倍以上の大商い』かつ『陽線実体比率60%以上』を伴って急伸した起点バーの安値ゾーンです。大口機関投資家の買い注文が集中した痕跡であり、その後価格が押してきた際に強力な下値支持帯として機能します。", "【実戦の見方】チャート上の緑色のOB支持帯付近での下げ止まりは押し目買いの好機です。")
+                ("機関オーダーブロック（OB支持帯）", "当日5分足の中で『平均出来高の2.2倍以上の大商い』かつ『陽線実体比率60%以上』を伴って急伸した起点バーの安値ゾーンです。大口機関投資家の買い注文が集中した痕跡であり、その後価格が押してきた際に強力な下値支持帯として機能します。", "【実戦の目安】チャート上の緑色のOB支持帯付近での下げ止まりは押し目買いの好機です。")
             ]
         },
         {
@@ -4495,7 +4495,7 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
         f'</div>'
         f'{rr_track_html}'
         f'<div class="card-perf-strip">'
-        f'<span>📊 検証22D: 勝率 <b style="color:#fde047;">{ft.get("actual_win_rate",0.0):.1f}%</b> ({w_cnt}勝{l_cnt}敗)</span>'
+        f'<span>📊 検証{int(ft.get("verified_span_days", len(ft.get("history_rows", []))))}D: 勝率 <b style="color:#fde047;">{ft.get("actual_win_rate",0.0):.1f}%</b> ({w_cnt}勝{l_cnt}敗)</span>'
         f'<span>PF <b style="color:#38bdf8;">{pf_str}</b> ｜ SQN <b style="color:#c084fc;">{sqn_val:.2f}</b> ｜ 累計 <b style="color:{tot_p_col};">{tot_p_str}</b></span>'
         f'</div>'
         f'<details class="quant-detail-drawer"><summary>📂 3階層MTF・東証プロファイル・全クオンツ指標を展開</summary>'
@@ -5241,7 +5241,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
         existing_sl = ledger.get(ledger_key)
         stock_ledger = {"signals": dict(existing_sl.get("signals", {})), "verified": dict(existing_sl.get("verified", {})), "algo_ver": existing_sl.get("algo_ver", "")} if isinstance(existing_sl, dict) else {"signals": {}, "verified": {}, "algo_ver": ""}
 
-    ALGO_VERSION_TAG = "QWM30_NO_LEAK_CLEAN_AUDIT"
+    ALGO_VERSION_TAG = "QWM31_60D_CALIBRATED_AUDIT"
     if stock_ledger.get("algo_ver") != ALGO_VERSION_TAG:
         stock_ledger["verified"], stock_ledger["algo_ver"] = {}, ALGO_VERSION_TAG
 
@@ -5256,7 +5256,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                 if k_v in unconf_dates or v_rec.get("exit_date", k_v) in unconf_dates: del stock_ledger["verified"][k_v]
         stock_ledger["signals"][today_str] = {"date": today_str, "entry_type": entry_mode, "tactic_type": tactic_type, "plan_entry_price": round(plan_entry_price, 4), "tp_val": round(float(tpv), 4), "sl_val": round(float(slv), 4), "style": style}
         try:
-            start_i = max(25, len(d_dates) - 35)
+            start_i = max(25, len(d_dates) - 55)
             for idx_prev in range(start_i, len(d_dates) - 1):
                 prev_d, entry_d = d_dates[idx_prev], d_dates[idx_prev + 1]
                 if entry_d in stock_ledger["verified"] or entry_d in unconf_dates: continue
@@ -5384,7 +5384,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                 use_inst = ("core_inst" in active_set)
                 use_mom = ("core_mom" in active_set)
 
-                start_idx = max(0, len(unique_dates) - 35)
+                start_idx = max(0, len(unique_dates) - 55)
                 for idx_prev in range(start_idx, len(unique_dates) - 1):
                     try:
                         prev_d, entry_d = unique_dates[idx_prev], unique_dates[idx_prev + 1]
@@ -5476,7 +5476,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                             or15_v_arr = np.maximum(n_bv[:or15_bars], 1.0)
                             or15_vwap_val = float(np.sum(or15_typ * or15_v_arr) / np.sum(or15_v_arr))
                             or15_cum_vol = float(np.sum(n_bv[:or15_bars]))
-                            or15_vol_ratio_ok = (or15_cum_vol >= prev_or15_vol * 0.90) if prev_or15_vol > 0 else True
+                            or15_vol_ratio_ok = (or15_cum_vol >= prev_or15_vol * 0.70) if prev_or15_vol > 0 else True
                             if is_short_sig:
                                 or15_stage2_ok = bool((float(n_bc[or15_bars - 1]) <= or15_vwap_val * 1.002) and or15_vol_ratio_ok)
                             else:
@@ -5605,13 +5605,13 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                     elif is_late_session and bc >= avg_entry_px * (1.0 + trip_cost_cur + 0.0020): pending_exit_reason = "TIME"
                                     elif is_afternoon_protect and bc >= avg_entry_px * (1.0 + trip_cost_cur + 0.0015): pending_be_sl = max(pending_be_sl if pending_be_sl is not None else eff_sl, round_to_tse_tick(avg_entry_px * (1.0 + trip_cost_cur + 0.0005), full_code, "ceil"))
 
-                            if (not entered) and (not pending_entry_side) and (exec_score_p >= 4) and or15_stage2_ok and in_entry_window and (b_i >= 1) and (b_i + 1 < total_span_bars):
+                            if (not entered) and (not pending_entry_side) and (exec_score_p >= 3) and or15_stage2_ok and in_entry_window and (b_i >= 1) and (b_i + 1 < total_span_bars):
                                 prev_close_bar, prev_high_bar = float(n_bc[b_i - 1]), float(n_bh[b_i - 1])
                                 rec_lows, rec_highs = n_bl[max(0, b_i - 4):b_i + 1], n_bh[max(0, b_i - 4):b_i + 1]
                                 vw_win = vwap_hist_list[max(0, len(vwap_hist_list) - 6):]
                                 vwap_slope_val = float(np.polyfit(np.arange(len(vw_win)), vw_win, 1)[0]) if len(vw_win) >= 3 else 0.0
                                 recent_5_vol_avg = float(np.mean(n_bv[max(0, b_i - 5):b_i])) if b_i >= 1 else bv
-                                break_vol_ok = bool(bv >= recent_5_vol_avg * 1.20)
+                                break_vol_ok = bool(bv >= recent_5_vol_avg * 1.05)
                                 if is_short_sig:
                                     if (vwap_slope_val <= 0.0) and break_vol_ok and (((bc <= curr_vwap * 1.001 or bc <= ema5) and bc <= bo) or (b_i >= 2 and bl <= or15_low and bc < prev_close_bar)):
                                         pending_entry_side, pending_entry_lows, pending_entry_highs = "SHORT", rec_lows, rec_highs
@@ -5619,7 +5619,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                     or15_low_held = bool(bc >= or15_low)
                                     vwap_held = bool(bc >= curr_vwap * 0.998)
                                     bull_break_prev_high = bool((bc > bo) and (bc > prev_high_bar))
-                                    not_overheated_vwap = bool(((bc - curr_vwap) / max(curr_vwap, 1e-4) <= 0.015) and ((bc - curr_vwap) <= 0.45 * p_atr) and (curr_vwap_std <= 0 or bc <= curr_vwap_p2))
+                                    not_overheated_vwap = bool(((bc - curr_vwap) / max(curr_vwap, 1e-4) <= 0.022) and ((bc - curr_vwap) <= 0.65 * p_atr) and (curr_vwap_std <= 0 or bc <= curr_vwap_p2))
                                     high_gap_ok = True if open_gap_pct <= 1.8 else bool((bl >= float(n_bl[b_i - 1]) * 0.999) and ((bh - bc) <= (bc - bo) * 0.6))
                                     if (vwap_slope_val >= 0.0) and break_vol_ok and or15_low_held and vwap_held and bull_break_prev_high and not_overheated_vwap and high_gap_ok:
                                         near_vwap_or_ema = bool((bl <= curr_vwap * 1.006) or (bl <= ema5 * 1.006) or (bc <= curr_vwap * 1.006) or (bc <= ema5 * 1.006))
@@ -5636,7 +5636,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                                 pending_entry_side, pending_entry_lows, pending_entry_highs = "LONG", rec_lows, rec_highs
 
                         if not entered:
-                            if exec_score_p < 4:
+                            if exec_score_p < 3:
                                 no_trade_reason = "⚪ 執行ゲートGrade-C・見送り (NO TRADE)"
                             elif not or15_stage2_ok:
                                 no_trade_reason = "⚪ 第2段階OR15初動確認未達・見送り (NO TRADE)"
@@ -5658,7 +5658,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
         except Exception as e: record_system_error("record_and_verify_daily_Forward_test", e, f"Code: {full_code}")
 
     confirmed_items = [v for k, v in stock_ledger["verified"].items() if k not in unconf_dates and v.get("exit_date", k) not in unconf_dates]
-    raw_verified_22 = sorted(confirmed_items, key=lambda x: x.get("entry_date", x.get("date", "")), reverse=True)[:22]
+    raw_verified_22 = sorted(confirmed_items, key=lambda x: x.get("entry_date", x.get("date", "")), reverse=True)[:45]
     for k_name in ("verified", "signals"):
         if len(stock_ledger[k_name]) > 80:
             keep = sorted(stock_ledger[k_name].keys(), reverse=True)[:80]; stock_ledger[k_name] = {k: stock_ledger[k_name][k] for k in keep}
@@ -6889,6 +6889,103 @@ def _apply_cross_tab_filters(items: list, mkt_filter: str, excl_small: bool, gra
         out.append(x)
     return out
 
+def _render_ranking_debug_expander(items: list, tab_mode: str):
+    if not items:
+        return
+    diag_rows = []
+    for x in items:
+        ft = x.get("forward_test") or {}
+        t_days = int(ft.get("total_days", 0))
+        nt_days = int(ft.get("notrade_count", 0))
+        wr_v = float(ft.get("actual_win_rate", 0.0))
+        pf_v = float(ft.get("profit_factor", 0.0))
+        sqn_v = float(ft.get("sqn", 0.0))
+        dd_v = float(ft.get("max_dd_pct", 0.0))
+        es_v = int(x.get("exec_score", 0))
+        ed = x.get("earnings_days_left")
+
+        reasons = []
+        if tab_mode == "auto":
+            if es_v < 4:
+                reasons.append("執行スコア不足(<4)")
+            if "Tier3" in str(x.get("combat_tier", "")) or x.get("full_code") in SMALL_MOMENTUM_SPEC_CODES:
+                reasons.append("小型/Tier3除外")
+            if ed is not None and int(ed) <= 3:
+                reasons.append("決算3日以内")
+            if bool(x.get("vwap_over_2sigma", False)):
+                reasons.append("VWAP+2σ過熱")
+            if bool(x.get("limit_up_tight", False)):
+                reasons.append("S高接近")
+            if t_days < 2:
+                reasons.append("約定不足(<2回)")
+            if pf_v < 1.2:
+                reasons.append("PF不足(<1.2)")
+            if sqn_v < 0.8:
+                reasons.append("SQN不足(<0.8)")
+            if dd_v > 8.0:
+                reasons.append("最大DD超過(>8%)")
+        elif tab_mode == "elite":
+            if t_days < 3:
+                reasons.append("約定不足(<3回)")
+            if wr_v < 50.0:
+                reasons.append("勝率不足(<50%)")
+            if pf_v < 1.3:
+                reasons.append("PF不足(<1.3)")
+        elif tab_mode == "ddsync":
+            if not bool(x.get("has_dd_intel", False)):
+                reasons.append("DD未実行")
+            if x.get("dd_sync_ok") is not True:
+                reasons.append("LAB×DD方向乖離")
+        elif tab_mode == "short":
+            if str((x.get("strat") or {}).get("side", "LONG")).upper() != "SHORT":
+                reasons.append("LONG判定(空売り対象外)")
+            if es_v < 4:
+                reasons.append("執行スコア不足(<4)")
+        elif tab_mode == "lvn":
+            d2y_x = x.get("daily_2y") or {}
+            if not bool(d2y_x.get("is_lvn_breakout", False)):
+                reasons.append("LVN非該当")
+            if float(d2y_x.get("hvn_wall_price", 0.0)) != 0.0:
+                reasons.append("直上HVN壁あり")
+            if float(x.get("intraday_rs_30m", 0.0)) <= 0.0:
+                reasons.append("30mRSマイナス")
+
+        is_pass = (len(reasons) == 0)
+        exp_val = float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0)))
+        diag_rows.append({
+            "is_pass": is_pass,
+            "reason_cnt": len(reasons),
+            "exp_val": exp_val,
+            "label": f"{x.get('name', '')} [{x.get('code', '')}]",
+            "es_v": es_v,
+            "td_nt": f"{t_days}/{nt_days}",
+            "wr_s": f"{wr_v:.1f}%",
+            "pf_s": f"{pf_v:.2f}" if pf_v < 99.0 else "∞",
+            "sqn_s": f"{sqn_v:.2f}",
+            "dd_s": f"{dd_v:.1f}%",
+            "verdict_html": "<span style='color:#10b981;font-weight:800;'>✅ 厳格合格</span>" if is_pass else f"<span style='color:#fca5a5;'>{html.escape(' / '.join(reasons))}</span>"
+        })
+
+    diag_rows.sort(key=lambda r_d: (0 if r_d["is_pass"] else 1, r_d["reason_cnt"], -r_d["exp_val"]))
+    trs_html = "".join([
+        f"<tr><td><b>{html.escape(d_r['label'])}</b></td>"
+        f"<td style='font-family:monospace;'>{d_r['es_v']}</td>"
+        f"<td style='font-family:monospace;'>{html.escape(d_r['td_nt'])}</td>"
+        f"<td style='font-family:monospace;'>{html.escape(d_r['wr_s'])}</td>"
+        f"<td style='font-family:monospace;'>{html.escape(d_r['pf_s'])}</td>"
+        f"<td style='font-family:monospace;'>{html.escape(d_r['sqn_s'])}</td>"
+        f"<td style='font-family:monospace;'>{html.escape(d_r['dd_s'])}</td>"
+        f"<td>{d_r['verdict_html']}</td></tr>"
+        for d_r in diag_rows[:30]
+    ])
+    with st.expander("🔍 抽出条件デバッグ診断（各銘柄の通過・除外理由を確認）", expanded=False):
+        st.markdown(
+            f'<div class="admin-table-container" style="margin-top:4px;"><table class="admin-table">'
+            f'<thead><tr><th>銘柄</th><th>執行スコア</th><th>約定/見送</th><th>勝率</th><th>PF</th><th>SQN</th><th>最大DD</th><th>判定 / 除外理由</th></tr></thead>'
+            f'<tbody>{trs_html}</tbody></table></div>',
+            unsafe_allow_html=True
+        )
+
 def _render_strict_tab_with_fallback(
     primary_items: list,
     runner_up_items: list,
@@ -7060,10 +7157,10 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
                 and (ed is None or int(ed) > 3)
                 and not bool(x.get("vwap_over_2sigma", False))
                 and not bool(x.get("limit_up_tight", False))
-                and int(ft.get("total_days", 0)) >= 4
-                and float(ft.get("profit_factor", 0.0)) >= 1.3
-                and float(ft.get("sqn", 0.0)) >= 1.2
-                and float(ft.get("max_dd_pct", 99.0)) <= 5.0
+                and int(ft.get("total_days", 0)) >= 2
+                and float(ft.get("profit_factor", 0.0)) >= 1.2
+                and float(ft.get("sqn", 0.0)) >= 0.8
+                and float(ft.get("max_dd_pct", 99.0)) <= 8.0
             ):
                 auto_strict.append(x)
         auto_strict.sort(key=_auto_trade_sort_key, reverse=True)
@@ -7073,16 +7170,18 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
             for x in filtered_all_res:
                 ft = x.get("forward_test") or {}
                 if (
-                    int(x.get("exec_score", 0)) >= 4
+                    int(x.get("exec_score", 0)) >= 3
                     and "Tier3" not in str(x.get("combat_tier", ""))
                     and x.get("full_code") not in SMALL_MOMENTUM_SPEC_CODES
+                    and int(ft.get("total_days", 0)) >= 1
                     and float(ft.get("profit_factor", 0.0)) >= 1.0
                 ):
                     auto_runner_up.append(x)
             auto_runner_up.sort(key=_auto_trade_sort_key, reverse=True)
 
-        banner = '<div class="tab-guide-banner">🤖 <b>機械執行向け安全フィルタ適用中</b>（Grade-A/B・Tier3除外・決算3日以内除外・過熱除外・PF≥1.3 / SQN≥1.2 / 最大DD≤5%）</div>'
+        banner = '<div class="tab-guide-banner">🤖 <b>機械執行向け安全フィルタ適用中</b>（Grade-A/B・Tier3除外・決算3日以内除外・過熱除外・約定≥2回 / PF≥1.2 / SQN≥0.8 / 最大DD≤8%）</div>'
         _render_strict_tab_with_fallback(auto_strict, auto_runner_up, "autotop5", shared_intel_snapshot, news_by_code_snapshot, banner_html=banner)
+        _render_ranking_debug_expander(filtered_all_res, "auto")
     elif sel_cat == "🏛️ 大型限定TOP5":
         large_strict = [x for x in filtered_all_res if _is_large_non_spec_stock(x)]
         large_strict.sort(key=_top5_eligibility_key, reverse=True)
@@ -7099,6 +7198,7 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
             dd_sync_runner_up = [x for x in filtered_all_res if bool(x.get("has_dd_intel", False))]
             dd_sync_runner_up.sort(key=lambda x: float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0))), reverse=True)
         _render_strict_tab_with_fallback(dd_sync_strict, dd_sync_runner_up, "ddsynctop5", shared_intel_snapshot, news_by_code_snapshot)
+        _render_ranking_debug_expander(filtered_all_res, "ddsync")
     elif sel_cat == "📉 空売り厳選TOP5":
         short_strict = [
             x for x in filtered_all_res
@@ -7114,6 +7214,7 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
             ]
             short_runner_up.sort(key=lambda x: float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0))), reverse=True)
         _render_strict_tab_with_fallback(short_strict, short_runner_up, "shorttop5", shared_intel_snapshot, news_by_code_snapshot)
+        _render_ranking_debug_expander(filtered_all_res, "short")
     elif sel_cat == "🚀 青天井LVN TOP5":
         lvn_strict = [
             x for x in filtered_all_res
@@ -7131,14 +7232,15 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
             ]
             lvn_runner_up.sort(key=lambda x: (int(x.get("exec_score", 0)) >= 4, float(x.get("fusion_expect_pct", x.get("expect_pct", 0.0)))), reverse=True)
         _render_strict_tab_with_fallback(lvn_strict, lvn_runner_up, "lvntop5", shared_intel_snapshot, news_by_code_snapshot)
+        _render_ranking_debug_expander(filtered_all_res, "lvn")
     elif sel_cat == "📈 検証エリートTOP5":
         elite_strict = []
         for x in filtered_all_res:
             ft = x.get("forward_test") or {}
             if (
-                int(ft.get("total_days", 0)) >= 5
-                and float(ft.get("actual_win_rate", 0.0)) >= 55.0
-                and float(ft.get("profit_factor", 0.0)) >= 1.5
+                int(ft.get("total_days", 0)) >= 3
+                and float(ft.get("actual_win_rate", 0.0)) >= 50.0
+                and float(ft.get("profit_factor", 0.0)) >= 1.3
             ):
                 elite_strict.append(x)
         elite_strict.sort(key=lambda x: (float((x.get("forward_test") or {}).get("sqn", 0.0)), float((x.get("forward_test") or {}).get("profit_factor", 0.0))), reverse=True)
@@ -7146,10 +7248,11 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
         if not elite_strict:
             for x in filtered_all_res:
                 ft = x.get("forward_test") or {}
-                if int(ft.get("total_days", 0)) >= 3 and float(ft.get("profit_factor", 0.0)) >= 1.2:
+                if int(ft.get("total_days", 0)) >= 1 and float(ft.get("profit_factor", 0.0)) >= 1.0:
                     elite_runner_up.append(x)
             elite_runner_up.sort(key=lambda x: (float((x.get("forward_test") or {}).get("sqn", 0.0)), float((x.get("forward_test") or {}).get("profit_factor", 0.0))), reverse=True)
         _render_strict_tab_with_fallback(elite_strict, elite_runner_up, "elitetop5", shared_intel_snapshot, news_by_code_snapshot)
+        _render_ranking_debug_expander(filtered_all_res, "elite")
     elif sel_cat == "⚛️ ボラティリティ突破TOP10":
         for i, r in enumerate(sorted(surv, key=lambda x: x["q_score"], reverse=True)[:10], 1): render_card(r, rank=i, kp="qtop", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
     elif sel_cat == "🏛️ 5分足需給ミクロTOP10":
