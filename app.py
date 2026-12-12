@@ -830,13 +830,56 @@ def save_llm_encrypted(model: str, api_key: str):
 def load_sec(): return db_get("sec", {"banned_fps": {}, "banned_emails": {}, "banned_pins": {}, "banned_names": [], "spoof_logs": [], "device_bio_map": {}}, deepcopy_result=True)
 def load_mail_db(): return db_get("mail", {"logs": [], "messages": []}, deepcopy_result=True)
 
+_PERSISTENT_MEMBER_SEEDS = (
+    {"email": "yamashishi007722@gmail.com", "name": "常", "dd_allowed": False},
+    {"email": "porukos8t8t@gmail.com", "name": "やましし", "dd_allowed": True},
+)
+
 def load_mem():
     db = db_get("mem", {}, deepcopy_result=True)
     if not isinstance(db, dict): db = {}
+    changed = False
+    ns = now_jst().strftime("%Y-%m-%d %H:%M")
+
     adm = ADMIN_EMAIL.strip().lower()
     if adm and adm not in db:
-        ns = now_jst().strftime("%Y-%m-%d %H:%M")
         db[adm] = {"name": "管理者", "email": adm, "status": "approved", "passcode": gen_code(adm), "pin_hash": hash_pin("0000", adm), "applied_at": ns, "approved_at": ns, "last_seen_ts": 0, "last_seen_str": "-", "fp": "-", "bio_enabled": False, "deep_dive_status": "approved", "deep_dive_allowed": True}
+        changed = True
+
+    seed_records = list(_PERSISTENT_MEMBER_SEEDS)
+    raw_extra_seeds = _safe_get_env_or_secret("SEED_MEMBERS_JSON")
+    if raw_extra_seeds:
+        try:
+            parsed_extra = json.loads(raw_extra_seeds)
+            if isinstance(parsed_extra, list):
+                seed_records.extend([x for x in parsed_extra if isinstance(x, dict)])
+        except Exception:
+            pass
+
+    for s_rec in seed_records:
+        s_em = str(s_rec.get("email", "")).strip().lower()
+        if not s_em or s_em == adm:
+            continue
+        if s_em not in db:
+            dd_ok = bool(s_rec.get("dd_allowed", False))
+            db[s_em] = {
+                "name": str(s_rec.get("name") or "会員"),
+                "email": s_em,
+                "status": "approved",
+                "passcode": gen_code(s_em),
+                "pin_hash": str(s_rec.get("pin_hash") or ""),
+                "applied_at": str(s_rec.get("applied_at") or ns),
+                "approved_at": str(s_rec.get("approved_at") or ns),
+                "last_seen_ts": 0,
+                "last_seen_str": "-",
+                "fp": "-",
+                "bio_enabled": False,
+                "deep_dive_status": "approved" if dd_ok else "none",
+                "deep_dive_allowed": dd_ok,
+            }
+            changed = True
+
+    if changed:
         db_set("mem", db)
     return db
 
@@ -1361,61 +1404,6 @@ div[data-testid="stPills"] button, div[data-testid="stRadio"] label{
     font-size:11px!important;
     padding:4px 9px!important;
     min-height:28px!important;
-}
-div[data-testid="stElementContainer"]:has(div.cross-filter-marker),div.element-container:has(div.cross-filter-marker){display:none!important;height:0!important;margin:0!important;padding:0!important;}
-div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"]{
-    display:grid!important;
-    grid-template-columns:repeat(2,minmax(0,1fr))!important;
-    gap:6px 8px!important;
-    align-items:center!important;
-    background:rgba(15,23,42,0.82)!important;
-    border:1px solid rgba(56,189,248,0.26)!important;
-    border-radius:9px!important;
-    padding:7px 9px!important;
-    margin:4px 0 6px 0!important;
-    box-shadow:0 3px 12px rgba(0,0,0,0.35)!important;
-}
-@media (min-width:640px){
-    div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"]{
-        grid-template-columns:1.15fr 1fr 1fr 1.1fr!important;
-        gap:8px!important;
-    }
-}
-div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"] > div[data-testid="column"]{
-    width:100%!important;
-    min-width:0!important;
-    flex:unset!important;
-}
-div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"] [data-testid="stVerticalBlock"]{
-    gap:0!important;
-}
-div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"] div[data-baseweb="select"] > div{
-    min-height:30px!important;
-    height:30px!important;
-    font-size:11px!important;
-    background-color:rgba(2,6,23,0.88)!important;
-    border-color:rgba(56,189,248,0.38)!important;
-    border-radius:6px!important;
-}
-div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"] label[data-baseweb="checkbox"]{
-    background:rgba(2,6,23,0.72)!important;
-    border:1px solid rgba(148,163,184,0.24)!important;
-    border-radius:6px!important;
-    padding:4px 7px!important;
-    min-height:30px!important;
-    width:100%!important;
-    display:flex!important;
-    align-items:center!important;
-    margin:0!important;
-    box-sizing:border-box!important;
-}
-div[data-testid="stElementContainer"]:has(div.cross-filter-marker) + div[data-testid="stHorizontalBlock"] label[data-baseweb="checkbox"] p{
-    font-size:10.8px!important;
-    font-weight:700!important;
-    white-space:nowrap!important;
-    overflow:hidden!important;
-    text-overflow:ellipsis!important;
-    margin:0!important;
 }
 .cross-filter-count{font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#7dd3fc;font-weight:700;margin:0 0 6px 2px;}
 .tab-guide-banner{background:rgba(14,165,233,0.12);border:1px solid rgba(56,189,248,0.34);border-left:3px solid #38bdf8;border-radius:7px;padding:6px 10px;margin:4px 0 8px 0;font-size:11px;color:#e0f2fe;line-height:1.55;}
@@ -6984,14 +6972,40 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
     excl_earnings = bool(st.session_state.get("cross_excl_earn", False))
 
     if active_pg in ("🏆 ランキング", "📂 セクター別"):
-        st.markdown('<div class="cross-filter-marker"></div>', unsafe_allow_html=True)
-        fc_mkt, fc_chk1, fc_chk2, fc_chk3 = st.columns([1.15, 1.0, 1.0, 1.1])
         mkt_opts = ["🌐 全て", "🇯🇵 日本株", "🇺🇸 米国株"]
-        cur_mkt_idx = mkt_opts.index(mkt_filter) if mkt_filter in mkt_opts else 0
-        mkt_filter = fc_mkt.selectbox("市場", mkt_opts, index=cur_mkt_idx, label_visibility="collapsed", key="cross_mkt_filter")
-        excl_small = fc_chk1.checkbox("🚫 小型除外", value=excl_small, key="cross_excl_small")
-        grade_ab_only = fc_chk2.checkbox("🟢 Grade-A/B", value=grade_ab_only, key="cross_grade_ab")
-        excl_earnings = fc_chk3.checkbox("🚫 決算3日除外", value=excl_earnings, key="cross_excl_earn")
+        cond_opts = ["🚫 小型除外", "🟢 Grade-A/B", "🚫 決算3日除外"]
+        default_conds = []
+        if excl_small:
+            default_conds.append("🚫 小型除外")
+        if grade_ab_only:
+            default_conds.append("🟢 Grade-A/B")
+        if excl_earnings:
+            default_conds.append("🚫 決算3日除外")
+
+        if hasattr(st, "pills"):
+            cur_mkt_idx = mkt_opts.index(mkt_filter) if mkt_filter in mkt_opts else 0
+            sel_mkt = st.pills("市場フィルタ", mkt_opts, default=mkt_opts[cur_mkt_idx], selection_mode="single", label_visibility="collapsed", key="cross_mkt_pills")
+            mkt_filter = sel_mkt if sel_mkt in mkt_opts else "🌐 全て"
+            st.session_state["cross_mkt_filter"] = mkt_filter
+
+            sel_conds = st.pills("条件フィルタ", cond_opts, default=default_conds, selection_mode="multi", label_visibility="collapsed", key="cross_cond_pills") or []
+            excl_small = ("🚫 小型除外" in sel_conds)
+            grade_ab_only = ("🟢 Grade-A/B" in sel_conds)
+            excl_earnings = ("🚫 決算3日除外" in sel_conds)
+            st.session_state["cross_excl_small"] = excl_small
+            st.session_state["cross_grade_ab"] = grade_ab_only
+            st.session_state["cross_excl_earn"] = excl_earnings
+        else:
+            cur_mkt_idx = mkt_opts.index(mkt_filter) if mkt_filter in mkt_opts else 0
+            mkt_filter = st.radio("市場フィルタ", mkt_opts, index=cur_mkt_idx, horizontal=True, label_visibility="collapsed", key="cross_mkt_radio")
+            st.session_state["cross_mkt_filter"] = mkt_filter
+            sel_conds = st.multiselect("条件フィルタ", cond_opts, default=default_conds, placeholder="条件絞り込み（小型除外・Grade-A/B・決算3日除外）", label_visibility="collapsed", key="cross_cond_ms")
+            excl_small = ("🚫 小型除外" in sel_conds)
+            grade_ab_only = ("🟢 Grade-A/B" in sel_conds)
+            excl_earnings = ("🚫 決算3日除外" in sel_conds)
+            st.session_state["cross_excl_small"] = excl_small
+            st.session_state["cross_grade_ab"] = grade_ab_only
+            st.session_state["cross_excl_earn"] = excl_earnings
 
         is_any_filter_on = (mkt_filter != "🌐 全て") or excl_small or grade_ab_only or excl_earnings
         filtered_all_res = _apply_cross_tab_filters(all_res, mkt_filter, excl_small, grade_ab_only, excl_earnings)
