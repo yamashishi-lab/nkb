@@ -546,7 +546,12 @@ def _update_weights_two_stage(w_evo: dict, fc_code: str, df_1d: pd.DataFrame, st
         target_brains = [updated["clusters"][snap_cluster][r_code], updated["clusters"][fallback_key][r_code], updated["regimes"][r_code]]
 
         act_gap_pct = ((act_open - prev_close) / max(prev_close, 1e-4)) * 100.0
-        pred_gap_pct = float(snap["pred_open_gap_pct"]) if snap.get("pred_open_gap_pct") is not None else (((pred_open - prev_close) / max(prev_close, 1e-4)) * 100.0)
+        if snap.get("model_open_gap_pct") is not None:
+            pred_gap_pct = float(snap["model_open_gap_pct"])
+        elif snap.get("pred_open_gap_pct") is not None:
+            pred_gap_pct = float(snap["pred_open_gap_pct"])
+        else:
+            pred_gap_pct = ((pred_open - prev_close) / max(prev_close, 1e-4)) * 100.0
         open_err_pct = float(np.clip(act_gap_pct - pred_gap_pct, -6.0, 6.0))
         slot_mean_end = float(snap.get("slot_mean_end_pct") or 0.0)
         act_drift_pct = (((act_close - act_open) / max(act_open, 1e-4)) * 100.0) - slot_mean_end
@@ -581,11 +586,11 @@ def _backfill_unverified_locks(ledger: dict, fc_code: str, df_5m: pd.DataFrame, 
         return ledger, False
 
     if is_jp:
-        am = [f"{h:02d}:{m:02d}" for h in range(9, 12) for m in range(0, 60, 5) if not (h == 11 and m > 30)]
-        pm = [f"{h:02d}:{m:02d}" for h in range(12, 16) for m in range(0, 60, 5) if not (h == 12 and m < 30) and not (h == 15 and m > 30)]
+        am = [f"{h:02d}:{m:02d}" for h in range(9, 12) for m in range(0, 60, 5) if not (h == 11 and m >= 30)]
+        pm = [f"{h:02d}:{m:02d}" for h in range(12, 16) for m in range(0, 60, 5) if not (h == 12 and m < 30) and not (h == 15 and m >= 30)]
         slots = am + pm
     else:
-        slots = [f"{h:02d}:{m:02d}" for h in range(9, 17) for m in range(0, 60, 5) if not (h == 9 and m < 30) and not (h == 16 and m > 0)]
+        slots = [f"{h:02d}:{m:02d}" for h in range(9, 16) for m in range(0, 60, 5) if not (h == 9 and m < 30)]
 
     slot_to_idx = {sl: i for i, sl in enumerate(slots)}
     n_slots = len(slots)
@@ -610,16 +615,7 @@ def _backfill_unverified_locks(ledger: dict, fc_code: str, df_5m: pd.DataFrame, 
     tmp_5m["_d"] = idx_dt.strftime("%Y-%m-%d")
     tmp_5m["_hm"] = idx_dt.strftime("%H:%M")
 
-    avg_slot_vol_map = {}
-    if "Volume" in tmp_5m.columns:
-        try:
-            past_only = tmp_5m[tmp_5m["_d"] < market_today_str]
-            if not past_only.empty:
-                grp_v = past_only.groupby("_hm")["Volume"].mean()
-                avg_slot_vol_map = {str(k): float(v) for k, v in grp_v.items() if float(v) > 0}
-        except Exception:
-            avg_slot_vol_map = {}
-
+    has_vol_col = "Volume" in tmp_5m.columns
     changed = False
     for dt_k in sorted(pending_dates):
         sub_day = tmp_5m[tmp_5m["_d"] == dt_k]
@@ -631,6 +627,16 @@ def _backfill_unverified_locks(ledger: dict, fc_code: str, df_5m: pd.DataFrame, 
         p85_arr = snap.get("p85") or []
         if len(p50_arr) != n_slots or len(p15_arr) != n_slots or len(p85_arr) != n_slots:
             continue
+
+        avg_slot_vol_map = {}
+        if has_vol_col:
+            try:
+                past_before_dt = tmp_5m[tmp_5m["_d"] < dt_k]
+                if not past_before_dt.empty:
+                    grp_v = past_before_dt.groupby("_hm")["Volume"].mean()
+                    avg_slot_vol_map = {str(k): float(v) for k, v in grp_v.items() if float(v) > 0}
+            except Exception:
+                avg_slot_vol_map = {}
 
         errs = []
         in_cone = 0
@@ -650,7 +656,7 @@ def _backfill_unverified_locks(ledger: dict, fc_code: str, df_5m: pd.DataFrame, 
                     errs.append(abs(act_c - m_px) / max(m_px, 1e-4) * 100.0)
                     if lo_px <= act_c <= hi_px:
                         in_cone += 1
-                    if "Volume" in row and hm in avg_slot_vol_map:
+                    if has_vol_col and hm in avg_slot_vol_map:
                         vv = max(float(row["Volume"]), 0.0)
                         day_vol_sum += vv
                         base_vol_sum += avg_slot_vol_map[hm]
@@ -781,6 +787,7 @@ def _compute_position_metrics(curr_px: float, entry_px: float, shares: int, init
     risk_unit = max(abs(ep - sl_val), float(curr_px) * 0.002)
     r_mult = ((float(curr_px) - ep) * dir_sgn) / risk_unit
 
+    sl_breached = bool((float(curr_px) - sl_val) * dir_sgn <= 0)
     sl_dist_pct = ((float(curr_px) - sl_val) / max(float(curr_px), 1e-4)) * 100.0 * dir_sgn
     rem_loss = max(0.0, (float(curr_px) - sl_val) * sh * dir_sgn)
 
@@ -798,7 +805,9 @@ def _compute_position_metrics(curr_px: float, entry_px: float, shares: int, init
         trail_sl = round(sl_val, 2)
         trail_note = "初期SL維持（+1.0R待ち）"
 
-    if r_mult >= 1.0:
+    if sl_breached:
+        status_badge, badge_col = "SL超過済・即撤退警告", "#ef4444"
+    elif r_mult >= 1.0:
         status_badge, badge_col = "+1.0R到達（半分利確＆建値撤退）", "#fde047"
     elif r_mult <= -0.8:
         status_badge, badge_col = "SL接近・撤退厳守", "#ef4444"
@@ -810,7 +819,8 @@ def _compute_position_metrics(curr_px: float, entry_px: float, shares: int, init
     return {
         "is_long": is_long, "side": "LONG" if is_long else "SHORT", "entry": ep, "shares": sh, "init_sl": sl_val,
         "pnl": pnl, "pnl_pct": round(pnl_pct, 2), "r_mult": round(r_mult, 2), "sl_dist_pct": round(sl_dist_pct, 2),
-        "rem_loss": rem_loss, "trail_sl": trail_sl, "trail_note": trail_note, "status_badge": status_badge, "badge_col": badge_col,
+        "sl_breached": sl_breached, "rem_loss": rem_loss, "trail_sl": trail_sl, "trail_note": trail_note,
+        "status_badge": status_badge, "badge_col": badge_col,
     }
 
 
@@ -865,6 +875,8 @@ def _render_position_hud(fc: str, curr_px: float, is_jp: bool, default_side: str
     pnl_sign = "+" if pm["pnl"] >= 0 else ""
     loss_cls = " loss" if pm["pnl"] < 0 else ""
     r_col = "#fde047" if pm["r_mult"] >= 1.0 else ("#10b981" if pm["r_mult"] >= 0 else "#ef4444")
+    rem_loss_txt = "SL超過済（要撤退）" if pm["sl_breached"] else _fmt_cur(pm["rem_loss"], is_jp)
+    rem_loss_col = "#ef4444" if pm["sl_breached"] else "#cbd5e1"
 
     st.markdown(
         f'<div id="dd-pos-card" class="dd-pos-hud{loss_cls}">'
@@ -878,7 +890,7 @@ def _render_position_hud(fc: str, curr_px: float, is_jp: bool, default_side: str
         f'<div class="dd-pos-cell"><div class="dd-metric-lbl">初期SL距離</div><div id="dd-pos-sldist" style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#cbd5e1;">{pm["sl_dist_pct"]:+.2f}%</div></div>'
         f'<div class="dd-pos-cell"><div class="dd-metric-lbl">推奨トレーリングSL</div><div id="dd-pos-trailsl" style="font-family:JetBrains Mono,monospace;font-size:11.2px;font-weight:800;color:#38bdf8;">{_fmt_cur(pm["trail_sl"], is_jp)}</div></div>'
         f'</div>'
-        f'<div style="font-size:9.2px;color:#94a3b8;margin-top:4px;">SL到達時リスク残: <b id="dd-pos-remloss">{_fmt_cur(pm["rem_loss"], is_jp)}</b> ｜ 追従方針: <b>{html.escape(pm["trail_note"])}</b></div>'
+        f'<div style="font-size:9.2px;color:#94a3b8;margin-top:4px;">SL到達時リスク残: <b id="dd-pos-remloss" style="color:{rem_loss_col};">{rem_loss_txt}</b> ｜ 追従方針: <b>{html.escape(pm["trail_note"])}</b></div>'
         f'</div>',
         unsafe_allow_html=True,
     )
@@ -1044,7 +1056,7 @@ def _run_vectorized_mc_sim(
 
         is_bull_path = hit_bull & (first_b <= first_br) & (end_px >= curr_px * 0.998)
         is_bear_path = hit_bear & (first_br < first_b) & (end_px <= curr_px * 1.002)
-        is_fade_path = (hit_bull & (end_px < curr_px * 0.997)) | (hit_bear & (end_px > curr_px * 1.003))
+        is_fade_path = (~(is_bull_path | is_bear_path)) & ((hit_bull & (end_px < curr_px * 0.997)) | (hit_bear & (end_px > curr_px * 1.003)))
         is_range_path = ~(is_bull_path | is_bear_path | is_fade_path)
 
         pb = round(float(np.clip(np.mean(is_bull_path) * 100.0, 1.0, 96.0)), 1)
@@ -1210,6 +1222,8 @@ def _dispatch_live_patch(chart_key: str, patch_payload: dict):
                 if (spec.text !== undefined) {{
                   if (el.firstChild && el.firstChild.nodeType === 3) {{
                     el.firstChild.nodeValue = String(spec.text);
+                  }} else {{
+                    el.textContent = String(spec.text);
                   }}
                 }}
                 if (spec.color) el.style.color = spec.color;
@@ -4134,11 +4148,11 @@ def _weighted_median_1d(vals: list, wts: list) -> float:
 # =========================================================================
 def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1d: pd.DataFrame, df_5m: pd.DataFrame, macro_sens: list, macro_data: dict, news_res: dict, whale_anom: dict, dow_next_avg: float, vp: dict, is_jp: bool, mkt_regime: dict, active_lab: dict = None, df_bench_5m: pd.DataFrame = None, lab_mods: dict = None, is_patch_tick: bool = False, cached_ledger: dict = None, cached_weights: dict = None, cached_hist_base: dict = None) -> dict:
     if is_jp:
-        am = [f"{h:02d}:{m:02d}" for h in range(9, 12) for m in range(0, 60, 5) if not (h == 11 and m > 30)]
-        pm = [f"{h:02d}:{m:02d}" for h in range(12, 16) for m in range(0, 60, 5) if not (h == 12 and m < 30) and not (h == 15 and m > 30)]
+        am = [f"{h:02d}:{m:02d}" for h in range(9, 12) for m in range(0, 60, 5) if not (h == 11 and m >= 30)]
+        pm = [f"{h:02d}:{m:02d}" for h in range(12, 16) for m in range(0, 60, 5) if not (h == 12 and m < 30) and not (h == 15 and m >= 30)]
         slots, lunch_idx = am + pm, len(am) - 1
     else:
-        slots = [f"{h:02d}:{m:02d}" for h in range(9, 17) for m in range(0, 60, 5) if not (h == 9 and m < 30) and not (h == 16 and m > 0)]
+        slots = [f"{h:02d}:{m:02d}" for h in range(9, 16) for m in range(0, 60, 5) if not (h == 9 and m < 30)]
         lunch_idx = None
 
     n_slots = len(slots)
@@ -4222,6 +4236,8 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
     dow_adj = float(np.clip(raw_dow_x * idr_w["dow"], -0.4, 0.4))
     wick_adj = round(float(np.clip(raw_wick_x * (idr_w["wick"] / 0.80), -0.55, 0.55)), 2)
     tot_gap = float(np.clip(mg + fg + ng + wg + lg_open, -5.0, 5.0))
+    model_open_gap_pct = tot_gap
+    pm_applied = False
     raw_calib_pct, calib_n = _compute_self_calibration(stock_hist, df_1d_closed, market_today_str)
     calib_pct = round(float(np.clip(raw_calib_pct * (idr_w["calib"] / 0.40), -0.65, 0.65)), 2)
 
@@ -4234,6 +4250,7 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
             w_pm = 0.85 if pm_vol >= 50000 else (0.60 if pm_vol >= 5000 else 0.35)
             est_open = w_pm * pm_px + (1.0 - w_pm) * est_open
             tot_gap = float(np.clip((est_open - anchor_base_close) / max(anchor_base_close, 1e-4) * 100.0, -12.0, 12.0))
+            pm_applied = True
 
     target_atr = max(float(vol_cls["atr_pct"]), 0.8)
     pm_open_idx = (lunch_idx + 1) if (is_jp and lunch_idx is not None and (lunch_idx + 1) < n_slots) else None
@@ -4423,8 +4440,18 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                     oi = np.argsort(rav); ras, was = rav[oi] - wmr, wa[oi]; cdfs = np.cumsum(was) - 0.5 * was
                     slot_q10[i], slot_q25[i], slot_q75[i], slot_q90[i] = (wm + float(np.interp(q, cdfs, ras)) for q in (0.10, 0.25, 0.75, 0.90))
                 else:
+                    if i > 0:
+                        slot_means[i] = slot_means[i - 1]
+                        bench_slot_means[i] = bench_slot_means[i - 1]
+                        slot_means_for_open[i] = slot_means_for_open[i - 1]
                     sf = 0.003 + 0.009 * np.sqrt((i + 1) / n_slots)
-                    slot_stds[i], slot_q10[i], slot_q25[i], slot_q75[i], slot_q90[i] = sf, -1.28 * sf, -0.67 * sf, 0.67 * sf, 1.28 * sf
+                    slot_stds[i] = sf
+                    slot_q10[i], slot_q25[i], slot_q75[i], slot_q90[i] = (
+                        slot_means[i] - 1.28 * sf,
+                        slot_means[i] - 0.67 * sf,
+                        slot_means[i] + 0.67 * sf,
+                        slot_means[i] + 1.28 * sf,
+                    )
 
             for i in range(n_slots):
                 slc, slp = slots[i], (slots[i - 1] if i > 0 else None)
@@ -4605,7 +4632,13 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
         p50.append(round(float(mid), 2)); p85.append(round(float(hi), 2)); p15.append(round(float(lo), 2)); bdiff.append(round(float(hi - lo), 2)); p68.append(round(float(hi_i), 2)); p32.append(round(float(lo_i), 2)); bdiff_inner.append(round(float(hi_i - lo_i), 2))
 
     saved_today = stock_hist.get(market_today_str) if isinstance(stock_hist.get(market_today_str), dict) else None
-    if has_actual and bool(saved_today and saved_today.get("locked_premarket") is True):
+    if has_actual and bool(
+        saved_today
+        and saved_today.get("locked_premarket") is True
+        and len(saved_today.get("p50") or []) == n_slots
+        and len(saved_today.get("p85") or []) == n_slots
+        and len(saved_today.get("p15") or []) == n_slots
+    ):
         locked_p50, locked_p85, locked_p15, locked_bdiff = saved_today["p50"], saved_today["p85"], saved_today["p15"], saved_today["band_diff"]
         locked_p32 = saved_today.get("p32", [round(m - (m - l) * 0.52, 2) for m, l in zip(locked_p50, locked_p15)])
         locked_bdiff_in = saved_today.get("band_diff_in", [round(d * 0.52, 2) for d in locked_bdiff])
@@ -4618,7 +4651,8 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                 "p50": p50, "p85": p85, "p15": p15, "band_diff": bdiff, "p32": p32, "band_diff_in": bdiff_inner,
                 "locked_premarket": True, "locked_at": m_now_dt.strftime("%Y-%m-%d %H:%M:%S"),
                 "regime_code": regime_code, "cluster_key": cluster_key, "pred_open_px": round(float(est_open), 4),
-                "pred_open_gap_pct": round(float(tot_gap), 4), "slot_mean_end_pct": round(float(slot_means[-1]) * 100.0, 4),
+                "pred_open_gap_pct": round(float(tot_gap), 4), "model_open_gap_pct": round(float(model_open_gap_pct), 4),
+                "pm_applied": bool(pm_applied), "slot_mean_end_pct": round(float(slot_means[-1]) * 100.0, 4),
                 "factor_contribs": {"open_gap": {"macro": round(raw_macro_x, 4), "fx": round(raw_fx_x, 4), "news": round(raw_news_x, 4), "whale": round(raw_whale_x, 4), "lab_bias": round(lab_strength_dir, 4)}, "intraday_drift": {"news": round(raw_news_x, 4), "dow": round(raw_dow_x, 4), "wick": round(raw_wick_x, 4), "calib": round(raw_calib_pct, 4), "lab_bias": round(lab_strength_dir, 4)}},
             }
             for old_k in sorted(stock_hist.keys())[:-15]: del stock_hist[old_k]
@@ -4678,6 +4712,14 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                     if vi:
                         wa_k = np.array(wi) / np.sum(wi); va_k = np.array(vi)
                         kr[i], kq10[i], kq90[i] = float(np.sum(wa_k * va_k)), float(np.min(va_k)), float(np.max(va_k))
+                    elif i > last_act_idx and (i - 1) in kr:
+                        kr[i] = kr[i - 1]
+                        if (i - 1) in kt1:
+                            kt1[i] = kt1[i - 1]
+                        if (i - 1) in kq10:
+                            kq10[i] = kq10[i - 1]
+                        if (i - 1) in kq90:
+                            kq90[i] = kq90[i - 1]
                 apaths = []
                 for _, dsk, rmk, dgk, drk in top_k:
                     if asl not in rmk: continue
@@ -4891,7 +4933,7 @@ def _generate_detailed_memo_cached(fc: str, corp_name: str, px_s: str, traj_open
 ・LAB本体判定: {lab_note}{lab_block}
 ・予測軌道: 想定始値 {traj_open} → 大引け予測 {traj_close}（押し目候補 {dip_t} / ピーク想定 {peak_t}）
 ・分岐トリガー: 強気突破 {bull_trig}→上値メド {bull_tgt} / 急落警戒 {bear_trig}→下値メド {bear_tgt}
-・需給構造: 上値しこり玉 {ovh}% / 大口売り壁 {res_s} / 大口買い支え {sup_s} / 大口異変: {whale_sum}
+・需給構造: 上値しこり玉 {ovh}% / 過去出来高壁（しこり帯） {res_s} / 過去出来高支持帯 {sup_s} / 大口異変: {whale_sum}
 ・マクロ連動: {ml} (相関 {mc}, β={mb}) / 高信頼ニュース強気度 {pos_pct}% (一次報道{t1}件) / ガバナンスリスク検知 {gov_cnt}件
 
 最初に必ず「{trade_style}」に最適化した3行プレイブックを出力し、続けて3セクション構成で具体価格・時間帯・撤退基準まで踏み込んで出力してください：
@@ -4921,7 +4963,7 @@ def _generate_detailed_memo_cached(fc: str, corp_name: str, px_s: str, traj_open
         "バイ＆ホールド": (f"・【攻め】IF 調整局面({dip_t}前後・{sup_s}付近)や業績拡大確認 → THEN 段階的な買い増しで中長期成長を取り込む", f"・【守り】IF ガバナンス悪化({gov_cnt}件)やファンダメンタルズ毀損・{bear_trig} 大幅割れ → THEN 保有方針を再点検し一部撤退", f"・【警戒】IF {ml}(β={mb})のトレンド反転や金利・為替急変 → THEN 過熱銘柄の利確リバランスを実施"),
     }
     atk, dfn, alt = pb_map.get(trade_style, (f"・【攻め】IF {bull_trig} 突破または {dip_t} 付近でのVWAP反発 → THEN 当日トレンドに乗せて {bull_tgt} を目指す", f"・【守り】IF {bear_trig} 割れまたは大引け接近時の停滞 → THEN 翌日持ち越しを避け {bear_tgt} 警戒で即損切り・手仕舞い", f"・【警戒】IF 想定外ブレイクや {ml}({mc})急変 → THEN 逆張り停止・ブレイク追従モードへ切替"))
-    full = f"🎯 If-Then 執行プレイブック（{trade_style}）\n{atk}\n{dfn}\n{alt}\n\n🟢 Bull Case（強気シナリオ）\n・LAB本体判定: {lab_note}{lab_extra}。現在値 {px_s} に対しアナリスト目標乖離は {up}、高信頼ニュース強気度 {pos_pct}%（一次報道{t1}件）。\n・{bull_trig} を明確に上抜ければ強気突破が発動し、上値メド {bull_tgt} を目指す展開。\n・下値は大口買い支え帯 {sup_s} をサポートとして機能しやすい構造。\n\n🔴 Bear Case（弱気・死角リスク）\n・{ml} との相関係数が {mc}（β={mb}）で、夜間先物や米市場の急変時に連れ安リスクあり。\n・上値しこり玉は {ovh}%、直上の大口売り壁 {res_s} 付近では戻り売りに要注意。\n・{bear_trig} 割れで下値メド {bear_tgt} までの下振れを警戒し早期撤退。ガバナンス報道は {gov_cnt}件検知。\n\n⚡ Next Catalyst（注目トリガー）\n・大口・インサイダー動向: {whale_sum}。\n・勝負時間帯は押し目候補の {dip_t} 前後での反発確認と、ピーク想定の {peak_t} 前後での分割利確。\n・寄付直後に想定始値 {traj_open} を維持できるかが最初の分岐点。"
+    full = f"🎯 If-Then 執行プレイブック（{trade_style}）\n{atk}\n{dfn}\n{alt}\n\n🟢 Bull Case（強気シナリオ）\n・LAB本体判定: {lab_note}{lab_extra}。現在値 {px_s} に対しアナリスト目標乖離は {up}、高信頼ニュース強気度 {pos_pct}%（一次報道{t1}件）。\n・{bull_trig} を明確に上抜ければ強気突破が発動し、上値メド {bull_tgt} を目指す展開。\n・下値は過去出来高支持帯 {sup_s} をサポートとして機能しやすい構造。\n\n🔴 Bear Case（弱気・死角リスク）\n・{ml} との相関係数が {mc}（β={mb}）で、夜間先物や米市場の急変時に連れ安リスクあり。\n・上値しこり玉は {ovh}%、直上の過去出来高壁（しこり帯） {res_s} 付近では戻り売りに要注意。\n・{bear_trig} 割れで下値メド {bear_tgt} までの下振れを警戒し早期撤退。ガバナンス報道は {gov_cnt}件検知。\n\n⚡ Next Catalyst（注目トリガー）\n・大口・インサイダー動向: {whale_sum}。\n・勝負時間帯は押し目候補の {dip_t} 前後での反発確認と、ピーク想定の {peak_t} 前後での分割利確。\n・寄付直後に想定始値 {traj_open} を維持できるかが最初の分岐点。"
     return full, f"AUTO QUANT MEMO（{trade_style} / 一次報道{t1}件・実測詳細生成）"
 
 
@@ -5437,10 +5479,23 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                     cv = (lab_council.get("verdict") or lab_council.get("conclusion") or lab_council.get("summary") or "-") if isinstance(lab_council, dict) else "-"
                     st.markdown(f'<div class="dd-dark-box" style="margin-bottom:0;"><div><b>■ 週足10Y大局:</b> 10年POC={html.escape(str(m10.get("poc_10y_price","-")))} / CAGR={html.escape(str(m10.get("cagr_pct", m10.get("cagr_10y","-"))))} / スコア={html.escape(str(m10.get("score", m10.get("long_10y_score","-"))))}</div><div><b>■ 日足2Y中期:</b> MA並び={html.escape(str(d2.get("ma_align", d2.get("ma_align_label","-"))))} / HVN/LVN={html.escape(str(d2.get("hvn_wall_price","-")))} / 日足ATR14={html.escape(str(d2.get("atr14", d2.get("daily_atr14","-"))))}</div><div><b>■ 22営業日リークフリー検証:</b> 勝率={html.escape(str(wf22.get("win_rate", wf22.get("actual_win_rate","-"))))} / PF={html.escape(str(wf22.get("pf", wf22.get("profit_factor","-"))))} / SQN={html.escape(str(wf22.get("sqn","-")))} / 平均R={html.escape(str(wf22.get("avg_r","-")))} / 最大DD={html.escape(str(wf22.get("max_dd", wf22.get("max_dd_pct","-"))))} / 累計損益={html.escape(str(wf22.get("total_pnl", wf22.get("total_profit_yen","-"))))}</div><div><b>■ 独自クオンツ指標:</b> WKB={html.escape(str(qi.get("wkb", lab_full.get("q_tunnel","-"))))} / Kyle-λ={html.escape(str(qi.get("kyle_lambda", lab_full.get("kyle_lambda","-"))))} / VPIN={html.escape(str(qi.get("vpin", lab_full.get("vpin","-"))))} / CLV={html.escape(str(qi.get("clv", lab_full.get("ofi_z","-"))))} / 30分RS={html.escape(str(qi.get("rs_30m", lab_full.get("intraday_rs_30m","-"))))} / 機関OB支持帯={html.escape(str(lab_full.get("ob_support_px","-")))}</div><div><b>■ 5名監査官の最新結論:</b> {html.escape(str(cv))}</div></div>', unsafe_allow_html=True)
 
-        comp_score = int(np.clip(round(50 + news_res["shock_score"] * 45 - len(gov_risks) * 9 + whale_anom["adj_pct"] * 12), 5, 98))
-        meter_lbl = "EXTREME GREED // 極度の強気" if comp_score >= 75 else ("BULLISH // 強気優勢" if comp_score >= 58 else ("NEUTRAL // 均衡・様子見" if comp_score >= 42 else ("FEAR // 警戒・弱気" if comp_score >= 25 else "EXTREME FEAR // リスク警戒")))
         hi_52, lo_52 = float(df_1d_closed["High"].max()), float(df_1d_closed["Low"].min())
         pos_52 = float(np.clip((curr_px - lo_52) / max(hi_52 - lo_52, 1e-4) * 100.0, 2.0, 98.0))
+        vwap_score_adj = ((4.5 if curr_px >= cur_vwap_now else -4.5) if (cur_vwap_now and cur_vwap_now > 0) else 0.0)
+        ovh_score_adj = (50.0 - float(vp.get("overhead_pct", 50.0))) * 0.14
+        pos52_score_adj = (pos_52 - 50.0) * 0.18
+        px_mom_adj = float(np.clip(chg_pct * 2.2 + active_close_chg * 1.8, -14.0, 14.0))
+        comp_score = int(np.clip(round(
+            50.0
+            + news_res["shock_score"] * 24.0
+            - len(gov_risks) * 8.0
+            + whale_anom["adj_pct"] * 10.0
+            + pos52_score_adj
+            + px_mom_adj
+            + ovh_score_adj
+            + vwap_score_adj
+        ), 5, 98))
+        meter_lbl = "EXTREME GREED // 極度の強気" if comp_score >= 75 else ("BULLISH // 強気優勢" if comp_score >= 58 else ("NEUTRAL // 均衡・様子見" if comp_score >= 42 else ("FEAR // 警戒・弱気" if comp_score >= 25 else "EXTREME FEAR // リスク警戒")))
         aura_col = "#10b981" if active_close_chg >= 0 else "#ef4444"
         tmean = info.get("targetMeanPrice")
         upside_str = f"{((tmean - curr_px)/curr_px*100):+.1f}%" if (tmean and curr_px > 0) else "-"
@@ -5576,7 +5631,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
 
                 def _render_scenario_and_drivers_block():
                     bp, sp, mp = (cur_snap["active_bull_tgt"] - cur_snap["curr_px"]) / max(cur_snap["curr_px"], 1e-4) * 100.0, (cur_snap["active_bear_tgt"] - cur_snap["curr_px"]) / max(cur_snap["curr_px"], 1e-4) * 100.0, round(cur_snap["scen_probs"]["range"] + cur_snap["scen_probs"]["fade"], 1)
-                    st.markdown(f'<div class="dd-sc-stack"><div class="dd-sc-card" style="border-left:2.5px solid #10b981;"><div class="dd-sc-top"><div><div style="font-weight:800;color:#6ee7b7;font-size:11px;">上振れ突破（配分 {cur_snap["scen_probs"]["bull"]:.1f}%）</div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">トリガー: <b>{_fmt_cur(cur_snap["active_bull_trig"], is_jp)}</b> 超え（FPT {cur_snap["scen_probs"]["fpt_bull_pct"]:.1f}%）</div></div><div style="text-align:right;flex-shrink:0;"><div class="dd-sc-price" style="color:#10b981;">{_fmt_cur(cur_snap["active_bull_tgt"], is_jp)}</div><div class="dd-sc-pct" style="color:#10b981;">{bp:+.2f}%</div></div></div><div class="dd-sc-bar-bg"><div class="dd-sc-bar-fill" style="width:{cur_snap["scen_probs"]["bull"]:.1f}%;background:#10b981;"></div></div></div><div class="dd-sc-card" style="border-left:2.5px solid #38bdf8;"><div class="dd-sc-top"><div><div style="font-weight:800;color:#7dd3fc;font-size:11px;">標準レンジ・窓埋（配分 {mp:.1f}%）</div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">押目 <b>{cur_snap["active_dip_time"]}</b> ({_fmt_cur(cur_snap["active_dip_px"], is_jp)}) → 高値 <b>{cur_snap["active_peak_time"]}</b></div></div><div style="text-align:right;flex-shrink:0;"><div class="dd-sc-price" style="color:#7dd3fc;">{_fmt_cur(cur_snap["active_close_px"], is_jp)}</div><div class="dd-sc-pct" style="color:#38bdf8;">{cur_snap["active_close_chg"]:+.2f}%</div></div></div><div class="dd-sc-bar-bg"><div class="dd-sc-bar-fill" style="width:{mp:.1f}%;background:#38bdf8;"></div></div></div><div class="dd-sc-card" style="border-left:2.5px solid #ef4444;"><div class="dd-sc-top"><div><div style="font-weight:800;color:#fca5a5;font-size:11px;">下振れ崩壊（配分 {cur_snap["scen_probs"]["bear"]:.1f}%）</div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">トリガー: <b>{_fmt_cur(cur_snap["active_bear_trig"], is_jp)}</b> 割れ（FPT {cur_snap["scen_probs"]["fpt_bear_pct"]:.1f}%）</div></div><div style="text-align:right;flex-shrink:0;"><div class="dd-sc-price" style="color:#ef4444;">{_fmt_cur(cur_snap["active_bear_tgt"], is_jp)}</div><div class="dd-sc-pct" style="color:#ef4444;">{sp:+.2f}%</div></div></div><div class="dd-sc-bar-bg"><div class="dd-sc-bar-fill" style="width:{cur_snap["scen_probs"]["bear"]:.1f}%;background:#ef4444;"></div></div></div></div>', unsafe_allow_html=True)
+                    st.markdown(f'<div class="dd-sc-stack"><div class="dd-sc-card" style="border-left:2.5px solid #10b981;"><div class="dd-sc-top"><div><div style="font-weight:800;color:#6ee7b7;font-size:11px;">上振れ突破（配分 <span id="dd-sc-bull-pct">{cur_snap["scen_probs"]["bull"]:.1f}%</span>）</div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">トリガー: <b id="dd-sc-bull-trig">{_fmt_cur(cur_snap["active_bull_trig"], is_jp)}</b> 超え（FPT <span id="dd-sc-bull-fpt">{cur_snap["scen_probs"]["fpt_bull_pct"]:.1f}%</span>）</div></div><div style="text-align:right;flex-shrink:0;"><div id="dd-sc-bull-px" class="dd-sc-price" style="color:#10b981;">{_fmt_cur(cur_snap["active_bull_tgt"], is_jp)}</div><div id="dd-sc-bull-chg" class="dd-sc-pct" style="color:#10b981;">{bp:+.2f}%</div></div></div><div class="dd-sc-bar-bg"><div id="dd-sc-bull-bar" class="dd-sc-bar-fill" style="width:{cur_snap["scen_probs"]["bull"]:.1f}%;background:#10b981;"></div></div></div><div class="dd-sc-card" style="border-left:2.5px solid #38bdf8;"><div class="dd-sc-top"><div><div style="font-weight:800;color:#7dd3fc;font-size:11px;">標準レンジ・窓埋（配分 <span id="dd-sc-mid-pct">{mp:.1f}%</span>）</div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">押目 <b id="dd-sc-dip-t">{cur_snap["active_dip_time"]}</b> (<span id="dd-sc-dip-px">{_fmt_cur(cur_snap["active_dip_px"], is_jp)}</span>) → 高値 <b id="dd-sc-peak-t">{cur_snap["active_peak_time"]}</b></div></div><div style="text-align:right;flex-shrink:0;"><div id="dd-sc-mid-px" class="dd-sc-price" style="color:#7dd3fc;">{_fmt_cur(cur_snap["active_close_px"], is_jp)}</div><div id="dd-sc-mid-chg" class="dd-sc-pct" style="color:#38bdf8;">{cur_snap["active_close_chg"]:+.2f}%</div></div></div><div class="dd-sc-bar-bg"><div id="dd-sc-mid-bar" class="dd-sc-bar-fill" style="width:{mp:.1f}%;background:#38bdf8;"></div></div></div><div class="dd-sc-card" style="border-left:2.5px solid #ef4444;"><div class="dd-sc-top"><div><div style="font-weight:800;color:#fca5a5;font-size:11px;">下振れ崩壊（配分 <span id="dd-sc-bear-pct">{cur_snap["scen_probs"]["bear"]:.1f}%</span>）</div><div style="font-size:9.8px;color:#cbd5e1;margin-top:2px;">トリガー: <b id="dd-sc-bear-trig">{_fmt_cur(cur_snap["active_bear_trig"], is_jp)}</b> 割れ（FPT <span id="dd-sc-bear-fpt">{cur_snap["scen_probs"]["fpt_bear_pct"]:.1f}%</span>）</div></div><div style="text-align:right;flex-shrink:0;"><div id="dd-sc-bear-px" class="dd-sc-price" style="color:#ef4444;">{_fmt_cur(cur_snap["active_bear_tgt"], is_jp)}</div><div id="dd-sc-bear-chg" class="dd-sc-pct" style="color:#ef4444;">{sp:+.2f}%</div></div></div><div class="dd-sc-bar-bg"><div id="dd-sc-bear-bar" class="dd-sc-bar-fill" style="width:{cur_snap["scen_probs"]["bear"]:.1f}%;background:#ef4444;"></div></div></div></div>', unsafe_allow_html=True)
 
                     f, we = cur_snap["traj"]["factors"], cur_snap["traj"]["weights_evolution"]
                     og_n, idr_n, ld = we["open_gap"], we["intraday_drift"], we.get("last_decomp", {})
@@ -5584,29 +5639,29 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                     _frow = lambda l, v, c: f'<div class="dd-factor-row"><span>{html.escape(l)}</span><span style="font-family:JetBrains Mono,monospace;color:{c};">{v}</span></div>'
                     st.markdown(f'<div class="dd-dark-box"><div style="font-size:9.5px;font-weight:800;color:#7dd3fc;margin-bottom:3px;">KEY DRIVERS // 主要寄与 Top3（{html.escape(we["active_cluster"])}・{we["active_regime"]}脳 N={we["cluster_n"]} / 累計{we["updates_count"]}回）</div>{"".join(_frow(l, f"{v:+.2f}%", "#10b981" if v>=0 else "#ef4444") for l, v in top3)}{_frow("合成・寄付き予測 → 大引け予測", f"{cur_snap['active_open_gap_pct']:+.2f}% → {cur_snap['active_close_chg']:+.2f}%", "#10b981" if cur_snap['active_close_chg']>=0 else "#ef4444")}</div>', unsafe_allow_html=True)
 
-                    with st.expander("全ファクター内訳（17項目）＆ クラスタ別3脳SGD進化重み", expanded=False):
-                        lm = cur_snap["traj"].get("lab_mods", {})
-                        lmod_s = f"信頼度×{lm.get('lab_trust_mult',1.0):.2f} / VPIN={lm.get('vpin_val','-')} / Kyle-λ={lm.get('kyle_val','-')}{' / 監査官警戒減衰' if lm.get('council_caution') else ''}" if lm.get("has_lab") else "単体検索（デフォルト×1.00）"
-                        rows17 = [
-                            ("EXPANSION レジーム解放ステータス", f"稼働中（{cur_snap['exp_reg']['label']} / 紫線降格・レジサポ反転済）" if cur_snap["exp_active"] else "通常レジーム（朝ロック基準維持）", "#10b981" if cur_snap["exp_active"] else "#94a3b8"),
-                            (f"主連動（{f['mkt_label']} {f['mkt_diff']:+.2f}% × β{f['mkt_beta']:+.2f} × 重み{og_n['macro']:.2f}）", f"{f['macro_gap_pct']:+.2f}%", "#10b981" if f["macro_gap_pct"] >= 0 else "#ef4444"),
-                            (f"為替（ドル円 {f['fx_diff']:+.2f}% × β{f['fx_beta']:+.2f} × 重み{og_n['fx']:.2f}）", f"{f['fx_gap_pct']:+.2f}%", "#10b981" if f["fx_gap_pct"] >= 0 else "#ef4444"),
-                            (f"日英高信頼ニュース時間減衰スコア（一次 {cur_news_r['tier1_cnt']}件・重み{og_n['news']:.2f}）", f"{f['news_gap_pct']:+.2f}%", "#10b981" if f["news_gap_pct"] >= 0 else "#ef4444"),
-                            (f"大口・インサイダー直近30日異変補正（重み{og_n['whale']:.2f}）", f"{f['whale_gap_pct']:+.2f}%", "#10b981" if f["whale_gap_pct"] >= 0 else "#ef4444"),
-                            (f"LAB上位足 方向性・期待度バイアス（寄付重み{og_n['lab_bias']:.2f} / 日中重み{idr_n['lab_bias']:.2f}）", f"{f['lab_bias_pct']:+.2f}%", "#10b981" if f["lab_bias_pct"] >= 0 else "#ef4444"),
-                            ("LAB高度連動ステータス（22日PF/勝率・VPIN・Kyle-λ・監査官）", lmod_s, "#cbd5e1"),
-                            ("出来高時計（Volume Clock）進行エンジン", "有効（累積出来高比例）" if cur_snap["traj"].get("vol_clock_active") else "線形時間フォールバック", "#38bdf8"),
-                            ("日本株 昼休みジャンプ分散 ＆ 後場ギャップ補正", f"σ={cur_snap['traj'].get('lunch_jump_std_pct',0.0):.2f}% / 後場Gap補正={cur_snap['traj'].get('lunch_gap_adj_pct',0.0):+.2f}%" if is_jp else "米国市場（昼休みなし）", "#fde047"),
-                            ("短期30分3分岐 NumPy軽量ロジスティック回帰", f"稼働中（N={cur_snap['traj']['ml_3way_model'].get('n_samples',0)}本学習済・OOS検証合格）" if cur_snap["traj"]["ml_3way_model"].get("fitted") else f"安全待機中（N={cur_snap['traj']['ml_3way_model'].get('n_samples',0)}本 / OOS基準未達または蓄積中）", "#cbd5e1"),
-                            (f"指数ベータ分離5分足モデル（5m β={cur_snap['traj']['bench_beta_5m']:+.2f} / ライブ指数追従 {f['bench_alpha_pct']:+.2f}%）", "有効" if cur_snap["traj"]["has_bench_5m"] else "フォールバック", "#38bdf8"),
-                            ("HVNしこり壁 / 機関OB支持帯", f"HVN {_fmt_cur(f['hvn_wall_px'], is_jp) if f.get('hvn_wall_px',0)>0 else '-'} / OB {_fmt_cur(f['ob_sup_px'], is_jp) if f.get('ob_sup_px',0)>0 else '-'}", "#cbd5e1"),
-                            ("対象日曜日エッジ ＋ 直近5日ヒゲ圧力補正", f"{f['dow_wick_pct']:+.2f}%", "#10b981" if f["dow_wick_pct"] >= 0 else "#ef4444"),
-                            (f"台帳自己学習キャリブレーション（過去{f['calib_n']}日）", f"{f['calib_pct']:+.2f}%", "#10b981" if f["calib_pct"] >= 0 else "#ef4444"),
-                            ("場中VWAP・30分勢い・初動15分Gap・指数α補正", f"{f['live_vwap_pct']:+.2f}%", "#10b981" if f["live_vwap_pct"] >= 0 else "#ef4444"),
-                            ("k-NN複合類似日マッチ（指数分離ATR正規化＋コサイン＋RVOL）", ", ".join(cur_snap["traj"]["knn_match"]["matched_dates"][:3]) if cur_snap["traj"]["knn_match"]["matched_dates"] else "場前待機", "#7dd3fc"),
-                            (f"クラスタSGD誤差（{ld.get('date','-')} / {ld.get('cluster','-')}・{ld.get('regime','NEUTRAL')}脳）", f"寄付 {float(ld.get('open_err_pct',0)):+.2f}% / 日中残差 {float(ld.get('intraday_err_pct',0)):+.2f}%", "#fde047"),
-                            ("直近の最大誤差犯人ファクター（過大/過小特定）", f"寄付:{ld.get('culprit_open','-')} / 日中:{ld.get('culprit_intra','-')}", "#fca5a5"),
-                        ]
+                    lm = cur_snap["traj"].get("lab_mods", {})
+                    lmod_s = f"信頼度×{lm.get('lab_trust_mult',1.0):.2f} / VPIN={lm.get('vpin_val','-')} / Kyle-λ={lm.get('kyle_val','-')}{' / 監査官警戒減衰' if lm.get('council_caution') else ''}" if lm.get("has_lab") else "単体検索（デフォルト×1.00）"
+                    rows17 = [
+                        ("EXPANSION レジーム解放ステータス", f"稼働中（{cur_snap['exp_reg']['label']} / 紫線降格・レジサポ反転済）" if cur_snap["exp_active"] else "通常レジーム（朝ロック基準維持）", "#10b981" if cur_snap["exp_active"] else "#94a3b8"),
+                        (f"主連動（{f['mkt_label']} {f['mkt_diff']:+.2f}% × β{f['mkt_beta']:+.2f} × 重み{og_n['macro']:.2f}）", f"{f['macro_gap_pct']:+.2f}%", "#10b981" if f["macro_gap_pct"] >= 0 else "#ef4444"),
+                        (f"為替（ドル円 {f['fx_diff']:+.2f}% × β{f['fx_beta']:+.2f} × 重み{og_n['fx']:.2f}）", f"{f['fx_gap_pct']:+.2f}%", "#10b981" if f["fx_gap_pct"] >= 0 else "#ef4444"),
+                        (f"日英高信頼ニュース時間減衰スコア（一次 {cur_news_r['tier1_cnt']}件・重み{og_n['news']:.2f}）", f"{f['news_gap_pct']:+.2f}%", "#10b981" if f["news_gap_pct"] >= 0 else "#ef4444"),
+                        (f"大口・インサイダー直近30日異変補正（重み{og_n['whale']:.2f}）", f"{f['whale_gap_pct']:+.2f}%", "#10b981" if f["whale_gap_pct"] >= 0 else "#ef4444"),
+                        (f"LAB上位足 方向性・期待度バイアス（寄付重み{og_n['lab_bias']:.2f} / 日中重み{idr_n['lab_bias']:.2f}）", f"{f['lab_bias_pct']:+.2f}%", "#10b981" if f["lab_bias_pct"] >= 0 else "#ef4444"),
+                        ("LAB高度連動ステータス（22日PF/勝率・VPIN・Kyle-λ・監査官）", lmod_s, "#cbd5e1"),
+                        ("出来高時計（Volume Clock）進行エンジン", "有効（累積出来高比例）" if cur_snap["traj"].get("vol_clock_active") else "線形時間フォールバック", "#38bdf8"),
+                        ("日本株 昼休みジャンプ分散 ＆ 後場ギャップ補正", f"σ={cur_snap['traj'].get('lunch_jump_std_pct',0.0):.2f}% / 後場Gap補正={cur_snap['traj'].get('lunch_gap_adj_pct',0.0):+.2f}%" if is_jp else "米国市場（昼休みなし）", "#fde047"),
+                        ("短期30分3分岐 NumPy軽量ロジスティック回帰", f"稼働中（N={cur_snap['traj']['ml_3way_model'].get('n_samples',0)}本学習済・OOS検証合格）" if cur_snap["traj"]["ml_3way_model"].get("fitted") else f"安全待機中（N={cur_snap['traj']['ml_3way_model'].get('n_samples',0)}本 / OOS基準未達または蓄積中）", "#cbd5e1"),
+                        (f"指数ベータ分離5分足モデル（5m β={cur_snap['traj']['bench_beta_5m']:+.2f} / ライブ指数追従 {f['bench_alpha_pct']:+.2f}%）", "有効" if cur_snap["traj"]["has_bench_5m"] else "フォールバック", "#38bdf8"),
+                        ("HVNしこり壁 / 機関OB支持帯", f"HVN {_fmt_cur(f['hvn_wall_px'], is_jp) if f.get('hvn_wall_px',0)>0 else '-'} / OB {_fmt_cur(f['ob_sup_px'], is_jp) if f.get('ob_sup_px',0)>0 else '-'}", "#cbd5e1"),
+                        ("対象日曜日エッジ ＋ 直近5日ヒゲ圧力補正", f"{f['dow_wick_pct']:+.2f}%", "#10b981" if f["dow_wick_pct"] >= 0 else "#ef4444"),
+                        (f"台帳自己学習キャリブレーション（過去{f['calib_n']}日）", f"{f['calib_pct']:+.2f}%", "#10b981" if f["calib_pct"] >= 0 else "#ef4444"),
+                        ("場中VWAP・30分勢い・初動15分Gap・指数α補正", f"{f['live_vwap_pct']:+.2f}%", "#10b981" if f["live_vwap_pct"] >= 0 else "#ef4444"),
+                        ("k-NN複合類似日マッチ（指数分離ATR正規化＋コサイン＋RVOL）", ", ".join(cur_snap["traj"]["knn_match"]["matched_dates"][:3]) if cur_snap["traj"]["knn_match"]["matched_dates"] else "場前待機", "#7dd3fc"),
+                        (f"クラスタSGD誤差（{ld.get('date','-')} / {ld.get('cluster','-')}・{ld.get('regime','NEUTRAL')}脳）", f"寄付 {float(ld.get('open_err_pct',0)):+.2f}% / 日中残差 {float(ld.get('intraday_err_pct',0)):+.2f}%", "#fde047"),
+                        ("直近の最大誤差犯人ファクター（過大/過小特定）", f"寄付:{ld.get('culprit_open','-')} / 日中:{ld.get('culprit_intra','-')}", "#fca5a5"),
+                    ]
+                    with st.expander(f"全ファクター内訳（{len(rows17)}項目）＆ クラスタ別3脳SGD進化重み", expanded=False):
                         st.markdown(f'<div class="dd-dark-box" style="margin-bottom:8px;">{"".join(_frow(l, html.escape(v), c) for l, v, c in rows17)}</div>', unsafe_allow_html=True)
                         st.json({"active_cluster": we["active_cluster"], "shrinkage_alpha": we["shrink_alpha"], "active_regime_brain": we["active_regime"], "total_updates_count": we["updates_count"], "cluster_regime_brains": we["all_regimes"], "last_decomposition": ld})
                         if st.button("クラスタ別3脳SGD進化重みを初期値にリセット", key="dd_reset_weights_btn", use_container_width=True):
@@ -5645,7 +5700,26 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                     bewr = (1.0 / (1.0 + rr)) * 100.0 if rr > 0 else 99.9
                     evv = (win_prob / 100.0) * (csh * rwps) - (1.0 - win_prob / 100.0) * (csh * rps)
                     imp = (csh / max(float(cur_snap["traj"].get("avg_5m_vol", 1.0)), 1.0)) * 100.0
-                    tp_fpt, sl_fpt, tb_tp = _calc_first_passage_prob(spx, def_tp, cur_snap["traj"]["rem_sigma_pct"], cur_snap["active_rem_drift"]), _calc_first_passage_prob(spx, def_sl, cur_snap["traj"]["rem_sigma_pct"], cur_snap["active_rem_drift"]), _calc_two_barrier_tp_prob(spx, def_tp, def_sl, is_long_ev, cur_snap["traj"]["rem_sigma_pct"], cur_snap["active_rem_drift"])
+
+                    mc_ctx_sim = cur_snap["traj"].get("mc_ctx") or {}
+                    raw_sd_sim = mc_ctx_sim.get("step_drifts_rem") or []
+                    n_rem_sim = len(raw_sd_sim)
+                    shk_step_sim = ((cur_snap["shock_ext_pct"] / 100.0) * 0.65 / max(n_rem_sim, 1)) if n_rem_sim > 0 else 0.0
+                    adj_sd_sim = [float(d) + shk_step_sim for d in raw_sd_sim]
+                    mc_sim = _run_vectorized_mc_sim(
+                        spx, def_tp, def_sl, cur_snap["active_bull_trig"], cur_snap["active_bear_trig"], is_long_ev,
+                        mc_ctx_sim.get("slot_inc_stds_rem") or [], adj_sd_sim,
+                        float(mc_ctx_sim.get("vboost", 1.0)), float(mc_ctx_sim.get("hvn_wall_px", 0.0)), float(mc_ctx_sim.get("ob_sup_px", 0.0)),
+                        cur_snap["vp"], cur_snap["exp_dir"], n_paths=500, seed=42,
+                    )
+                    if isinstance(mc_sim, dict) and mc_sim.get("valid"):
+                        tb_tp = float(mc_sim["tb_tp_prob"])
+                        tp_fpt = float(mc_sim["tp_touch_prob"])
+                        sl_fpt = float(mc_sim["sl_touch_prob"])
+                    else:
+                        tp_fpt = _calc_first_passage_prob(spx, def_tp, cur_snap["traj"]["rem_sigma_pct"], cur_snap["active_rem_drift"])
+                        sl_fpt = _calc_first_passage_prob(spx, def_sl, cur_snap["traj"]["rem_sigma_pct"], cur_snap["active_rem_drift"])
+                        tb_tp = _calc_two_barrier_tp_prob(spx, def_tp, def_sl, is_long_ev, cur_snap["traj"]["rem_sigma_pct"], cur_snap["active_rem_drift"])
 
                     st.markdown(f'<div style="font-size:10px;color:#94a3b8;">基準({l_side_ev}): Entry <b>{_fmt_cur(spx, is_jp)}</b> / TP <b>{_fmt_cur(def_tp, is_jp)}</b> / SL <b>{_fmt_cur(def_sl, is_jp)}</b>（残存σ {cur_snap["traj"]["rem_sigma_pct"]*100:.2f}% / 残出来高割合 {int(round(cur_snap["traj"]["rem_frac_now"]*100))}%）</div><div class="dd-ev-grid"><div class="dd-ev-cell"><div class="dd-metric-lbl">適正ロット</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{lcol};">{llbl}</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">RR比 (損益分岐)</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:#fde047;">1:{rr:.2f} ({bewr:.0f}%)</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">1回あたり期待値</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{"#10b981" if evv>0 else "#ef4444"};">{"+" if evv>=0 else ""}{_fmt_cur(evv, is_jp)}</div></div></div><div class="dd-ev-grid" style="margin-top:4px;"><div class="dd-ev-cell"><div class="dd-metric-lbl">SL前TP先達 (二壁FPT)</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{"#10b981" if tb_tp>=35 else "#f59e0b"};">{tb_tp:.1f}% <span style="font-size:8.8px;color:#94a3b8;">(片壁{tp_fpt:.0f}%)</span></div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">大引け迄 SLタッチ</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{"#ef4444" if sl_fpt>=45 else "#94a3b8"};">{sl_fpt:.1f}%</div></div><div class="dd-ev-cell"><div class="dd-metric-lbl">流動性インパクト</div><div style="font-family:JetBrains Mono,monospace;font-size:11.5px;font-weight:800;color:{"#ef4444" if imp>=2.0 else ("#f59e0b" if imp>=0.8 else "#10b981")};">{imp:.2f}%</div></div></div>', unsafe_allow_html=True)
                     if csh > 0 and not sl_b and not tp_p and not jp_ul:
@@ -6367,6 +6441,10 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         ev_c = evp["color"]
         ed_sgn = "+" if evp["edge_pct"] >= 0 else ""
 
+        bp_sc = (snap["active_bull_tgt"] - curr_px) / max(curr_px, 1e-4) * 100.0
+        sp_sc = (snap["active_bear_tgt"] - curr_px) / max(curr_px, 1e-4) * 100.0
+        mp_sc = round(scen_p["range"] + scen_p["fade"], 1)
+
         b_cls_now, b_txt_now = _build_trans_banner_info(
             traj, snap["exp_reg"], snap["active_dip_time"], snap["active_peak_time"],
             snap["cur_vwap_now"], curr_px, is_jp, use_1m, z1, snap["open_anchor_info"],
@@ -6396,6 +6474,25 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             "dd-prob-txt-range": {"text": f"{scen_p['range']:.1f}%"},
             "dd-prob-txt-fade": {"text": f"{scen_p['fade']:.1f}%"},
             "dd-prob-txt-bear": {"text": f"{scen_p['bear']:.1f}%"},
+            "dd-sc-bull-pct": {"text": f"{scen_p['bull']:.1f}%"},
+            "dd-sc-bull-trig": {"text": _fmt_cur(snap["active_bull_trig"], is_jp)},
+            "dd-sc-bull-fpt": {"text": f"{scen_p['fpt_bull_pct']:.1f}%"},
+            "dd-sc-bull-px": {"text": _fmt_cur(snap["active_bull_tgt"], is_jp)},
+            "dd-sc-bull-chg": {"text": f"{bp_sc:+.2f}%"},
+            "dd-sc-bull-bar": {"width": f"{scen_p['bull']:.1f}%"},
+            "dd-sc-mid-pct": {"text": f"{mp_sc:.1f}%"},
+            "dd-sc-dip-t": {"text": snap["active_dip_time"]},
+            "dd-sc-dip-px": {"text": _fmt_cur(snap["active_dip_px"], is_jp)},
+            "dd-sc-peak-t": {"text": snap["active_peak_time"]},
+            "dd-sc-mid-px": {"text": _fmt_cur(snap["active_close_px"], is_jp)},
+            "dd-sc-mid-chg": {"text": f"{snap['active_close_chg']:+.2f}%"},
+            "dd-sc-mid-bar": {"width": f"{mp_sc:.1f}%"},
+            "dd-sc-bear-pct": {"text": f"{scen_p['bear']:.1f}%"},
+            "dd-sc-bear-trig": {"text": _fmt_cur(snap["active_bear_trig"], is_jp)},
+            "dd-sc-bear-fpt": {"text": f"{scen_p['fpt_bear_pct']:.1f}%"},
+            "dd-sc-bear-px": {"text": _fmt_cur(snap["active_bear_tgt"], is_jp)},
+            "dd-sc-bear-chg": {"text": f"{sp_sc:+.2f}%"},
+            "dd-sc-bear-bar": {"width": f"{scen_p['bear']:.1f}%"},
         }
 
         for mk_k in ("SOX", "SP500", "NQ_FUT", "ES_FUT", "NK_FUT", "USDJPY", "US10Y", "OIL", "VIX"):
@@ -6442,13 +6539,15 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             pnl_c = "#10b981" if pm["pnl"] >= 0 else "#ef4444"
             pnl_s = "+" if pm["pnl"] >= 0 else ""
             r_c = "#fde047" if pm["r_mult"] >= 1.0 else ("#10b981" if pm["r_mult"] >= 0 else "#ef4444")
+            rem_loss_patch_txt = "SL超過済（要撤退）" if pm["sl_breached"] else _fmt_cur(pm["rem_loss"], is_jp)
+            rem_loss_patch_col = "#ef4444" if pm["sl_breached"] else "#cbd5e1"
             dom_updates["dd-pos-card"] = {"className": f"dd-pos-hud{' loss' if pm['pnl'] < 0 else ''}"}
             dom_updates["dd-pos-badge"] = {"text": pm["status_badge"], "color": pm["badge_col"]}
             dom_updates["dd-pos-pnl"] = {"text": f"{pnl_s}{_fmt_cur(pm['pnl'], is_jp)} ({pm['pnl_pct']:+.2f}%)", "color": pnl_c}
             dom_updates["dd-pos-rmult"] = {"text": f"{pm['r_mult']:+.2f}R", "color": r_c}
             dom_updates["dd-pos-sldist"] = {"text": f"{pm['sl_dist_pct']:+.2f}%"}
             dom_updates["dd-pos-trailsl"] = {"text": _fmt_cur(pm["trail_sl"], is_jp)}
-            dom_updates["dd-pos-remloss"] = {"text": _fmt_cur(pm["rem_loss"], is_jp)}
+            dom_updates["dd-pos-remloss"] = {"text": rem_loss_patch_txt, "color": rem_loss_patch_col}
 
         sync_meta_key = f"dd_shared_sync_meta_{fc}"
         prev_sync = st.session_state.get(sync_meta_key) or {"px": curr_px, "ts": 0.0, "news_id": ""}
