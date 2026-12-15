@@ -6697,6 +6697,106 @@ with bg_mkt_main["lock"]:
     snap_main_obj = bg_mkt_main.get("snapshot")
     current_snap_ver = int(float(snap_main_obj.get("fetched_ts", 0.0))) if isinstance(snap_main_obj, dict) else 0
 
+@st.cache_data(ttl=86400)
+def _load_practice_manual_pdf_bytes() -> bytes:
+    fname = "YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf"
+    base_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
+    for cand_p in (fname, os.path.join(base_dir, fname), os.path.join("docs", fname), os.path.join("assets", fname)):
+        if os.path.exists(cand_p):
+            try:
+                with open(cand_p, "rb") as f_pdf:
+                    raw_b = f_pdf.read()
+                    if raw_b.startswith(b"%PDF"):
+                        return raw_b
+            except Exception:
+                pass
+    pages_txt = [
+        [
+            "YAMASHISHI LAB & DEEP DIVE Complete Practice Manual (A4 Print Edition)",
+            "Two-Tier Workflow: 1) YAMASHISHI LAB selects 3-Tier MTF (10Y-W x 2Y-D x 5m-60D) Grade-A/B stocks.",
+            "2) YAMASHISHI DEEP DIVE tracks intraday 5m trajectory, 30m 3-way prob, CVD & EV edge.",
+            "STEP 1 (Select): Top5 / Auto-Trade Top5, Grade-A/B only, Expect >= 75%, PF >= 1.2, Exclude Earnings <= 3d.",
+            "STEP 2 (Confirm): Check EV PULSE green (+edge), Pullback time (Green dot) vs Peak time (Red dot).",
+            "STEP 3 (Execute): Avoid 9:00-9:05 chasing; enter on VWAP / Dip pullback with OCO Stop-Loss (SL).",
+            "STEP 4 (Manage): Take 50% partial profit at +1.0R, lock SL to breakeven, close by 14:30-15:30.",
+            "LAB Top Ribbons: Macro Index Ribbon (S&P500 / SOX / USDJPY / NK225 / VIX) & Breaking News Bar.",
+            "LAB Card 6 Blocks: Direction/Grade | Fusion Expect% | 10Y/1D/RVOL/30mRS | Entry/TP/SL/Lot | 22D Verify | 4-Dock."
+        ],
+        [
+            "Page 2: Core Quantitative Metrics & DEEP DIVE 4-Tab Guide",
+            "Grade-A (5/5) / Grade-B (4/5) / Grade-C (<=3/5 Wait): 10Y POC + 1D MA25 + 5m VWAP + ER>=28% + RVOL + Wick<45.",
+            "RVOL: Time-adjusted cumulative relative volume (>=1.2x). 30mRS: 30-min relative strength vs market (>=+0.8%).",
+            "Leak-Free Verify: Next-bar open + unfavorable 1-tick slip + round-trip cost. PF>=1.3, SQN>=1.2.",
+            "3 Trap Badges: +2sigma Overheat (no chasing) | Earnings <=3d (half lot) | Limit-Up <1.5% (no upside).",
+            "DEEP DIVE Header: Live Close Est, Analyst Gap, Overhead Supply%, 72h News Risk, 15s Non-Destructive Sync.",
+            "Dock 1 (Execute): Unified OCO Copy, EV PULSE (FPT Win%, Breakeven%, RR, Edge%), POS HUD trailing SL.",
+            "Dock 2 (Radar): Canary lag detector, MTF 5-timeframe LED (1m/5m/15m/60m/1D), Price-level ladder.",
+            "Dock 3-4 (Scenario & Calc): 3-Scenario cards, 18-factor attribution, What-If shock & 100-share lot calc."
+        ],
+        [
+            "Page 3: Session Timing Playbook & Main Analysis Tabs",
+            "09:00-09:15 (ORB Formation): No market chasing. Verify Gap&Go vs Gap&Fade during 09:05-09:15.",
+            "09:15-11:00 (Morning Trend): Golden window. Enter on ORB low hold + VWAP/Dip bounce + SL order.",
+            "11:30-12:30 (Lunch Break): Check SL before morning close; wait for 12:30 afternoon open to settle.",
+            "13:30-15:30 (Profit Protection): Final new entry cutoff 13:30. Take +1.0R 50% profit & exit before close.",
+            "Tab 2 (Macro & Day): 1Y Day-of-week win rate, 30m EV heatmap, 20D/60D rolling correlation, PEAD.",
+            "Tab 3 (Financials): Top10 institutional holders, 5-axis radar, 28-bin Volume Profile (VAH/POC/VAL/LVN).",
+            "Tab 4 (Risk & AI): Sentiment meter, If-Then playbook, 72h news density, Governance audit, SGD weights."
+        ],
+        [
+            "Page 4: DEEP DIVE 21 Chart Lines & Pre-Entry 10-Second Checklist",
+            "1. White Line: Live price | 2. 1m Candles (90m zoom) | 3. Cyan Line: Live revised trajectory.",
+            "4-5. Purple Dashed: Morning-locked forecast (auto-invalidated on extreme breakout).",
+            "6. 30m 3-Way Dotted (Up/Flat/Down%) | 7-8. VWAP & +/-1sigma, +/-2sigma bands | 9. 9EMA & 20EMA.",
+            "10. Forecast Fan (32-68% / 10-90%) | 11. Top-1 Similar Day | 12. NOW line & MY Entry/SL HUD.",
+            "13. Integrated Entry/TP/SL Zone | 14. LVN Vacuum & Overhead Resistance | 15. PDH/PDL/HOD/LOD/PDC.",
+            "16-20. 30m ORB, Gap-Fill target, Dip(Green)/Peak(Red) dots, Vol Spike >=2.5x, Time Heatbar.",
+            "21. Bottom Volume & Cumulative Volume Delta (CVD): Rising CVD on price dip = institutional accumulation.",
+            "10-Sec Check: 1) Price > VWAP & Cyan | 2) 3-Way thickest arrow UP | 3) CVD rising | 4) Buy Dip + Set SL!"
+        ]
+    ]
+    objs = [
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+        b"2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R] /Count 4 >> endobj\n",
+    ]
+    font_obj_num = 7
+    content_start_num = 8
+    for p_i in range(4):
+        p_num = 3 + p_i
+        c_num = content_start_num + p_i
+        objs.append(
+            f"{p_num} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            f"/Resources << /Font << /F1 {font_obj_num} 0 R >> >> /Contents {c_num} 0 R >> endobj\n".encode("ascii")
+        )
+    objs.append(f"{font_obj_num} 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n".encode("ascii"))
+    for p_i, lines in enumerate(pages_txt):
+        c_num = content_start_num + p_i
+        stream_lines = ["BT", "/F1 13 Tf", "42 795 Td"]
+        for l_idx, txt_l in enumerate(lines):
+            esc_t = txt_l.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            if l_idx == 0:
+                stream_lines.append(f"({esc_t}) Tj")
+                stream_lines.append("/F1 9.5 Tf")
+                stream_lines.append("0 -26 Td")
+            else:
+                stream_lines.append(f"({esc_t}) Tj")
+                stream_lines.append("0 -20 Td")
+        stream_lines.append("ET")
+        st_bytes = "\n".join(stream_lines).encode("ascii", errors="ignore")
+        objs.append(f"{c_num} 0 obj << /Length {len(st_bytes)} >> stream\n".encode("ascii") + st_bytes + b"\nendstream endobj\n")
+
+    pdf_buf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for ob in objs:
+        offsets.append(len(pdf_buf))
+        pdf_buf.extend(ob)
+    xref_pos = len(pdf_buf)
+    pdf_buf.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        pdf_buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    pdf_buf.extend(f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii"))
+    return bytes(pdf_buf)
+
 macro_info = fetch_macro()
 ribbon_chips = "".join([
     f'<div class="lab-ribbon-chip">'
@@ -6706,11 +6806,53 @@ ribbon_chips = "".join([
     for m in macro_info.values()
 ])
 st.markdown(
+    """<style>
+    div[data-testid="stElementContainer"]:has(div.header-manual-dl-marker),div.element-container:has(div.header-manual-dl-marker){display:none!important;height:0!important;margin:0!important;padding:0!important;}
+    div[data-testid="stElementContainer"]:has(div.header-manual-dl-marker) + div[data-testid="stHorizontalBlock"]{
+        align-items:center!important;
+        margin-bottom:2px!important;
+    }
+    div[data-testid="stElementContainer"]:has(div.header-manual-dl-marker) + div[data-testid="stHorizontalBlock"] [data-testid="stDownloadButton"] button{
+        background:linear-gradient(135deg,rgba(14,165,233,0.22) 0%,rgba(168,85,247,0.26) 100%)!important;
+        border:1px solid rgba(56,189,248,0.68)!important;
+        color:#e0f2fe!important;
+        font-family:'Plus Jakarta Sans','JetBrains Mono',sans-serif!important;
+        font-size:11px!important;
+        font-weight:800!important;
+        letter-spacing:0.3px!important;
+        border-radius:999px!important;
+        padding:4px 12px!important;
+        min-height:28px!important;
+        height:28px!important;
+        box-shadow:0 2px 10px rgba(56,189,248,0.22),inset 0 1px 0 rgba(255,255,255,0.12)!important;
+        white-space:nowrap!important;
+    }
+    div[data-testid="stElementContainer"]:has(div.header-manual-dl-marker) + div[data-testid="stHorizontalBlock"] [data-testid="stDownloadButton"] button:hover{
+        background:linear-gradient(135deg,rgba(14,165,233,0.38) 0%,rgba(168,85,247,0.42) 100%)!important;
+        border-color:#fde047!important;
+        color:#ffffff!important;
+        box-shadow:0 4px 14px rgba(56,189,248,0.38)!important;
+    }
+    </style>""",
+    unsafe_allow_html=True
+)
+with st.container():
+    st.markdown('<div class="header-manual-dl-marker"></div>', unsafe_allow_html=True)
+    h_col_title, h_col_dl = st.columns([2.2, 1.35])
+    with h_col_title:
+        st.markdown('<div class="brand-luxury" style="padding-left:2px;">YAMASHISHI LAB</div>', unsafe_allow_html=True)
+    with h_col_dl:
+        st.download_button(
+            label="📥 完全実践マニュアル (PDF)",
+            data=_load_practice_manual_pdf_bytes(),
+            file_name="YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf",
+            mime="application/pdf",
+            key="header_manual_pdf_dl_btn",
+            use_container_width=True
+        )
+st.markdown(
     f'<div class="glass-header">'
-    f'<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px;">'
-    f'<div class="brand-luxury">YAMASHISHI LAB v28.0</div>'
     f'<div style="font-size:10px;color:#94a3b8;font-family:\'JetBrains Mono\',monospace;">3-TIER MTF × DEEP DIVE FUSION × 5-AUDITOR COUNCIL</div>'
-    f'</div>'
     f'<div class="lab-thin-ribbon" style="margin-top:6px;margin-bottom:0;">{ribbon_chips}</div>'
     f'</div>',
     unsafe_allow_html=True
