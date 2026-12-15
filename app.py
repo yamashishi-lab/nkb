@@ -363,7 +363,7 @@ UPCOMING_IPO_WATCHLIST = [
         "stage_label": "🟣 米国メガIPO監視候補（宇宙・衛星通信）",
         "name": "SpaceX / Starlink（スペースX・スターリンク）",
         "market": "米国NASDAQ / NYSE（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場実態検証中",
+        "listing_date_disp": "マルチソース上場検証中",
         "offer_info": "市場データ・SEC登録情報照合中",
         "bb_info": "SEC EDGAR / 市場取引ステータス照合中",
         "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス（観測）",
@@ -1277,6 +1277,10 @@ div[data-testid="stElementContainer"]:has(div.top-nav-marker),div.element-contai
 .fixed-top-nav-bar button:hover{background:rgba(15,23,42,0.98)!important;border-color:#38bdf8!important;color:#ffffff!important;box-shadow:0 4px 16px rgba(56,189,248,0.35)!important;}
 .fixed-top-nav-bar button:active{background:rgba(56,189,248,0.22)!important;border-color:#fde047!important;color:#fde047!important;transform:scale(0.96)!important;}
 div[data-testid="stElementContainer"]:has(div.top-breaking-news-marker),div.element-container:has(div.top-breaking-news-marker){display:none!important;height:0!important;margin:0!important;padding:0!important;}
+div[data-testid="stElementContainer"]:has(div.top-breaking-news-marker) + div[data-testid="stElementContainer"],
+div.element-container:has(div.top-breaking-news-marker) + div.element-container{
+    margin-top:-10px!important;
+}
 div[data-testid="stElementContainer"]:has(div.top-breaking-news-marker) + div[data-testid="stElementContainer"] button,
 div.element-container:has(div.top-breaking-news-marker) + div.element-container button{
     width:100%!important;
@@ -1290,8 +1294,8 @@ div.element-container:has(div.top-breaking-news-marker) + div.element-container 
     padding:4px 10px!important;
     min-height:30px!important;
     height:30px!important;
-    margin-top:2px!important;
-    margin-bottom:6px!important;
+    margin-top:0px!important;
+    margin-bottom:4px!important;
     box-shadow:0 3px 12px rgba(220,38,38,0.35)!important;
     text-align:left!important;
     justify-content:flex-start!important;
@@ -1418,8 +1422,8 @@ div[data-testid="stPills"] button, div[data-testid="stRadio"] label{
 .cross-filter-count{font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#7dd3fc;font-weight:700;margin:0 0 6px 2px;}
 .tab-guide-banner{background:rgba(14,165,233,0.12);border:1px solid rgba(56,189,248,0.34);border-left:3px solid #38bdf8;border-radius:7px;padding:6px 10px;margin:4px 0 8px 0;font-size:11px;color:#e0f2fe;line-height:1.55;}
 .brand-luxury{font-family:'Cinzel',serif!important;font-size:clamp(16px,4.2vw,23px)!important;font-weight:800!important;letter-spacing:clamp(1px,0.5vw,3px)!important;background:linear-gradient(90deg,#f8fafc 0%,#38bdf8 50%,#a855f7 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;line-height:1.25;white-space:nowrap!important;display:block;width:100%;}
-.glass-header{background:radial-gradient(circle at top right,rgba(168,85,247,0.14),transparent 60%),linear-gradient(145deg,#0f172a 0%,#070b14 100%);border:1px solid rgba(148,163,184,0.2);border-radius:12px;padding:10px 13px;margin-bottom:6px;box-shadow:0 8px 24px rgba(0,0,0,0.5);}
-.lab-thin-ribbon{display:flex!important;flex-wrap:nowrap!important;align-items:center!important;overflow-x:auto!important;-webkit-overflow-scrolling:touch!important;scrollbar-width:none!important;gap:6px!important;padding:3px 2px!important;margin-bottom:6px!important;white-space:nowrap!important;}
+.glass-header{background:radial-gradient(circle at top right,rgba(168,85,247,0.14),transparent 60%),linear-gradient(145deg,#0f172a 0%,#070b14 100%);border:1px solid rgba(148,163,184,0.2);border-radius:12px;padding:8px 13px;margin-bottom:2px;box-shadow:0 8px 24px rgba(0,0,0,0.5);}
+.lab-thin-ribbon{display:flex!important;flex-wrap:nowrap!important;align-items:center!important;overflow-x:auto!important;-webkit-overflow-scrolling:touch!important;scrollbar-width:none!important;gap:6px!important;padding:2px 2px!important;margin-bottom:6px!important;white-space:nowrap!important;}
 .lab-thin-ribbon::-webkit-scrollbar{display:none!important;}
 .lab-ribbon-chip{display:inline-flex;align-items:center;gap:4px;background:rgba(15,23,42,0.88);border:1px solid rgba(148,163,184,0.2);border-radius:6px;padding:3px 8px;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;font-size:10.5px;flex-shrink:0;}
 .rank-card,.search-result-card{background:linear-gradient(180deg,#0f172a 0%,#070b14 100%)!important;color:#f8fafc!important;border-radius:12px;padding:10px 12px;margin-top:6px;margin-bottom:3px;box-shadow:0 8px 22px rgba(0,0,0,0.55);border:1px solid rgba(148,163,184,0.22);border-left:4px solid #10b981;font-variant-numeric:tabular-nums;}
@@ -6810,7 +6814,7 @@ manual_pdf_b64 = _load_practice_manual_pdf_b64()
 manual_dl_fname = html.escape("YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf")
 manual_pill_html = (
     f'<a href="data:application/pdf;base64,{manual_pdf_b64}" download="{manual_dl_fname}" title="実践マニュアルPDFをダウンロード" '
-    f'style="display:inline-flex;align-items:center;gap:4px;padding:3px 10px;margin-left:14px;border-radius:999px;'
+    f'style="display:inline-flex;align-items:center;gap:4px;padding:3px 10px;margin-left:auto;border-radius:999px;'
     f'background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;'
     f'font-family:\'Plus Jakarta Sans\',\'JetBrains Mono\',sans-serif;font-size:10px;font-weight:800;'
     f'letter-spacing:0.3px;text-decoration:none;white-space:nowrap;flex-shrink:0;'
@@ -6824,7 +6828,7 @@ manual_pill_html = (
 )
 st.markdown(
     f'<div class="glass-header">'
-    f'<div style="display:flex;align-items:center;min-width:0;">'
+    f'<div style="display:flex;align-items:center;justify-content:space-between;width:100%;min-width:0;">'
     f'<div class="brand-luxury" style="width:auto;flex-shrink:1;overflow:hidden;text-overflow:ellipsis;">YAMASHISHI LAB</div>'
     f'{manual_pill_html}'
     f'</div>'
