@@ -4,7 +4,7 @@ import streamlit.components.v1 as components
 import yfinance as yf
 import pandas as pd
 import numpy as np
-import unicodedata, hashlib, hmac, json, os, re, ssl, smtplib, time, threading, sqlite3, uuid, traceback, secrets, html, random, math, copy
+import unicodedata, hashlib, hmac, json, os, re, ssl, smtplib, time, threading, sqlite3, uuid, traceback, secrets, html, random, math, copy, base64
 import urllib.parse, urllib.request, urllib.error, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
@@ -846,122 +846,218 @@ def save_llm_encrypted(model: str, api_key: str):
 def load_moomoo_cfg() -> dict:
     raw = db_get("moomoo_cfg", {})
     if not isinstance(raw, dict): raw = {}
-    tok = decrypt_generic_secret(raw.get("enc_access_token", ""))
-    if not tok:
-        tok = _safe_get_env_or_secret("MOOMOO_ACCESS_TOKEN")
+    app_key = decrypt_generic_secret(raw.get("enc_app_key", ""))
+    if not app_key:
+        app_key = _safe_get_env_or_secret("MOOMOO_APP_KEY")
+    priv_key = decrypt_generic_secret(raw.get("enc_private_key", ""))
+    if not priv_key:
+        priv_key = _safe_get_env_or_secret("MOOMOO_PRIVATE_KEY")
+    priv_key = str(priv_key or "").replace("\\n", "\n").strip()
     jp_rt = bool(raw.get("jp_realtime_enabled", False))
     if not jp_rt:
         env_jp = _safe_get_env_or_secret("MOOMOO_JP_REALTIME").lower()
         jp_rt = env_jp in ("1", "true", "yes", "on")
-    base_url = str(raw.get("base_url") or _safe_get_env_or_secret("MOOMOO_BASE_URL") or "https://openapi.moomoo.com/v1").strip().rstrip("/")
-    return {"access_token": tok, "jp_realtime_enabled": jp_rt, "base_url": base_url, "auto_trade_reserved": True}
+    base_url = str(raw.get("base_url") or _safe_get_env_or_secret("MOOMOO_BASE_URL") or "https://webapi.moomoo.com").strip().rstrip("/")
+    return {
+        "app_key": str(app_key or "").strip(),
+        "private_key": priv_key,
+        "jp_realtime_enabled": jp_rt,
+        "base_url": base_url,
+        "auto_trade_reserved": True,
+    }
 
-def save_moomoo_encrypted(access_token: str, jp_realtime_enabled: bool, base_url: str = "https://openapi.moomoo.com/v1"):
-    clean_t = str(access_token or "").strip()
-    clean_u = str(base_url or "https://openapi.moomoo.com/v1").strip().rstrip("/") or "https://openapi.moomoo.com/v1"
+def save_moomoo_encrypted(app_key: str, private_key: str, jp_realtime_enabled: bool, base_url: str = "https://webapi.moomoo.com"):
+    clean_ak = str(app_key or "").strip()
+    clean_pk = str(private_key or "").replace("\\n", "\n").strip()
+    clean_u = str(base_url or "https://webapi.moomoo.com").strip().rstrip("/") or "https://webapi.moomoo.com"
     db_set("moomoo_cfg", {
-        "enc_access_token": encrypt_secret_str(clean_t) if clean_t else "",
+        "enc_app_key": encrypt_secret_str(clean_ak) if clean_ak else "",
+        "enc_private_key": encrypt_secret_str(clean_pk) if clean_pk else "",
         "jp_realtime_enabled": bool(jp_realtime_enabled),
         "base_url": clean_u,
         "auto_trade_reserved": True,
     })
 
-def to_moomoo_security(full_code: str) -> dict:
+def to_moomoo_symbol(full_code: str) -> str:
     fc = str(full_code or "").strip().upper()
     if fc.endswith(".T"):
-        return {"market": "JP", "code": fc.replace(".T", "")}
-    return {"market": "US", "code": fc}
+        return f"JP.{fc.replace('.T', '')}"
+    return f"US.{fc}"
 
-def test_moomoo_readonly_api(access_token: str, base_url: str = "https://openapi.moomoo.com/v1") -> tuple:
-    tok = str(access_token or "").strip()
-    if not tok:
-        return False, "moomoo アクセストークンが空です。"
-    u = (str(base_url or "https://openapi.moomoo.com/v1").strip().rstrip("/")) + "/quote/snapshot"
-    hdrs = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": "YamashishiLab/3.0"}
+def build_moomoo_signed_headers(app_key: str, private_key_pem: str, method: str, path: str, query_str: str = "", body_bytes: bytes = b"") -> dict:
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.hazmat.primitives import hashes
+
+    ts_ms = str(int(time.time() * 1000))
+    nonce = secrets.token_hex(16)
+    method_u = str(method or "GET").upper()
+    body_part = hashlib.sha256(body_bytes).hexdigest().lower() if body_bytes else ""
+    signing_str = f"{ts_ms}\n{method_u}\n{path}\n{query_str}\n{body_part}"
+
+    pem_norm = str(private_key_pem or "").replace("\\n", "\n").strip()
+    priv = load_pem_private_key(pem_norm.encode("utf-8"), password=None)
+    if isinstance(priv, Ed25519PrivateKey):
+        sig_bytes = priv.sign(signing_str.encode("utf-8"))
+    else:
+        sig_bytes = priv.sign(signing_str.encode("utf-8"), padding.PKCS1v15(), hashes.SHA256())
+
+    return {
+        "X-Api-Key": str(app_key).strip(),
+        "X-Timestamp": ts_ms,
+        "X-Nonce": nonce,
+        "Authorization": base64.b64encode(sig_bytes).decode("ascii"),
+        "Accept": "application/json",
+        "User-Agent": "YamashishiLab/3.0",
+    }
+
+def moomoo_rest_get(path: str, query_str: str = "", app_key: str = "", private_key: str = "", base_url: str = "", timeout: float = 5.0) -> dict:
+    cfg = load_moomoo_cfg()
+    ak = (app_key or cfg.get("app_key", "")).strip()
+    pk = (private_key or cfg.get("private_key", "")).strip()
+    bu = (base_url or cfg.get("base_url", "https://webapi.moomoo.com")).rstrip("/")
+    if not ak or not pk:
+        return {}
+    hdrs = build_moomoo_signed_headers(ak, pk, "GET", path, query_str=query_str)
+    full_url = f"{bu}{path}?{query_str}" if query_str else f"{bu}{path}"
+    raw_b = http_get_bytes(full_url, headers=hdrs, timeout=timeout)
+    return json.loads(raw_b.decode("utf-8", errors="ignore"))
+
+def moomoo_rest_post(path: str, payload: dict, app_key: str = "", private_key: str = "", base_url: str = "", timeout: float = 5.0) -> dict:
+    cfg = load_moomoo_cfg()
+    ak = (app_key or cfg.get("app_key", "")).strip()
+    pk = (private_key or cfg.get("private_key", "")).strip()
+    bu = (base_url or cfg.get("base_url", "https://webapi.moomoo.com")).rstrip("/")
+    if not ak or not pk:
+        return {}
+    body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    hdrs = build_moomoo_signed_headers(ak, pk, "POST", path, query_str="", body_bytes=body_bytes)
+    hdrs["Content-Type"] = "application/json"
+    full_url = f"{bu}{path}"
+    sess = _get_http_session()
+    if sess is not None:
+        try:
+            resp = sess.post(full_url, data=body_bytes, headers=hdrs, timeout=timeout)
+            if resp.status_code >= 400:
+                raise HttpResponseError(resp.status_code, resp.reason, (resp.text or "")[:300])
+            return json.loads(resp.content.decode("utf-8", errors="ignore"))
+        except HttpResponseError:
+            raise
+        except Exception:
+            pass
+    req = urllib.request.Request(full_url, data=body_bytes, headers=hdrs, method="POST")
     try:
-        _, resp_b = http_post_json(u, {"securities": [{"market": "US", "code": "NVDA"}]}, headers=hdrs, timeout=6.0)
-        data = json.loads(resp_b.decode("utf-8", errors="ignore"))
-        ret_code = data.get("retType", data.get("code", 0))
-        if int(ret_code or 0) in (0, 200) and ("data" in data or "snapshotList" in data or "result" in data):
-            return True, "moomoo Quote API 接続成功（V1 米国株リアルタイム・情報系利用可能 / 自動売買は安全保留中）"
-        return False, f"API応答コード異常: {str(data.get('retMsg') or data.get('message') or data)[:120]}"
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()) as r:
+            return json.loads(r.read().decode("utf-8", errors="ignore"))
+    except urllib.error.HTTPError as he:
+        eb = ""
+        try: eb = he.read().decode("utf-8", errors="ignore")[:300]
+        except Exception: pass
+        raise HttpResponseError(he.code, str(he.reason), eb)
+
+def test_moomoo_readonly_api(app_key: str, private_key: str, base_url: str = "https://webapi.moomoo.com") -> tuple:
+    ak = str(app_key or "").strip()
+    pk = str(private_key or "").replace("\\n", "\n").strip()
+    if not ak or not pk:
+        return False, "AppKey ID と Private Key（PEM全文）の両方を入力してください。"
+    if "BEGIN PRIVATE KEY" not in pk:
+        return False, "Private Key は -----BEGIN PRIVATE KEY----- から -----END PRIVATE KEY----- まで全文を貼り付けてください。"
+    today_d = now_jst().date()
+    start_s = (today_d - timedelta(days=7)).strftime("%Y-%m-%d")
+    end_s = today_d.strftime("%Y-%m-%d")
+    try:
+        data = moomoo_rest_get(
+            "/api/v1.0/quote/trading-days",
+            query_str=f"market=US&start={start_s}&end={end_s}",
+            app_key=ak,
+            private_key=pk,
+            base_url=base_url,
+            timeout=6.0,
+        )
+        code_val = data.get("code", data.get("retType", 0))
+        if int(code_val or 0) in (0, 200) and ("data" in data or "trading_days" in str(data)):
+            return True, "moomoo WebAPI (Ed25519署名認証) 接続成功（V1 米国株チャート・情報系利用可能 / 自動売買は保留中）"
+        return False, f"API応答エラー: {str(data)[:160]}"
     except HttpResponseError as he:
-        return False, f"HTTP {he.code}: {he.reason}"
+        return False, f"HTTP {he.code}: {he.body[:140] or he.reason}"
     except Exception as e:
-        return False, f"通信例外: {type(e).__name__}"
+        return False, f"署名または通信例外: {type(e).__name__} ({str(e)[:100]})"
 
 def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int = 120):
     cfg = load_moomoo_cfg()
-    tok = cfg.get("access_token", "")
-    if not tok:
+    if not cfg.get("app_key") or not cfg.get("private_key"):
         return None
     is_jp = str(full_code).strip().upper().endswith(".T")
     if is_jp and not cfg.get("jp_realtime_enabled", False):
         return None
-    sec = to_moomoo_security(full_code)
-    ktype = "K_1M" if interval == "1m" else ("K_DAY" if interval == "1d" else "K_5M")
-    u = f"{cfg['base_url']}/quote/history-kline"
-    hdrs = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": "YamashishiLab/3.0"}
+    sym = to_moomoo_symbol(full_code)
+    ktype = 1 if interval == "1m" else (2 if interval == "1d" else 6)
+    num_clamped = min(max(int(count), 10), 370)
+    end_s = (now_jst() + timedelta(days=1)).strftime("%Y-%m-%d")
+    path = f"/api/v1.0/quote/{sym}/history-kline"
+    q_str = f"end={end_s}&ktype={ktype}&num={num_clamped}"
     try:
-        _, resp_b = http_post_json(
-            u,
-            {"security": sec, "ktype": ktype, "rehab_type": "FORWARD", "max_count": int(count)},
-            headers=hdrs,
-            timeout=4.0,
-        )
-        data = json.loads(resp_b.decode("utf-8", errors="ignore"))
-        klist = (data.get("data") or {}).get("klineList") or data.get("klineList") or []
+        data = moomoo_rest_get(path, query_str=q_str, timeout=4.5)
+        d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+        klist = d_obj.get("kline_list") or data.get("kline_list") or []
         if not isinstance(klist, list) or len(klist) < 5:
             return None
+        vol_prec = int(d_obj.get("volume_precision") or 0)
+        vol_div = float(10 ** vol_prec) if vol_prec > 0 else 1.0
         rows, idx_list = [], []
         tz_t = JST if is_jp else timezone(timedelta(hours=-5))
         for item in klist:
-            ts_raw = item.get("time") or item.get("timestamp")
-            if not ts_raw:
+            if not isinstance(item, dict):
                 continue
-            dt_obj = pd.to_datetime(ts_raw, errors="coerce")
+            ts_ms = item.get("time_key") or item.get("timestamp")
+            if not ts_ms:
+                continue
+            dt_obj = pd.to_datetime(int(ts_ms), unit="ms", utc=True, errors="coerce")
             if dt_obj is None or pd.isna(dt_obj):
                 continue
-            if dt_obj.tzinfo is None:
-                dt_obj = dt_obj.tz_localize(tz_t)
-            else:
-                dt_obj = dt_obj.tz_convert(tz_t)
-            o_v = float(item.get("openPrice") or item.get("open") or 0.0)
-            h_v = float(item.get("highPrice") or item.get("high") or 0.0)
-            l_v = float(item.get("lowPrice") or item.get("low") or 0.0)
-            c_v = float(item.get("closePrice") or item.get("close") or 0.0)
-            v_v = float(item.get("volume") or 0.0)
+            dt_obj = dt_obj.tz_convert(tz_t)
+            c_v = float(item.get("close") or 0.0)
             if c_v <= 0:
                 continue
+            o_v = float(item.get("open") or c_v)
+            h_v = float(item.get("high") or c_v)
+            l_v = float(item.get("low") or c_v)
+            v_v = max(float(item.get("volume") or 0.0) / vol_div, 0.0)
             idx_list.append(dt_obj)
-            rows.append({"Open": o_v or c_v, "High": h_v or c_v, "Low": l_v or c_v, "Close": c_v, "Volume": max(v_v, 0.0)})
+            rows.append({"Open": o_v, "High": h_v, "Low": l_v, "Close": c_v, "Volume": v_v})
         if len(rows) < 5:
             return None
         df_mm = pd.DataFrame(rows, index=pd.DatetimeIndex(idx_list))
-        df_mm = df_mm[~df_mm.index.duplicated(keep="last")].sort_index()
-        return df_mm
+        return df_mm[~df_mm.index.duplicated(keep="last")].sort_index()
     except Exception:
         return None
 
 def fetch_moomoo_search_news(keyword: str, max_items: int = 8) -> list:
     cfg = load_moomoo_cfg()
-    tok = cfg.get("access_token", "")
-    if not tok or not keyword:
+    if not cfg.get("app_key") or not cfg.get("private_key") or not keyword:
         return []
-    u = f"{cfg['base_url']}/search"
-    hdrs = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": "YamashishiLab/3.0"}
+    q_str = f"keyword={urllib.parse.quote(str(keyword))}&limit={int(max_items)}"
     try:
-        _, resp_b = http_post_json(u, {"keyword": str(keyword), "type": "news", "limit": int(max_items)}, headers=hdrs, timeout=3.8)
-        data = json.loads(resp_b.decode("utf-8", errors="ignore"))
-        raw_l = (data.get("data") or {}).get("list") or data.get("list") or []
+        data = moomoo_rest_get("/api/v1.0/news/search", query_str=q_str, timeout=3.8)
+        d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+        raw_l = d_obj.get("list") or d_obj.get("items") or d_obj.get("news_list") or data.get("list") or []
+        if not isinstance(raw_l, list):
+            return []
         out = []
-        for it in raw_l[:max_items]:
+        for it in raw_l[:int(max_items)]:
             if not isinstance(it, dict):
                 continue
             title = str(it.get("title") or it.get("headline") or "").strip()
             if not title:
                 continue
-            pub_s = str(it.get("pubTime") or it.get("time") or "").strip()
+            pub_raw = it.get("pub_time") or it.get("pubTime") or it.get("timestamp") or it.get("time") or ""
+            if isinstance(pub_raw, (int, float)) and pub_raw > 1e9:
+                unit_s = "ms" if pub_raw > 1e12 else "s"
+                dt_p = pd.to_datetime(int(pub_raw), unit=unit_s, utc=True, errors="coerce")
+                pub_s = dt_p.tz_convert(JST).strftime("%Y-%m-%d %H:%M") if (dt_p is not None and not pd.isna(dt_p)) else ""
+            else:
+                pub_s = str(pub_raw).strip()
             src_s = str(it.get("source") or "moomoo Wire").strip()
             lnk_s = str(it.get("url") or it.get("link") or "https://www.moomoo.com/").strip()
             sum_s = str(it.get("summary") or it.get("abstract") or title).strip()
@@ -972,20 +1068,31 @@ def fetch_moomoo_search_news(keyword: str, max_items: int = 8) -> list:
 
 def fetch_moomoo_earnings_days(full_code: str):
     cfg = load_moomoo_cfg()
-    tok = cfg.get("access_token", "")
-    if not tok:
+    if not cfg.get("app_key") or not cfg.get("private_key"):
         return None
-    sec = to_moomoo_security(full_code)
-    u = f"{cfg['base_url']}/calendar/earnings"
-    hdrs = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": "YamashishiLab/3.0"}
+    fc_u = str(full_code or "").strip().upper()
+    is_jp = fc_u.endswith(".T")
+    mkt = "JP" if is_jp else "US"
+    sym = to_moomoo_symbol(fc_u)
+    code4 = fc_u.replace(".T", "")
+    today_d = now_jst().date()
+    start_s = today_d.strftime("%Y-%m-%d")
+    end_s = (today_d + timedelta(days=7)).strftime("%Y-%m-%d")
+    q_str = f"market={mkt}&start={start_s}&end={end_s}"
     try:
-        _, resp_b = http_post_json(u, {"security": sec}, headers=hdrs, timeout=3.5)
-        data = json.loads(resp_b.decode("utf-8", errors="ignore"))
-        ev_list = (data.get("data") or {}).get("list") or data.get("list") or []
-        today_d = now_jst().date()
+        data = moomoo_rest_get("/api/v1.0/quote/earnings-calendar", query_str=q_str, timeout=3.8)
+        d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+        ev_list = d_obj.get("list") or d_obj.get("items") or d_obj.get("earnings_list") or data.get("list") or []
+        if not isinstance(ev_list, list):
+            return None
         future_days = []
         for ev in ev_list:
-            d_str = str(ev.get("date") or ev.get("earningsDate") or "")[:10]
+            if not isinstance(ev, dict):
+                continue
+            ev_sym = str(ev.get("symbol") or ev.get("code") or "").strip().upper()
+            if ev_sym not in (sym, code4, fc_u):
+                continue
+            d_str = str(ev.get("date") or ev.get("earnings_date") or ev.get("earningsDate") or "")[:10]
             if not d_str:
                 continue
             ts = pd.to_datetime(d_str, errors="coerce")
@@ -1958,19 +2065,20 @@ def render_admin_control_center():
         st.markdown("<hr style='margin:14px 0; border-color:rgba(56,189,248,0.25);'><h4>🐂 moomoo証券 API 暗号化設定（V1ハイブリッド相場・情報連携 ／ 自動売買は保留）</h4>", unsafe_allow_html=True)
         mm_cur = load_moomoo_cfg()
         st.caption("🔒 取引パスコード（暗証番号）は一切登録不要です。V1では米国株リアルタイム相場＋日米ニュース・決算情報APIが即座に稼働し、3ヶ月後のV2昇格後に下のトグルをONにすると日本株リアルタイムも有効化されます。")
-        in_mm_tok = st.text_input("🔑 moomoo OAuth Access Token (MOOMOO_ACCESS_TOKEN)", value=mm_cur.get("access_token", ""), type="password", key="admin_mm_tok_input")
+        in_mm_ak = st.text_input("🔑 moomoo AppKey ID (MOOMOO_APP_KEY)", value=mm_cur.get("app_key", ""), type="password", key="admin_mm_ak_input")
+        in_mm_pk = st.text_area("🔐 moomoo Private Key PEM全文 (MOOMOO_PRIVATE_KEY)", value=mm_cur.get("private_key", ""), height=95, key="admin_mm_pk_input", placeholder="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----")
         mc1, mc2 = st.columns([2, 1.5])
-        in_mm_url = mc1.text_input("🌐 REST Base URL", value=mm_cur.get("base_url", "https://openapi.moomoo.com/v1"), key="admin_mm_url_input")
+        in_mm_url = mc1.text_input("🌐 REST Base URL", value=mm_cur.get("base_url", "https://webapi.moomoo.com"), key="admin_mm_url_input")
         in_mm_jp = mc2.checkbox("🇯🇵 日本株リアルタイム有効化 (V2昇格後にON)", value=bool(mm_cur.get("jp_realtime_enabled", False)), key="admin_mm_jp_chk")
         mb1, mb2 = st.columns([1, 1])
         if mb1.button("💾 moomoo API設定を暗号化保存", use_container_width=True):
-            save_moomoo_encrypted(in_mm_tok, in_mm_jp, in_mm_url)
-            st.success("✅ moomoo API設定を暗号化保存しました（自動売買は保留ロック中）。")
+            save_moomoo_encrypted(in_mm_ak, in_mm_pk, in_mm_jp, in_mm_url)
+            st.success("✅ moomoo AppKey / 秘密鍵を暗号化保存しました（自動売買は保留ロック中）。")
         if mb2.button("⚡ moomoo API 接続テスト実行", use_container_width=True):
-            with st.spinner("moomoo Quote REST API 接続テスト中..."):
-                ok_m, msg_m = test_moomoo_readonly_api(in_mm_tok, in_mm_url)
+            with st.spinner("moomoo WebAPI (Ed25519署名) 接続テスト中..."):
+                ok_m, msg_m = test_moomoo_readonly_api(in_mm_ak, in_mm_pk, in_mm_url)
                 if ok_m:
-                    save_moomoo_encrypted(in_mm_tok, in_mm_jp, in_mm_url)
+                    save_moomoo_encrypted(in_mm_ak, in_mm_pk, in_mm_jp, in_mm_url)
                     st.success(f"✅ {msg_m}")
                 else:
                     st.error(f"❌ 接続テスト失敗: {msg_m}")
@@ -2029,7 +2137,7 @@ def render_admin_control_center():
         audit_m = _compute_real_audit_metrics(); h_col = "#10b981" if audit_m["health_score"] >= 90 else ("#fde047" if audit_m["health_score"] >= 75 else "#ef4444")
         gem_stat_txt = "🟢 Gemini API 接続済 (AIマルチペルソナ合議稼働中)" if audit_m["gem_ok"] else "🟡 Gemini API 未接続 (統計ルールベース精密推論モード稼働中)"
         mm_cfg_e = load_moomoo_cfg()
-        mm_stat_txt = f"🟢 moomoo API 接続済 ({'日米リアルタイム' if mm_cfg_e.get('jp_realtime_enabled') else 'V1: 米国リアルタイム＋日米ニュース/決算補完'})" if mm_cfg_e.get("access_token") else "🟡 moomoo API 未設定 (yfinance＋RSS標準モード)"
+        mm_stat_txt = f"🟢 moomoo WebAPI 接続済 ({'日米リアルタイム' if mm_cfg_e.get('jp_realtime_enabled') else 'V1: 米国リアルタイム＋日米ニュース/決算補完'})" if (mm_cfg_e.get("app_key") and mm_cfg_e.get("private_key")) else "🟡 moomoo API 未設定 (yfinance＋RSS標準モード)"
         st.markdown(f'<div style="background:rgba(16,185,129,0.12);border:1px solid #38bdf8;padding:10px 14px;border-radius:8px;font-size:12px;margin-bottom:12px;line-height:1.7;">📊 <b>システム整合性スコア:</b> <b style="color:{h_col};">{audit_m["health_score"]}点</b> ｜ <b>LLM推論状態:</b> {gem_stat_txt}<br>🐂 <b>moomooハイブリッド状態:</b> {mm_stat_txt}<br>📁 <b>リークフリー検証台帳レコード数:</b> <b>{audit_m["ledger_entries"]}銘柄・スタイル</b> ｜ <b>例外ログ件数:</b> <b>{audit_m["err_cnt"]}件</b> ｜ <b>対話品質重複ペナルティ:</b> <b>{audit_m["sim_pen"]}pt</b></div>', unsafe_allow_html=True)
         st.markdown("##### 🏛️ 5名固定プロフェッショナル・クオンツ監査官プロファイル")
         for ak, av in DEFAULT_AGENTS.items():
@@ -6247,7 +6355,7 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
 
     def _fetch_mm_pool_overrides(code_list: list) -> dict:
         mm_cfg = load_moomoo_cfg()
-        if not mm_cfg.get("access_token"):
+        if not mm_cfg.get("app_key") or not mm_cfg.get("private_key"):
             return {}
         jp_ok = bool(mm_cfg.get("jp_realtime_enabled", False))
         targets = [c for c in code_list if (not str(c).endswith(".T")) or jp_ok]
@@ -6255,7 +6363,7 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
             return {}
         ov_map = {}
         with ThreadPoolExecutor(max_workers=min(len(targets), 6)) as ex_m:
-            fut_m = {ex_m.submit(fetch_moomoo_quote_klines, c, "5m", 400): c for c in targets}
+            fut_m = {ex_m.submit(fetch_moomoo_quote_klines, c, "5m", 370): c for c in targets}
             for fm in as_completed(fut_m):
                 cm = fut_m[fm]
                 try:
@@ -6653,7 +6761,7 @@ def fetch_one_with_df(code, macro, style, core_vol=True, core_inst=True, core_mo
             return {code: {"news_hits": len(hits) + len(mm_hits)}}
 
         def _t_5m():
-            df_mm = fetch_moomoo_quote_klines(code, interval="5m", count=450)
+            df_mm = fetch_moomoo_quote_klines(code, interval="5m", count=370)
             if df_mm is not None and len(df_mm) >= 25:
                 return df_mm
             tkr = yf.Ticker(code)
@@ -7704,7 +7812,7 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
             ld_s_txt = f"{str(ipo.get('listing_date') or '実測特定済')} ({int(ipo.get('days_since_listing', 0)):,}日)"
             st.markdown(
                 f'<div class="rank-card" style="border-left-color:#f59e0b;">'
-                f'<div style="display:flex;flex-wrap:wrap:align-items:center;gap:6px;margin-bottom:6px;max-width:100%;overflow:hidden;">'
+                f'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px;max-width:100%;overflow:hidden;">'
                 f'<span class="ipo-status-pill" style="background:rgba(16,185,129,0.24);border:1px solid #10b981;color:#6ee7b7;font-weight:900;font-family:\'JetBrains Mono\',monospace;">📅 {html.escape(ld_s_txt)}</span>'
                 f'{lockup_badge}'
                 f'</div>'
