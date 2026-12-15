@@ -680,6 +680,7 @@ def _backfill_unverified_locks(ledger: dict, fc_code: str, df_5m: pd.DataFrame, 
         ledger[fc_code] = stock_hist
         _dd_db_set("dd_forecast_ledger_v9", ledger)
     return ledger, changed
+# === PART 1 / 5 END ===
 # === PART 2 / 5 ===
 # =========================================================================
 # 3. ヘルパー・1クリックコピー・保有ポジションHUD・非破壊パッチ＆0msオーバーレイECharts描画
@@ -2722,9 +2723,10 @@ def _render_chart_footer_and_legend(
             st.markdown(f'<div style="font-size:10px;color:#7dd3fc;margin-bottom:6px;padding:4px 7px;background:#111827;border-radius:5px;border:1px solid rgba(148,163,184,.09);">{html.escape(mode_desc_note)}</div>', unsafe_allow_html=True)
         st.markdown(f'<div class="dd-legend-grid" style="margin-bottom:8px;">{cards_html}</div>', unsafe_allow_html=True)
         st.markdown('<div style="font-size:10.5px;line-height:1.6;color:#cbd5e1;">・<b>非破壊リアルタイム同期：</b> 15s自動ON時はチャートフレームを破棄せず最新データのみを注入するため、横向き大画面でも画面戻りや点滅が起きません。<br>・<b>音声＆電子音トリガー監視官：</b> チャート右上「🔇 音声OFF」をONにすると、Entry到達・+1.0R到達・TP到達・SL接近・速報重要ニュース検知を電子音と音声で即時通知します。<br>・<b>LVN真空帯（流動性真空地帯）：</b> 28分割出来高プロファイルで商いが極端に薄い価格帯。レジスタンス抜けやサポート割れ時に価格が一気に走りやすいエアポケットです。<br>・<b>二壁FPT到達確率：</b> 大引けまでに「損切りライン(SL)へ先に触れずに利確目標(TP)へ到達する」500本モンテカルロ確率モデルに基づく物理確率です。</div>', unsafe_allow_html=True)
+# === PART 2 / 5 END ===
 # === PART 3 / 5 ===
 # =========================================================================
-# 4. マーケット・ニュース・株主・1分足データ取得（Static層並列化 / Live層分離）
+# 4. マーケット・ニュース・株主・1分足データ取得（Static層並列化 / Live層分離・moomooハイブリッド対応）
 # =========================================================================
 MACRO_TICKERS = {
     "SOX": ("^SOX", "米SOX"), "SP500": ("^GSPC", "S&P500"), "NQ_FUT": ("NQ=F", "NASDAQ先物"),
@@ -2732,7 +2734,7 @@ MACRO_TICKERS = {
     "US10Y": ("^TNX", "米10年債"), "OIL": ("CL=F", "WTI原油"), "VIX": ("^VIX", "VIX"),
 }
 INTRADAY_RT_MACRO_KEYS = {"NK_FUT", "ES_FUT", "NQ_FUT", "USDJPY"}
-TIER1_SOURCES = ["REUTERS", "ロイター", "BLOOMBERG", "ブルームバーグ", "WSJ", "WALL STREET JOURNAL", "FINANCIAL TIMES", "NIKKEI", "日経", "日本経済新聞", "KABUTAN", "株探", "PR TIMES", "CNBC", "SEC", "YAHOO FINANCE"]
+TIER1_SOURCES = ["REUTERS", "ロイター", "BLOOMBERG", "ブルームバーグ", "WSJ", "WALL STREET JOURNAL", "FINANCIAL TIMES", "NIKKEI", "日経", "日本経済新聞", "KABUTAN", "株探", "PR TIMES", "CNBC", "SEC", "YAHOO FINANCE", "MOOMOO"]
 TIER2_SOURCES = ["YAHOO", "MINKABU", "みんかぶ", "MARKETWATCH", "BARRON", "FORBES", "東洋経済", "ダイヤモンド", "JIJI", "時事", "共同通信", "GLOBENEWSWIRE", "ACCESSWIRE"]
 NOISE_SOURCES = ["まとめ", "ブログ", "2ch", "5ch", "note.com"]
 NEG_GUARD_PATTERNS = [
@@ -2744,6 +2746,172 @@ CATALYST_POS_JP = ["上方修正", "増配", "自社株買い", "TOB", "業務�
 CATALYST_NEG_JP = ["下方修正", "無配", "増資", "希薄化", "ストップ安", "S安"]
 CATALYST_POS_EN = ["GUIDANCE RAISE", "RAISES GUIDANCE", "FDA", "APPROVAL", "BUYBACK", "CONTRACT", "SHORT SQUEEZE", "PRICE TARGET RAISED", "BEAT"]
 CATALYST_NEG_EN = ["OFFERING", "DILUTION", "GUIDANCE CUT", "SEC PROBE"]
+
+
+def _dd_decrypt_generic(c: str) -> str:
+    if not c or not (c.startswith("enc:") or c.startswith("xor:")):
+        return str(c or "").strip()
+    try:
+        sec_k = _dd_safe_secret("SECRET_KEY")
+        if not sec_k and os.path.exists(".yamashishi_sys_seed.key"):
+            with open(".yamashishi_sys_seed.key", "r", encoding="utf-8") as f:
+                sec_k = f.read().strip()
+        if not sec_k:
+            return ""
+        sch, hd = c.split(":", 1)
+        raw = bytes.fromhex(hd)
+        k = hashlib.pbkdf2_hmac("sha256", sec_k.encode(), raw[:16], 60000, 32)
+        if sch == "enc":
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+            return AESGCM(k).decrypt(raw[16:28], raw[28:], None).decode("utf-8").strip()
+        elif sch == "xor":
+            import hmac
+            salt, mac, xb = raw[:16], raw[16:32], raw[32:]
+            if not hmac.compare_digest(mac, hmac.new(k, xb, hashlib.sha256).digest()[:16]):
+                return ""
+            s = hashlib.sha256(k + salt).digest()
+            while len(s) < len(xb):
+                s += hashlib.sha256(s + k).digest()
+            return bytes([b ^ s[i] for i, b in enumerate(xb)]).decode("utf-8").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _dd_load_moomoo_cfg() -> dict:
+    raw = _dd_db_get("moomoo_cfg", {})
+    if not isinstance(raw, dict):
+        raw = {}
+    tok = _dd_decrypt_generic(raw.get("enc_access_token", ""))
+    if not tok:
+        tok = _dd_safe_secret("MOOMOO_ACCESS_TOKEN")
+    jp_rt = bool(raw.get("jp_realtime_enabled", False))
+    if not jp_rt:
+        jp_rt = _dd_safe_secret("MOOMOO_JP_REALTIME").lower() in ("1", "true", "yes", "on")
+    base_url = str(raw.get("base_url") or _dd_safe_secret("MOOMOO_BASE_URL") or "https://openapi.moomoo.com/v1").strip().rstrip("/")
+    return {"access_token": tok, "jp_realtime_enabled": jp_rt, "base_url": base_url}
+
+
+def _dd_moomoo_post(path: str, payload: dict, timeout: float = 3.8) -> dict:
+    cfg = _dd_load_moomoo_cfg()
+    tok = cfg.get("access_token", "")
+    if not tok:
+        return {}
+    try:
+        req = urllib.request.Request(
+            f"{cfg['base_url']}{path}",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": "YamashishiDeepDive/22.2"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", errors="ignore"))
+    except Exception:
+        return {}
+
+
+def _dd_fetch_moomoo_klines(code: str, interval: str = "5m", count: int = 400) -> pd.DataFrame:
+    cfg = _dd_load_moomoo_cfg()
+    if not cfg.get("access_token"):
+        return pd.DataFrame()
+    is_jp = code.endswith(".T")
+    if is_jp and not cfg.get("jp_realtime_enabled", False):
+        return pd.DataFrame()
+    sec = {"market": "JP", "code": code.replace(".T", "")} if is_jp else {"market": "US", "code": code}
+    ktype = "K_1M" if interval == "1m" else ("K_DAY" if interval == "1d" else "K_5M")
+    data = _dd_moomoo_post("/quote/history-kline", {"security": sec, "ktype": ktype, "rehab_type": "FORWARD", "max_count": int(count)}, timeout=4.0)
+    klist = (data.get("data") or {}).get("klineList") or data.get("klineList") or []
+    if not isinstance(klist, list) or len(klist) < 5:
+        return pd.DataFrame()
+    rows, idx_list = [], []
+    tz_t = ZoneInfo("Asia/Tokyo" if is_jp else "America/New_York") if ZoneInfo is not None else datetime.timezone(datetime.timedelta(hours=9 if is_jp else -5))
+    for item in klist:
+        ts_raw = item.get("time") or item.get("timestamp")
+        if not ts_raw:
+            continue
+        dt_obj = pd.to_datetime(ts_raw, errors="coerce")
+        if dt_obj is None or pd.isna(dt_obj):
+            continue
+        dt_obj = dt_obj.tz_localize(tz_t) if dt_obj.tzinfo is None else dt_obj.tz_convert(tz_t)
+        c_v = float(item.get("closePrice") or item.get("close") or 0.0)
+        if c_v <= 0:
+            continue
+        o_v = float(item.get("openPrice") or item.get("open") or c_v)
+        h_v = float(item.get("highPrice") or item.get("high") or c_v)
+        l_v = float(item.get("lowPrice") or item.get("low") or c_v)
+        v_v = max(float(item.get("volume") or 0.0), 0.0)
+        idx_list.append(dt_obj)
+        rows.append({"Open": o_v, "High": h_v, "Low": l_v, "Close": c_v, "Volume": v_v})
+    if len(rows) < 5:
+        return pd.DataFrame()
+    df_mm = pd.DataFrame(rows, index=pd.DatetimeIndex(idx_list))
+    return df_mm[~df_mm.index.duplicated(keep="last")].sort_index()
+
+
+def _dd_fetch_moomoo_news_items(keyword: str, max_items: int = 8) -> list:
+    data = _dd_moomoo_post("/search", {"keyword": str(keyword), "type": "news", "limit": int(max_items)}, timeout=3.5)
+    raw_l = (data.get("data") or {}).get("list") or data.get("list") or []
+    out = []
+    for it in raw_l[:max_items]:
+        if not isinstance(it, dict):
+            continue
+        title = str(it.get("title") or it.get("headline") or "").strip()
+        if not title:
+            continue
+        pub_s = str(it.get("pubTime") or it.get("time") or "").strip()
+        pub_raw = ""
+        if pub_s:
+            dp = pd.to_datetime(pub_s, errors="coerce")
+            if dp is not None and not pd.isna(dp):
+                dp_utc = dp.tz_localize(datetime.timezone.utc) if dp.tzinfo is None else dp.tz_convert(datetime.timezone.utc)
+                pub_raw = email.utils.format_datetime(dp_utc.to_pydatetime())
+        out.append({
+            "title": title,
+            "link": str(it.get("url") or it.get("link") or "https://www.moomoo.com/").strip(),
+            "source": f"moomoo({it.get('source') or 'Wire'})",
+            "pub": pub_s[:16] if pub_s else "moomoo",
+            "pub_raw": pub_raw,
+            "lang": "EN" if re.search(r"[A-Za-z]{4,}", title) else "JP",
+        })
+    return out
+
+
+def _dd_enrich_static_from_moomoo(code: str, info: dict, earnings_hist: list, next_earnings_days):
+    cfg = _dd_load_moomoo_cfg()
+    if not cfg.get("access_token"):
+        return info, earnings_hist, next_earnings_days
+    is_jp = code.endswith(".T")
+    sec = {"market": "JP", "code": code.replace(".T", "")} if is_jp else {"market": "US", "code": code}
+    info_cp = dict(info or {})
+    if info_cp.get("trailingPE") is None or info_cp.get("returnOnEquity") is None or info_cp.get("revenueGrowth") is None:
+        f10 = _dd_moomoo_post("/quote/f10-financial", {"security": sec}, timeout=3.2)
+        fdata = (f10.get("data") or f10) if isinstance(f10, dict) else {}
+        if isinstance(fdata, dict):
+            if info_cp.get("trailingPE") is None and fdata.get("peTtm") is not None:
+                info_cp["trailingPE"] = float(fdata["peTtm"])
+            if info_cp.get("priceToBook") is None and fdata.get("pb") is not None:
+                info_cp["priceToBook"] = float(fdata["pb"])
+            if info_cp.get("returnOnEquity") is None and fdata.get("roe") is not None:
+                rv = float(fdata["roe"])
+                info_cp["returnOnEquity"] = rv / 100.0 if abs(rv) > 1.5 else rv
+            if info_cp.get("revenueGrowth") is None and fdata.get("revenueYoy") is not None:
+                rg = float(fdata["revenueYoy"])
+                info_cp["revenueGrowth"] = rg / 100.0 if abs(rg) > 2.0 else rg
+    if next_earnings_days is None:
+        cal = _dd_moomoo_post("/calendar/earnings", {"security": sec}, timeout=3.2)
+        ev_list = (cal.get("data") or {}).get("list") or cal.get("list") or []
+        today_d = datetime.date.today()
+        f_days = []
+        for ev in ev_list:
+            ds = str(ev.get("date") or ev.get("earningsDate") or "")[:10]
+            if not ds:
+                continue
+            ts = pd.to_datetime(ds, errors="coerce")
+            if ts is not None and not pd.isna(ts) and ts.date() >= today_d:
+                f_days.append((ts.date() - today_d).days)
+        if f_days:
+            next_earnings_days = min(f_days)
+    return info_cp, earnings_hist, next_earnings_days
 
 
 def _extract_core_corp_token(corp_name: str, short_code: str) -> str:
@@ -2972,11 +3140,15 @@ def _load_stock_static(code: str) -> dict:
         inst_holders = f_hold.result()
         insider_tx = f_ins.result()
 
+    info, earnings_hist, next_earnings_days = _dd_enrich_static_from_moomoo(code, info, earnings_hist, next_earnings_days)
     return {"df_1d": df_1d, "info": info, "earnings_hist": earnings_hist, "next_earnings_days": next_earnings_days, "inst_holders": inst_holders, "insider_tx": insider_tx}
 
 
 @st.cache_data(ttl=13)
 def _load_stock_intraday(code: str) -> pd.DataFrame:
+    df_mm = _dd_fetch_moomoo_klines(code, interval="5m", count=450)
+    if df_mm is not None and len(df_mm) >= 25:
+        return df_mm.dropna(subset=["Close"]).copy()
     try:
         df = yf.Ticker(code).history(period="60d", interval="5m", auto_adjust=True)
         if df is not None and not df.empty:
@@ -2988,6 +3160,9 @@ def _load_stock_intraday(code: str) -> pd.DataFrame:
 
 @st.cache_data(ttl=13)
 def _load_stock_1m(code: str) -> pd.DataFrame:
+    df_mm = _dd_fetch_moomoo_klines(code, interval="1m", count=180)
+    if df_mm is not None and len(df_mm) >= 10:
+        return df_mm.dropna(subset=["Close"]).copy()
     try:
         df = yf.Ticker(code).history(period="2d", interval="1m", auto_adjust=True)
         if df is not None and not df.empty:
@@ -3111,10 +3286,11 @@ def _fetch_global_intel(corp_name: str, short_code: str, full_code: str = "") ->
     q_en = f'{short_code} OR "{core_tok}" stock (Reuters OR Bloomberg OR CNBC OR WSJ)'
     u_jp = f"https://news.google.com/rss/search?q={urllib.parse.quote(q_jp)}&hl=ja&gl=JP&ceid=JP:ja"
     u_en = f"https://news.google.com/rss/search?q={urllib.parse.quote(q_en)}&hl=en-US&gl=US&ceid=US:en"
-    with ThreadPoolExecutor(max_workers=3) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         f1, f2 = ex.submit(_fetch_rss, u_jp, "JP"), ex.submit(_fetch_rss, u_en, "EN")
         f3 = ex.submit(_fetch_kabutan_news_fast, short_code) if is_jp_code else ex.submit(_fetch_yf_news_fast, full_code or short_code)
-        raw_items = f3.result() + f1.result() + f2.result()
+        f4 = ex.submit(_dd_fetch_moomoo_news_items, f"{short_code} {core_tok}", 6)
+        raw_items = f4.result() + f3.result() + f1.result() + f2.result()
 
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     pos_w = ["上昇", "急騰", "最高益", "上方修正", "増配", "自社株買い", "好調", "提携", "買い", "黒字", "成長", "SURGE", "BEAT", "UPGRADE", "RECORD", "BUY", "GROWTH", "RALLY"]
@@ -3679,6 +3855,7 @@ def _evaluate_gap_open15(has_actual: bool, slots: list, actual_arr: list, vwap_a
     if rv15 < 1.0 or lp > lvw:
         return {"status": "GAP_AND_FADE_UP", "label": "Gap&Fade 窓埋反発", "color": "#10b981", "bias": 0.0045, "detail": f"GD({gp:+.2f}%)後に売り一巡（RVOL {rv15:.2f}x / VWAP回復）。前日終値に向けた窓埋め反発に優位性。", "show_gap_target": True}
     return {"status": "GD_HOLD", "label": "GD 様子見", "color": "#f59e0b", "bias": -0.001, "detail": f"GD({gp:+.2f}%)・RVOL {rv15:.2f}x。", "show_gap_target": False}
+# === PART 3 / 5 END ===
 # === PART 4 / 5 ===
 # =========================================================================
 # 6. マクロ感応度・EV脈拍・3分岐ML・デュアル5分足軌道エンジン
@@ -4868,6 +5045,7 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
         "weights_evolution": {"active_cluster": cluster_key, "fallback_cluster": fallback_key, "cluster_n": cluster_n, "shrink_alpha": shrink_alpha, "vol_band": vol_cls["vol_band"], "atr_pct": vol_cls["atr_pct"], "active_regime": regime_code, "updates_count": w_evo.get("updates_count", 0), "regime_updates_count": cluster_n, "weights_updated": weights_updated, "open_gap": og_w, "intraday_drift": idr_w, "all_regimes": w_evo.get("clusters", {}).get(cluster_key, w_evo.get("regimes", {})), "last_decomp": w_evo.get("last_decomp", {})},
         "factors": {"mkt_label": mi["label"], "mkt_diff": mi["latest_diff"], "mkt_beta": mi["beta"], "macro_gap_pct": round(mg, 2), "fx_diff": fi["latest_diff"], "fx_beta": fi["beta"], "fx_gap_pct": round(fg, 2), "news_gap_pct": round(ng, 2), "whale_gap_pct": round(wg, 2), "lab_bias_pct": lab_bias_pct, "hvn_wall_px": hvn_wall_px, "ob_sup_px": ob_sup_px, "dow_wick_pct": round(dow_adj + wick_adj, 2), "calib_pct": calib_pct, "calib_n": calib_n, "live_vwap_pct": round(live_vwap_bias * 100.0, 2), "bench_alpha_pct": round(bench_live_alpha_adj * 100.0, 2)},
     }
+# === PART 4 / 5 END ===
 # === PART 5 / 5 ===
 # =========================================================================
 # 8. 実測5軸レーダー・AIメモ生成・LAB共有・メイン関数（v22.2 完全版）
@@ -6651,3 +6829,4 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             snap_tick = _compute_live_snapshot(is_patch_tick=True)
             _send_non_destructive_patch(snap_tick)
         _live_patch_runner()
+# === PART 5 / 5 END ===
