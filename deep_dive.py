@@ -4,7 +4,7 @@ import streamlit.components.v1 as components
 import yfinance as yf
 import pandas as pd
 import numpy as np
-import math, os, re, ssl, html, json, time, copy, hashlib, threading, sqlite3, datetime, email.utils, urllib.request, urllib.parse
+import math, os, re, ssl, html, json, time, copy, base64, hashlib, secrets, threading, sqlite3, datetime, email.utils, urllib.request, urllib.parse
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
@@ -2782,64 +2782,117 @@ def _dd_load_moomoo_cfg() -> dict:
     raw = _dd_db_get("moomoo_cfg", {})
     if not isinstance(raw, dict):
         raw = {}
-    tok = _dd_decrypt_generic(raw.get("enc_access_token", ""))
-    if not tok:
-        tok = _dd_safe_secret("MOOMOO_ACCESS_TOKEN")
+    ak = _dd_decrypt_generic(raw.get("enc_app_key", ""))
+    if not ak:
+        ak = _dd_safe_secret("MOOMOO_APP_KEY")
+    pk = _dd_decrypt_generic(raw.get("enc_private_key", ""))
+    if not pk:
+        pk = _dd_safe_secret("MOOMOO_PRIVATE_KEY")
+    pk = str(pk or "").replace("\\n", "\n").strip()
     jp_rt = bool(raw.get("jp_realtime_enabled", False))
     if not jp_rt:
         jp_rt = _dd_safe_secret("MOOMOO_JP_REALTIME").lower() in ("1", "true", "yes", "on")
-    base_url = str(raw.get("base_url") or _dd_safe_secret("MOOMOO_BASE_URL") or "https://openapi.moomoo.com/v1").strip().rstrip("/")
-    return {"access_token": tok, "jp_realtime_enabled": jp_rt, "base_url": base_url}
+    base_url = str(raw.get("base_url") or _dd_safe_secret("MOOMOO_BASE_URL") or "https://webapi.moomoo.com").strip().rstrip("/")
+    return {"app_key": str(ak or "").strip(), "private_key": pk, "jp_realtime_enabled": jp_rt, "base_url": base_url}
 
 
-def _dd_moomoo_post(path: str, payload: dict, timeout: float = 3.8) -> dict:
+def _dd_build_moomoo_headers(ak: str, pk: str, method: str, path: str, query_str: str = "", body_bytes: bytes = b"") -> dict:
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.asymmetric import padding
+    from cryptography.hazmat.primitives import hashes
+
+    ts_ms = str(int(time.time() * 1000))
+    nonce = secrets.token_hex(16)
+    method_u = str(method or "GET").upper()
+    body_part = hashlib.sha256(body_bytes).hexdigest().lower() if body_bytes else ""
+    signing_str = f"{ts_ms}\n{method_u}\n{path}\n{query_str}\n{body_part}"
+
+    pem_norm = str(pk or "").replace("\\n", "\n").strip()
+    priv = load_pem_private_key(pem_norm.encode("utf-8"), password=None)
+    if isinstance(priv, Ed25519PrivateKey):
+        sig_bytes = priv.sign(signing_str.encode("utf-8"))
+    else:
+        sig_bytes = priv.sign(signing_str.encode("utf-8"), padding.PKCS1v15(), hashes.SHA256())
+
+    return {
+        "X-Api-Key": str(ak).strip(),
+        "X-Timestamp": ts_ms,
+        "X-Nonce": nonce,
+        "Authorization": base64.b64encode(sig_bytes).decode("ascii"),
+        "Accept": "application/json",
+        "User-Agent": "YamashishiDeepDive/22.2",
+    }
+
+
+def _dd_moomoo_get(path: str, query_str: str = "", timeout: float = 4.0) -> dict:
     cfg = _dd_load_moomoo_cfg()
-    tok = cfg.get("access_token", "")
-    if not tok:
+    ak, pk = cfg.get("app_key", ""), cfg.get("private_key", "")
+    if not ak or not pk:
         return {}
     try:
-        req = urllib.request.Request(
-            f"{cfg['base_url']}{path}",
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": "YamashishiDeepDive/22.2"},
-            method="POST",
-        )
+        hdrs = _dd_build_moomoo_headers(ak, pk, "GET", path, query_str=query_str)
+        full_url = f"{cfg['base_url']}{path}?{query_str}" if query_str else f"{cfg['base_url']}{path}"
+        req = urllib.request.Request(full_url, headers=hdrs, method="GET")
         with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8", errors="ignore"))
     except Exception:
         return {}
 
 
-def _dd_fetch_moomoo_klines(code: str, interval: str = "5m", count: int = 400) -> pd.DataFrame:
+def _dd_moomoo_post(path: str, payload: dict, timeout: float = 4.0) -> dict:
     cfg = _dd_load_moomoo_cfg()
-    if not cfg.get("access_token"):
+    ak, pk = cfg.get("app_key", ""), cfg.get("private_key", "")
+    if not ak or not pk:
+        return {}
+    try:
+        body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        hdrs = _dd_build_moomoo_headers(ak, pk, "POST", path, query_str="", body_bytes=body_bytes)
+        hdrs["Content-Type"] = "application/json"
+        req = urllib.request.Request(f"{cfg['base_url']}{path}", data=body_bytes, headers=hdrs, method="POST")
+        with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", errors="ignore"))
+    except Exception:
+        return {}
+
+
+def _dd_fetch_moomoo_klines(code: str, interval: str = "5m", count: int = 370) -> pd.DataFrame:
+    cfg = _dd_load_moomoo_cfg()
+    if not cfg.get("app_key") or not cfg.get("private_key"):
         return pd.DataFrame()
     is_jp = code.endswith(".T")
     if is_jp and not cfg.get("jp_realtime_enabled", False):
         return pd.DataFrame()
-    sec = {"market": "JP", "code": code.replace(".T", "")} if is_jp else {"market": "US", "code": code}
-    ktype = "K_1M" if interval == "1m" else ("K_DAY" if interval == "1d" else "K_5M")
-    data = _dd_moomoo_post("/quote/history-kline", {"security": sec, "ktype": ktype, "rehab_type": "FORWARD", "max_count": int(count)}, timeout=4.0)
-    klist = (data.get("data") or {}).get("klineList") or data.get("klineList") or []
+    sym = f"JP.{code.replace('.T', '')}" if is_jp else f"US.{code}"
+    ktype = 1 if interval == "1m" else (2 if interval == "1d" else 6)
+    num_clamped = min(max(int(count), 10), 370)
+    end_s = (_get_market_now(is_jp) + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    data = _dd_moomoo_get(f"/api/v1.0/quote/{sym}/history-kline", query_str=f"end={end_s}&ktype={ktype}&num={num_clamped}", timeout=4.5)
+    d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+    klist = d_obj.get("kline_list") or data.get("kline_list") or []
     if not isinstance(klist, list) or len(klist) < 5:
         return pd.DataFrame()
+    vol_prec = int(d_obj.get("volume_precision") or 0)
+    vol_div = float(10 ** vol_prec) if vol_prec > 0 else 1.0
     rows, idx_list = [], []
     tz_t = ZoneInfo("Asia/Tokyo" if is_jp else "America/New_York") if ZoneInfo is not None else datetime.timezone(datetime.timedelta(hours=9 if is_jp else -5))
     for item in klist:
-        ts_raw = item.get("time") or item.get("timestamp")
-        if not ts_raw:
+        if not isinstance(item, dict):
             continue
-        dt_obj = pd.to_datetime(ts_raw, errors="coerce")
+        ts_ms = item.get("time_key") or item.get("timestamp")
+        if not ts_ms:
+            continue
+        dt_obj = pd.to_datetime(int(ts_ms), unit="ms", utc=True, errors="coerce")
         if dt_obj is None or pd.isna(dt_obj):
             continue
-        dt_obj = dt_obj.tz_localize(tz_t) if dt_obj.tzinfo is None else dt_obj.tz_convert(tz_t)
-        c_v = float(item.get("closePrice") or item.get("close") or 0.0)
+        dt_obj = dt_obj.tz_convert(tz_t)
+        c_v = float(item.get("close") or 0.0)
         if c_v <= 0:
             continue
-        o_v = float(item.get("openPrice") or item.get("open") or c_v)
-        h_v = float(item.get("highPrice") or item.get("high") or c_v)
-        l_v = float(item.get("lowPrice") or item.get("low") or c_v)
-        v_v = max(float(item.get("volume") or 0.0), 0.0)
+        o_v = float(item.get("open") or c_v)
+        h_v = float(item.get("high") or c_v)
+        l_v = float(item.get("low") or c_v)
+        v_v = max(float(item.get("volume") or 0.0) / vol_div, 0.0)
         idx_list.append(dt_obj)
         rows.append({"Open": o_v, "High": h_v, "Low": l_v, "Close": c_v, "Volume": v_v})
     if len(rows) < 5:
@@ -2849,27 +2902,43 @@ def _dd_fetch_moomoo_klines(code: str, interval: str = "5m", count: int = 400) -
 
 
 def _dd_fetch_moomoo_news_items(keyword: str, max_items: int = 8) -> list:
-    data = _dd_moomoo_post("/search", {"keyword": str(keyword), "type": "news", "limit": int(max_items)}, timeout=3.5)
-    raw_l = (data.get("data") or {}).get("list") or data.get("list") or []
+    cfg = _dd_load_moomoo_cfg()
+    if not cfg.get("app_key") or not cfg.get("private_key") or not keyword:
+        return []
+    q_str = f"keyword={urllib.parse.quote(str(keyword))}&limit={int(max_items)}"
+    data = _dd_moomoo_get("/api/v1.0/news/search", query_str=q_str, timeout=3.8)
+    d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+    raw_l = d_obj.get("list") or d_obj.get("items") or d_obj.get("news_list") or data.get("list") or []
+    if not isinstance(raw_l, list):
+        return []
     out = []
-    for it in raw_l[:max_items]:
+    for it in raw_l[:int(max_items)]:
         if not isinstance(it, dict):
             continue
         title = str(it.get("title") or it.get("headline") or "").strip()
         if not title:
             continue
-        pub_s = str(it.get("pubTime") or it.get("time") or "").strip()
-        pub_raw = ""
-        if pub_s:
-            dp = pd.to_datetime(pub_s, errors="coerce")
+        pub_s = it.get("pub_time") or it.get("pubTime") or it.get("timestamp") or it.get("time") or ""
+        pub_raw, pub_disp = "", ""
+        if isinstance(pub_s, (int, float)) and pub_s > 1e9:
+            unit_s = "ms" if pub_s > 1e12 else "s"
+            dp = pd.to_datetime(int(pub_s), unit=unit_s, utc=True, errors="coerce")
+            if dp is not None and not pd.isna(dp):
+                pub_raw = email.utils.format_datetime(dp.to_pydatetime())
+                pub_disp = dp.strftime("%m/%d %H:%M")
+        elif pub_s:
+            dp = pd.to_datetime(str(pub_s), errors="coerce")
             if dp is not None and not pd.isna(dp):
                 dp_utc = dp.tz_localize(datetime.timezone.utc) if dp.tzinfo is None else dp.tz_convert(datetime.timezone.utc)
                 pub_raw = email.utils.format_datetime(dp_utc.to_pydatetime())
+                pub_disp = dp_utc.strftime("%m/%d %H:%M")
+            else:
+                pub_disp = str(pub_s)[:16]
         out.append({
             "title": title,
             "link": str(it.get("url") or it.get("link") or "https://www.moomoo.com/").strip(),
             "source": f"moomoo({it.get('source') or 'Wire'})",
-            "pub": pub_s[:16] if pub_s else "moomoo",
+            "pub": pub_disp or "moomoo",
             "pub_raw": pub_raw,
             "lang": "EN" if re.search(r"[A-Za-z]{4,}", title) else "JP",
         })
@@ -2878,39 +2947,59 @@ def _dd_fetch_moomoo_news_items(keyword: str, max_items: int = 8) -> list:
 
 def _dd_enrich_static_from_moomoo(code: str, info: dict, earnings_hist: list, next_earnings_days):
     cfg = _dd_load_moomoo_cfg()
-    if not cfg.get("access_token"):
+    if not cfg.get("app_key") or not cfg.get("private_key"):
         return info, earnings_hist, next_earnings_days
-    is_jp = code.endswith(".T")
-    sec = {"market": "JP", "code": code.replace(".T", "")} if is_jp else {"market": "US", "code": code}
+    fc_u = str(code or "").strip().upper()
+    is_jp = fc_u.endswith(".T")
+    sym = f"JP.{fc_u.replace('.T', '')}" if is_jp else f"US.{fc_u}"
+    code4 = fc_u.replace(".T", "")
     info_cp = dict(info or {})
-    if info_cp.get("trailingPE") is None or info_cp.get("returnOnEquity") is None or info_cp.get("revenueGrowth") is None:
-        f10 = _dd_moomoo_post("/quote/f10-financial", {"security": sec}, timeout=3.2)
-        fdata = (f10.get("data") or f10) if isinstance(f10, dict) else {}
-        if isinstance(fdata, dict):
-            if info_cp.get("trailingPE") is None and fdata.get("peTtm") is not None:
-                info_cp["trailingPE"] = float(fdata["peTtm"])
-            if info_cp.get("priceToBook") is None and fdata.get("pb") is not None:
-                info_cp["priceToBook"] = float(fdata["pb"])
-            if info_cp.get("returnOnEquity") is None and fdata.get("roe") is not None:
-                rv = float(fdata["roe"])
-                info_cp["returnOnEquity"] = rv / 100.0 if abs(rv) > 1.5 else rv
-            if info_cp.get("revenueGrowth") is None and fdata.get("revenueYoy") is not None:
-                rg = float(fdata["revenueYoy"])
-                info_cp["revenueGrowth"] = rg / 100.0 if abs(rg) > 2.0 else rg
-    if next_earnings_days is None:
-        cal = _dd_moomoo_post("/calendar/earnings", {"security": sec}, timeout=3.2)
-        ev_list = (cal.get("data") or {}).get("list") or cal.get("list") or []
-        today_d = datetime.date.today()
-        f_days = []
-        for ev in ev_list:
-            ds = str(ev.get("date") or ev.get("earningsDate") or "")[:10]
-            if not ds:
-                continue
-            ts = pd.to_datetime(ds, errors="coerce")
-            if ts is not None and not pd.isna(ts) and ts.date() >= today_d:
-                f_days.append((ts.date() - today_d).days)
-        if f_days:
-            next_earnings_days = min(f_days)
+    try:
+        if info_cp.get("trailingPE") is None or info_cp.get("priceToBook") is None or info_cp.get("returnOnEquity") is None:
+            snap = _dd_moomoo_post("/api/v1.0/quote/snapshot", {"code_list": [sym]}, timeout=3.8)
+            d_obj = snap.get("data") if isinstance(snap.get("data"), dict) else {}
+            s_list = d_obj.get("snapshot_list") or d_obj.get("list") or snap.get("snapshot_list") or []
+            if isinstance(s_list, list) and s_list and isinstance(s_list[0], dict):
+                s0 = s_list[0]
+                pe_v = s0.get("pe_ratio") if s0.get("pe_ratio") is not None else s0.get("pe_ttm")
+                if info_cp.get("trailingPE") is None and pe_v is not None and float(pe_v) > 0:
+                    info_cp["trailingPE"] = float(pe_v)
+                pb_v = s0.get("pb_ratio") if s0.get("pb_ratio") is not None else s0.get("pb")
+                if info_cp.get("priceToBook") is None and pb_v is not None and float(pb_v) > 0:
+                    info_cp["priceToBook"] = float(pb_v)
+                roe_v = s0.get("roe")
+                if info_cp.get("returnOnEquity") is None and roe_v is not None:
+                    rv = float(roe_v)
+                    info_cp["returnOnEquity"] = rv / 100.0 if abs(rv) > 1.5 else rv
+    except Exception:
+        pass
+    try:
+        if next_earnings_days is None:
+            mkt = "JP" if is_jp else "US"
+            today_d = datetime.date.today()
+            start_s = today_d.strftime("%Y-%m-%d")
+            end_s = (today_d + datetime.timedelta(days=90)).strftime("%Y-%m-%d")
+            cal = _dd_moomoo_get("/api/v1.0/quote/earnings-calendar", query_str=f"market={mkt}&start={start_s}&end={end_s}", timeout=3.8)
+            c_obj = cal.get("data") if isinstance(cal.get("data"), dict) else {}
+            ev_list = c_obj.get("list") or c_obj.get("items") or c_obj.get("earnings_list") or cal.get("list") or []
+            if isinstance(ev_list, list):
+                f_days = []
+                for ev in ev_list:
+                    if not isinstance(ev, dict):
+                        continue
+                    ev_sym = str(ev.get("symbol") or ev.get("code") or "").strip().upper()
+                    if ev_sym not in (sym, code4, fc_u):
+                        continue
+                    ds = str(ev.get("date") or ev.get("earnings_date") or ev.get("earningsDate") or "")[:10]
+                    if not ds:
+                        continue
+                    ts = pd.to_datetime(ds, errors="coerce")
+                    if ts is not None and not pd.isna(ts) and ts.date() >= today_d:
+                        f_days.append((ts.date() - today_d).days)
+                if f_days:
+                    next_earnings_days = min(f_days)
+    except Exception:
+        pass
     return info_cp, earnings_hist, next_earnings_days
 
 
@@ -3146,7 +3235,7 @@ def _load_stock_static(code: str) -> dict:
 
 @st.cache_data(ttl=13)
 def _load_stock_intraday(code: str) -> pd.DataFrame:
-    df_mm = _dd_fetch_moomoo_klines(code, interval="5m", count=450)
+    df_mm = _dd_fetch_moomoo_klines(code, interval="5m", count=370)
     if df_mm is not None and len(df_mm) >= 25:
         return df_mm.dropna(subset=["Close"]).copy()
     try:
