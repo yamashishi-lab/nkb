@@ -6809,9 +6809,8 @@ ribbon_chips = "".join([
 manual_pdf_b64 = _load_practice_manual_pdf_b64()
 manual_dl_fname = html.escape("YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf")
 manual_pill_html = (
-    f'<a href="data:application/pdf;base64,{manual_pdf_b64}" download="{manual_dl_fname}" '
-    f'title="実践マニュアルPDFをダウンロード" '
-    f'style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;'
+    f'<a href="data:application/pdf;base64,{manual_pdf_b64}" download="{manual_dl_fname}" title="実践マニュアルPDFをダウンロード" '
+    f'style="display:inline-flex;align-items:center;gap:4px;padding:3px 10px;margin-left:14px;border-radius:999px;'
     f'background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;'
     f'font-family:\'Plus Jakarta Sans\',\'JetBrains Mono\',sans-serif;font-size:10px;font-weight:800;'
     f'letter-spacing:0.3px;text-decoration:none;white-space:nowrap;flex-shrink:0;'
@@ -6825,11 +6824,9 @@ manual_pill_html = (
 )
 st.markdown(
     f'<div class="glass-header">'
-    f'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:nowrap;">'
-    f'<div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">'
+    f'<div style="display:flex;align-items:center;min-width:0;">'
     f'<div class="brand-luxury" style="width:auto;flex-shrink:1;overflow:hidden;text-overflow:ellipsis;">YAMASHISHI LAB</div>'
     f'{manual_pill_html}'
-    f'</div>'
     f'</div>'
     f'<div style="font-size:10px;color:#94a3b8;font-family:\'JetBrains Mono\',monospace;margin-top:2px;">3-TIER MTF × DEEP DIVE FUSION × 5-AUDITOR COUNCIL</div>'
     f'<div class="lab-thin-ribbon" style="margin-top:6px;margin-bottom:0;">{ribbon_chips}</div>'
