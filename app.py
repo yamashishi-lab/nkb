@@ -6698,7 +6698,8 @@ with bg_mkt_main["lock"]:
     current_snap_ver = int(float(snap_main_obj.get("fetched_ts", 0.0))) if isinstance(snap_main_obj, dict) else 0
 
 @st.cache_data(ttl=86400)
-def _load_practice_manual_pdf_bytes() -> bytes:
+def _load_practice_manual_pdf_b64() -> str:
+    import base64
     fname = "YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf"
     base_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
     for cand_p in (fname, os.path.join(base_dir, fname), os.path.join("docs", fname), os.path.join("assets", fname)):
@@ -6707,7 +6708,7 @@ def _load_practice_manual_pdf_bytes() -> bytes:
                 with open(cand_p, "rb") as f_pdf:
                     raw_b = f_pdf.read()
                     if raw_b.startswith(b"%PDF"):
-                        return raw_b
+                        return base64.b64encode(raw_b).decode("ascii")
             except Exception:
                 pass
     pages_txt = [
@@ -6795,7 +6796,7 @@ def _load_practice_manual_pdf_bytes() -> bytes:
     for off in offsets[1:]:
         pdf_buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
     pdf_buf.extend(f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii"))
-    return bytes(pdf_buf)
+    return base64.b64encode(bytes(pdf_buf)).decode("ascii")
 
 macro_info = fetch_macro()
 ribbon_chips = "".join([
@@ -6805,54 +6806,32 @@ ribbon_chips = "".join([
     f'</div>'
     for m in macro_info.values()
 ])
-st.markdown(
-    """<style>
-    div[data-testid="stElementContainer"]:has(div.header-manual-dl-marker),div.element-container:has(div.header-manual-dl-marker){display:none!important;height:0!important;margin:0!important;padding:0!important;}
-    div[data-testid="stElementContainer"]:has(div.header-manual-dl-marker) + div[data-testid="stHorizontalBlock"]{
-        align-items:center!important;
-        margin-bottom:2px!important;
-    }
-    div[data-testid="stElementContainer"]:has(div.header-manual-dl-marker) + div[data-testid="stHorizontalBlock"] [data-testid="stDownloadButton"] button{
-        background:linear-gradient(135deg,rgba(14,165,233,0.22) 0%,rgba(168,85,247,0.26) 100%)!important;
-        border:1px solid rgba(56,189,248,0.68)!important;
-        color:#e0f2fe!important;
-        font-family:'Plus Jakarta Sans','JetBrains Mono',sans-serif!important;
-        font-size:11px!important;
-        font-weight:800!important;
-        letter-spacing:0.3px!important;
-        border-radius:999px!important;
-        padding:4px 12px!important;
-        min-height:28px!important;
-        height:28px!important;
-        box-shadow:0 2px 10px rgba(56,189,248,0.22),inset 0 1px 0 rgba(255,255,255,0.12)!important;
-        white-space:nowrap!important;
-    }
-    div[data-testid="stElementContainer"]:has(div.header-manual-dl-marker) + div[data-testid="stHorizontalBlock"] [data-testid="stDownloadButton"] button:hover{
-        background:linear-gradient(135deg,rgba(14,165,233,0.38) 0%,rgba(168,85,247,0.42) 100%)!important;
-        border-color:#fde047!important;
-        color:#ffffff!important;
-        box-shadow:0 4px 14px rgba(56,189,248,0.38)!important;
-    }
-    </style>""",
-    unsafe_allow_html=True
+manual_pdf_b64 = _load_practice_manual_pdf_b64()
+manual_dl_fname = html.escape("YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf")
+manual_pill_html = (
+    f'<a href="data:application/pdf;base64,{manual_pdf_b64}" download="{manual_dl_fname}" '
+    f'title="実践マニュアルPDFをダウンロード" '
+    f'style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;'
+    f'background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;'
+    f'font-family:\'Plus Jakarta Sans\',\'JetBrains Mono\',sans-serif;font-size:10px;font-weight:800;'
+    f'letter-spacing:0.3px;text-decoration:none;white-space:nowrap;flex-shrink:0;'
+    f'box-shadow:0 2px 8px rgba(0,0,0,0.35),inset 0 1px 0 rgba(255,255,255,0.08);">'
+    f'<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'
+    f'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>'
+    f'<polyline points="7 10 12 15 17 10"></polyline>'
+    f'<line x1="12" y1="15" x2="12" y2="3"></line>'
+    f'</svg>'
+    f'<span>実践マニュアル</span></a>'
 )
-with st.container():
-    st.markdown('<div class="header-manual-dl-marker"></div>', unsafe_allow_html=True)
-    h_col_title, h_col_dl = st.columns([2.2, 1.35])
-    with h_col_title:
-        st.markdown('<div class="brand-luxury" style="padding-left:2px;">YAMASHISHI LAB</div>', unsafe_allow_html=True)
-    with h_col_dl:
-        st.download_button(
-            label="📥 完全実践マニュアル (PDF)",
-            data=_load_practice_manual_pdf_bytes(),
-            file_name="YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf",
-            mime="application/pdf",
-            key="header_manual_pdf_dl_btn",
-            use_container_width=True
-        )
 st.markdown(
     f'<div class="glass-header">'
-    f'<div style="font-size:10px;color:#94a3b8;font-family:\'JetBrains Mono\',monospace;">3-TIER MTF × DEEP DIVE FUSION × 5-AUDITOR COUNCIL</div>'
+    f'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:nowrap;">'
+    f'<div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">'
+    f'<div class="brand-luxury" style="width:auto;flex-shrink:1;overflow:hidden;text-overflow:ellipsis;">YAMASHISHI LAB</div>'
+    f'{manual_pill_html}'
+    f'</div>'
+    f'</div>'
+    f'<div style="font-size:10px;color:#94a3b8;font-family:\'JetBrains Mono\',monospace;margin-top:2px;">3-TIER MTF × DEEP DIVE FUSION × 5-AUDITOR COUNCIL</div>'
     f'<div class="lab-thin-ribbon" style="margin-top:6px;margin-bottom:0;">{ribbon_chips}</div>'
     f'</div>',
     unsafe_allow_html=True
