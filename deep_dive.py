@@ -3044,7 +3044,7 @@ def _dd_fetch_moomoo_klines(code: str, interval: str = "5m", count: int = 370) -
     for item in klist:
         if not isinstance(item, dict):
             continue
-        ts_raw = item.get("time_key") if item.get("time_key") is not None else item.get("timestamp")
+        ts_raw = item.get("time") if item.get("time") is not None else (item.get("time_key") if item.get("time_key") is not None else item.get("timestamp"))
         dt_obj = _dd_parse_moomoo_ts(ts_raw, is_jp)
         if dt_obj is None or pd.isna(dt_obj):
             continue
@@ -3150,7 +3150,7 @@ def _dd_fetch_moomoo_news_items(short_code: str, fallback_kw: str = "", max_item
         return []
 
 
-@st.cache_data(ttl=30)
+@st.cache_data(ttl=25)
 def _dd_fetch_moomoo_snapshot(code: str) -> dict:
     if not _dd_can_use_rt(code):
         return {}
@@ -3276,7 +3276,7 @@ def _dd_fetch_moomoo_orderbook(code: str) -> dict:
     if not _dd_can_use_rt(code):
         return {}
     sym = _dd_to_sym(code)
-    data = _dd_moomoo_get(f"/api/v1.0/quote/{sym}/order-book", query_str="num=10", timeout=3.5, diag_key="orderbook")
+    data = _dd_moomoo_post("/api/v1.0/quote/order-book", {"code": sym, "num": 10}, timeout=3.5, diag_key="orderbook")
     d_obj = data.get("data") if isinstance(data.get("data"), dict) else data
     if not isinstance(d_obj, dict):
         return {}
@@ -3348,7 +3348,7 @@ def _dd_fetch_moomoo_ticker_cvd(code: str) -> dict:
     if not _dd_can_use_rt(code):
         return {}
     sym = _dd_to_sym(code)
-    data = _dd_moomoo_get(f"/api/v1.0/quote/{sym}/ticker", query_str="num=300", timeout=3.5, diag_key="ticker_cvd")
+    data = _dd_moomoo_get(f"/api/v1.0/quote/{sym}/rt-ticker", query_str="num=300", timeout=3.5, diag_key="ticker_cvd")
     d_obj = data.get("data") if isinstance(data.get("data"), dict) else data
     tlist = d_obj.get("ticker_list") or d_obj.get("list") or d_obj.get("items") or []
     if not isinstance(tlist, list) or not tlist:
@@ -3463,12 +3463,24 @@ def _dd_fetch_moomoo_market_state() -> dict:
     cfg = _dd_load_moomoo_cfg()
     if not cfg.get("app_key") or not cfg.get("private_key"):
         return {}
-    data = _dd_moomoo_get("/api/v1.0/quote/market-state", query_str="", timeout=3.5, diag_key="market_state")
+    data = _dd_moomoo_post("/api/v1.0/quote/market-state", {"code_list": ["US.NVDA", "JP.7203"]}, timeout=3.5, diag_key="market_state")
     d_obj = data.get("data") if isinstance(data.get("data"), dict) else data
     if not isinstance(d_obj, dict):
         return {}
     us_st = str(d_obj.get("market_us") or d_obj.get("US") or d_obj.get("us_state") or "").strip()
     jp_st = str(d_obj.get("market_jp") or d_obj.get("JP") or d_obj.get("jp_state") or "").strip()
+    if not us_st and not jp_st:
+        st_list = d_obj.get("market_state_list") or d_obj.get("state_list") or d_obj.get("list") or []
+        if isinstance(st_list, list):
+            for item in st_list:
+                if not isinstance(item, dict):
+                    continue
+                mkt_k = str(item.get("code") or item.get("symbol") or item.get("market") or "").upper()
+                st_v = str(item.get("market_state") or item.get("state") or "").strip()
+                if mkt_k.startswith("US.") or "US" in mkt_k:
+                    us_st = st_v
+                elif mkt_k.startswith("JP.") or "JP" in mkt_k:
+                    jp_st = st_v
     if us_st or jp_st:
         _dd_record_mm_diag("market_state", True, f"US={us_st or '-'} / JP={jp_st or '-'}")
         return {"US": us_st, "JP": jp_st}
@@ -3767,39 +3779,52 @@ def _load_stock_static(code: str) -> dict:
     return {"df_1d": df_1d, "info": info, "earnings_hist": earnings_hist, "next_earnings_days": next_earnings_days, "inst_holders": inst_holders, "insider_tx": insider_tx}
 
 
-@st.cache_data(ttl=13)
-def _load_stock_intraday(code: str) -> pd.DataFrame:
+@st.cache_data(ttl=3600)
+def _load_stock_intraday_60d_base(code: str) -> pd.DataFrame:
     is_jp = str(code or "").strip().upper().endswith(".T")
-    df_yf = pd.DataFrame()
     try:
         raw_yf = yf.Ticker(code).history(period="60d", interval="5m", auto_adjust=True)
         if raw_yf is not None and not raw_yf.empty:
-            df_yf = raw_yf.dropna(subset=["Close"]).copy()
+            req_cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in raw_yf.columns]
+            if len(req_cols) >= 5:
+                d_sub = raw_yf[req_cols].dropna(subset=["Close"]).copy()
+                d_sub.index = _convert_5m_index_to_market_tz(d_sub, is_jp).floor("5min")
+                return d_sub[~d_sub.index.duplicated(keep="last")].sort_index()
     except Exception:
-        df_yf = pd.DataFrame()
+        pass
+    return pd.DataFrame()
 
-    df_mm = _dd_fetch_moomoo_klines(code, interval="5m", count=370)
+
+@st.cache_data(ttl=13)
+def _load_stock_intraday(code: str) -> pd.DataFrame:
+    is_jp = str(code or "").strip().upper().endswith(".T")
+    df_base_60d = _load_stock_intraday_60d_base(code)
+
+    df_yf_2d = pd.DataFrame()
+    try:
+        raw_2d = yf.Ticker(code).history(period="2d", interval="5m", auto_adjust=True)
+        if raw_2d is not None and not raw_2d.empty:
+            req_cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in raw_2d.columns]
+            if len(req_cols) >= 5:
+                df_yf_2d = raw_2d[req_cols].dropna(subset=["Close"]).copy()
+                df_yf_2d.index = _convert_5m_index_to_market_tz(df_yf_2d, is_jp).floor("5min")
+                df_yf_2d = df_yf_2d[~df_yf_2d.index.duplicated(keep="last")].sort_index()
+    except Exception:
+        df_yf_2d = pd.DataFrame()
+
+    df_mm = _dd_fetch_moomoo_klines(code, interval="5m", count=160)
+    df_mm_norm = pd.DataFrame()
     if df_mm is not None and not df_mm.empty:
-        df_mm = df_mm.dropna(subset=["Close"]).copy()
+        req_cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df_mm.columns]
+        if len(req_cols) >= 5:
+            df_mm_norm = df_mm[req_cols].dropna(subset=["Close"]).copy()
+            df_mm_norm.index = (_convert_5m_index_to_market_tz(df_mm_norm, is_jp) - pd.Timedelta(minutes=5)).floor("5min")
+            df_mm_norm = df_mm_norm[~df_mm_norm.index.duplicated(keep="last")].sort_index()
 
-    if df_yf.empty:
-        return df_mm if (df_mm is not None and not df_mm.empty) else pd.DataFrame()
-    if df_mm is None or df_mm.empty:
-        return df_yf
-
-    req_cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df_yf.columns and c in df_mm.columns]
-    if len(req_cols) < 5:
-        return df_yf
-
-    df_yf_norm = df_yf[req_cols].copy()
-    df_yf_norm.index = _convert_5m_index_to_market_tz(df_yf_norm, is_jp)
-    df_yf_norm = df_yf_norm[~df_yf_norm.index.duplicated(keep="last")].sort_index()
-
-    df_mm_norm = df_mm[req_cols].copy()
-    df_mm_norm.index = _convert_5m_index_to_market_tz(df_mm_norm, is_jp)
-    df_mm_norm = df_mm_norm[~df_mm_norm.index.duplicated(keep="last")].sort_index()
-
-    merged = pd.concat([df_yf_norm, df_mm_norm])
+    parts = [d for d in (df_base_60d, df_yf_2d, df_mm_norm) if d is not None and not d.empty]
+    if not parts:
+        return pd.DataFrame()
+    merged = pd.concat(parts)
     return merged[~merged.index.duplicated(keep="last")].sort_index()
 
 
@@ -4512,7 +4537,7 @@ def _evaluate_gap_open15(has_actual: bool, slots: list, actual_arr: list, vwap_a
 # === PART 3 / 5 END ===
 # === PART 4 / 5 ===
 # =========================================================================
-# 6. マクロ感応度・EV脈拍・3分岐ML・デュアル5分足軌道エンジン（moomoo実弾バイアス連動）
+# 6. マクロ感応度・EV脈拍・3分岐ML・デュアル5分足軌道エンジン（moomoo実弾・オプション需給連動）
 # =========================================================================
 def _compute_macro_sens(stock_close: pd.Series, macro_data: dict) -> list:
     sr, res = stock_close.pct_change().dropna().tail(90), []
@@ -4975,7 +5000,7 @@ def _weighted_median_1d(vals: list, wts: list) -> float:
 
 
 # =========================================================================
-# 7. デュアル5分足軌道エンジン（指数リズム再合成・条件付きGap・Top-K中央値・振幅保存・moomoo実弾反映）
+# 7. デュアル5分足軌道エンジン（指数リズム再合成・条件付きGap・Top-K中央値・振幅保存・moomoo実弾&オプション反映）
 # =========================================================================
 def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1d: pd.DataFrame, df_5m: pd.DataFrame, macro_sens: list, macro_data: dict, news_res: dict, whale_anom: dict, dow_next_avg: float, vp: dict, is_jp: bool, mkt_regime: dict, active_lab: dict = None, df_bench_5m: pd.DataFrame = None, lab_mods: dict = None, is_patch_tick: bool = False, cached_ledger: dict = None, cached_weights: dict = None, cached_hist_base: dict = None, mm_intel: dict = None) -> dict:
     if is_jp:
@@ -5439,10 +5464,40 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
     cvd_div = _detect_cvd_divergence(slots, actual_arr, cvd_arr, act_vol_map)
     gap_open15 = _evaluate_gap_open15(has_actual, slots, actual_arr, vwap_arr, act_low_map, act_high_map, act_vol_map, slot_vols, prev_px)
 
+    mm_d_obj = mm_intel if isinstance(mm_intel, dict) else {}
+    mm_cap_d = mm_d_obj.get("capital_dist") if isinstance(mm_d_obj.get("capital_dist"), dict) else {}
+    mm_ob_d = mm_d_obj.get("orderbook") if isinstance(mm_d_obj.get("orderbook"), dict) else {}
+    mm_opt_d = mm_d_obj.get("option_summary") if isinstance(mm_d_obj.get("option_summary"), dict) else {}
+
+    mm_flow_bias = 0.0
+    if mm_cap_d:
+        mm_flow_bias += float(mm_cap_d.get("big_net_ratio", 0.0) or 0.0) * 0.004
+    if mm_ob_d:
+        mm_flow_bias += float(mm_ob_d.get("obi", 0.0) or 0.0) * 0.003
+
+    opt_vboost = 1.0
+    if (not is_jp) and mm_opt_d:
+        pcr_v = float(mm_opt_d.get("pcr_vol") or 0.0)
+        mp_px = float(mm_opt_d.get("max_pain_px") or 0.0)
+        atm_iv = float(mm_opt_d.get("atm_iv") or 0.0)
+        if pcr_v > 0:
+            if pcr_v < 0.70:
+                mm_flow_bias += 0.0018
+            elif pcr_v > 1.25:
+                mm_flow_bias -= 0.0018
+        if mp_px > 0 and curr_px > 0:
+            mp_pull = (mp_px - curr_px) / curr_px
+            if abs(mp_pull) <= 0.05:
+                mm_flow_bias += float(np.clip(mp_pull * 0.06, -0.0022, 0.0022))
+        if atm_iv >= 45.0:
+            opt_vboost = float(np.clip(1.0 + (atm_iv - 45.0) * 0.0035, 1.0, 1.18))
+
+    mm_flow_bias = float(np.clip(mm_flow_bias, -0.0065, 0.0065))
+
     cat_al = news_res.get("catalyst_alert")
     cat_drift_boost = (float(cat_al.get("boost_drift_pct", 0.0)) / 100.0) if (isinstance(cat_al, dict) and cat_al.get("active")) else 0.0
     drift = float(np.clip((raw_news_x * idr_w["news"]) + ((dow_adj + wick_adj + calib_pct + lab_bias_pct) / 100.0) + cat_drift_boost, -0.045, 0.045))
-    vboost = (1.0 + abs(raw_news_x) * 0.25) * (1.0 + max(0.0, vix_d / 100.0) * 1.2) * vpin_vboost * kyle_vboost
+    vboost = (1.0 + abs(raw_news_x) * 0.25) * (1.0 + max(0.0, vix_d / 100.0) * 1.2) * vpin_vboost * kyle_vboost * opt_vboost
 
     start_rem_idx = (last_act_idx + 1) if (has_actual and last_act_idx >= 0) else 0
     rem_frac_now = max(float(1.0 - vol_frac[last_act_idx]), 0.04) if (has_actual and last_act_idx >= 0) else 1.0
@@ -5452,6 +5507,13 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
     if isinstance(active_lab, dict) and active_lab:
         d2c = active_lab.get("daily_2y") if isinstance(active_lab.get("daily_2y"), dict) else {}
         hvn_wall_px, ob_sup_px = float(d2c.get("hvn_wall_price", 0.0) or 0.0), float(active_lab.get("ob_support_px", 0.0) or 0.0)
+    if mm_ob_d:
+        w_ask_ob = float(mm_ob_d.get("wall_ask_px") or 0.0)
+        w_bid_ob = float(mm_ob_d.get("wall_bid_px") or 0.0)
+        if hvn_wall_px <= 0 and w_ask_ob > curr_px * 1.002:
+            hvn_wall_px = w_ask_ob
+        if ob_sup_px <= 0 and 0 < w_bid_ob < curr_px * 0.998:
+            ob_sup_px = w_bid_ob
 
     p50, p85, p15, bdiff, p68, p32, bdiff_inner = [], [], [], [], [], [], []
     for i, sl in enumerate(slots):
@@ -5561,16 +5623,6 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
     medoid_analog = {**knn_match["analog_paths"][0], "mode": "INTRADAY_KNN"} if (has_actual and knn_match["analog_paths"]) else premarket_medoid
     live_vwap_bias, bench_live_alpha_adj, mom_30m, cur_vwap_last, lunch_gap_adj_pct = 0.0, 0.0, 0.0, None, 0.0
     step_drifts_rem = []
-
-    mm_d_obj = mm_intel if isinstance(mm_intel, dict) else {}
-    mm_cap_d = mm_d_obj.get("capital_dist") if isinstance(mm_d_obj.get("capital_dist"), dict) else {}
-    mm_ob_d = mm_d_obj.get("orderbook") if isinstance(mm_d_obj.get("orderbook"), dict) else {}
-    mm_flow_bias = 0.0
-    if mm_cap_d:
-        mm_flow_bias += float(mm_cap_d.get("big_net_ratio", 0.0) or 0.0) * 0.004
-    if mm_ob_d:
-        mm_flow_bias += float(mm_ob_d.get("obi", 0.0) or 0.0) * 0.003
-    mm_flow_bias = float(np.clip(mm_flow_bias, -0.005, 0.005))
 
     if has_actual and last_act_idx >= 0:
         live_p50, live_p85, live_p15, live_bdiff, live_p32, live_bdiff_in = ([None] * n_slots for _ in range(6))
@@ -6092,6 +6144,22 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             if not s5.empty and math.isfinite(float(s5["Close"].iloc[-1])) and float(s5["Close"].iloc[-1]) > 0:
                 curr_px_rt = round(float(s5["Close"].iloc[-1]), 2)
 
+        mm_snap_live = (mm_intel_cur.get("snapshot") or {}) if isinstance(mm_intel_cur, dict) else {}
+        rt_mm_px = float(mm_snap_live.get("last_price") or 0.0)
+        if rt_mm_px > 0 and math.isfinite(rt_mm_px):
+            curr_px_rt = round(rt_mm_px, 2)
+            if df_5m is not None and not df_5m.empty:
+                t5_m = df_5m.copy()
+                t5_m["_d"] = _convert_5m_index_to_market_tz(t5_m, is_jp).strftime("%Y-%m-%d")
+                if market_today_str in t5_m["_d"].values:
+                    last_row_idx = t5_m.index[t5_m["_d"] == market_today_str][-1]
+                    df_5m = df_5m.copy()
+                    df_5m.loc[last_row_idx, "Close"] = rt_mm_px
+                    if "High" in df_5m.columns:
+                        df_5m.loc[last_row_idx, "High"] = max(float(df_5m.loc[last_row_idx, "High"]), rt_mm_px)
+                    if "Low" in df_5m.columns:
+                        df_5m.loc[last_row_idx, "Low"] = min(float(df_5m.loc[last_row_idx, "Low"]), rt_mm_px)
+
         macro_sens = cached_st.get("macro_sens") if (is_patch_tick and isinstance(cached_st.get("macro_sens"), list)) else _compute_macro_sens(df_1d_closed["Close"], macro_data)
         vp = cached_st.get("vp") if (is_patch_tick and isinstance(cached_st.get("vp"), dict)) else _compute_vp(df_1d_closed, curr_px_rt, is_jp)
         if not is_patch_tick:
@@ -6114,7 +6182,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             if isinstance(traj.get("_hist_base"), dict):
                 st.session_state[hist_base_cache_key] = traj.get("_hist_base")
 
-        curr_px = float(traj["actual"][traj["last_act_idx"]]) if (traj["has_actual"] and traj["last_act_idx"] >= 0 and traj["actual"][traj["last_act_idx"]] and math.isfinite(float(traj["actual"][traj["last_act_idx"]]))) else curr_px_rt
+        curr_px = rt_mm_px if (rt_mm_px > 0 and math.isfinite(rt_mm_px)) else (float(traj["actual"][traj["last_act_idx"]]) if (traj["has_actual"] and traj["last_act_idx"] >= 0 and traj["actual"][traj["last_act_idx"]] and math.isfinite(float(traj["actual"][traj["last_act_idx"]]))) else curr_px_rt)
         round_level = _compute_round_number_level(curr_px, is_jp)
         ref_levels = _compute_pro_ref_levels(df_1d, df_5m, is_jp, market_today_str)
         mtf_res = _compute_mtf_alignment(df_1m, df_5m, df_1d_closed, is_jp)
