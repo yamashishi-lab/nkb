@@ -630,6 +630,8 @@ CORE_PREFETCH_KEYS = (
     "last_discovery_audit",
     "ai_news_cache_v1",
     "ai_council_cache_v1",
+    "dd_forecast_ledger_v9",
+    "dd_weights_evolution_v4",
 )
 
 def db_prefetch_core_keys(force: bool = False):
@@ -927,6 +929,14 @@ def to_moomoo_symbol(full_code: str) -> str:
         return f"JP.{fc.replace('.T', '')}"
     return f"US.{fc}"
 
+def from_moomoo_symbol(sym: str) -> str:
+    s = str(sym or "").strip().upper()
+    if s.startswith("JP."):
+        return f"{s.replace('JP.', '')}.T"
+    if s.startswith("US."):
+        return s.replace("US.", "")
+    return s
+
 def _normalize_moomoo_query(query_str: str) -> str:
     q_raw = str(query_str or "").strip().lstrip("?")
     if not q_raw:
@@ -1116,7 +1126,7 @@ def merge_5m_with_moomoo(df_yf, df_mm, full_code: str):
     is_jp = str(full_code or "").strip().upper().endswith(".T")
     tz_t = JST if is_jp else (ZoneInfo("America/New_York") if ZoneInfo is not None else timezone(timedelta(hours=-5)))
 
-    def _to_naive_market_df(df_in):
+    def _to_naive_market_df(df_in, is_mm_source: bool = False):
         if df_in is None or not isinstance(df_in, pd.DataFrame) or df_in.empty:
             return None
         req_cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df_in.columns]
@@ -1135,11 +1145,15 @@ def merge_5m_with_moomoo(df_yf, df_mm, full_code: str):
             idx_naive = idx
         else:
             idx_naive = idx.tz_convert(tz_t).tz_localize(None)
+        if is_mm_source:
+            idx_naive = (idx_naive - pd.Timedelta(minutes=5)).floor("5min")
+        else:
+            idx_naive = idx_naive.floor("5min")
         d_sub.index = idx_naive
         return d_sub[~d_sub.index.duplicated(keep="last")].sort_index()
 
-    df_yf_norm = _to_naive_market_df(df_yf)
-    df_mm_norm = _to_naive_market_df(df_mm)
+    df_yf_norm = _to_naive_market_df(df_yf, is_mm_source=False)
+    df_mm_norm = _to_naive_market_df(df_mm, is_mm_source=True)
     if df_yf_norm is None:
         return df_mm_norm
     if df_mm_norm is None:
@@ -1175,7 +1189,7 @@ def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int =
         for item in klist:
             if not isinstance(item, dict):
                 continue
-            ts_raw = item.get("time_key") if item.get("time_key") is not None else item.get("timestamp")
+            ts_raw = item.get("time") if item.get("time") is not None else (item.get("time_key") if item.get("time_key") is not None else item.get("timestamp"))
             dt_obj = _parse_moomoo_ts_to_market_tz(ts_raw, is_jp)
             if dt_obj is None or pd.isna(dt_obj):
                 continue
@@ -1283,34 +1297,31 @@ def fetch_moomoo_search_news(keyword: str, max_items: int = 8, fallback_kw: str 
         record_system_error("fetch_moomoo_search_news", e, f"kw={kw1}")
         return []
 
-def fetch_moomoo_earnings_days(full_code: str):
+@st.cache_data(ttl=3600)
+def fetch_moomoo_market_earnings_map(market: str) -> dict:
     cfg = load_moomoo_cfg()
     if not cfg.get("app_key") or not cfg.get("private_key"):
-        record_moomoo_diag("earnings", False, "APIキー未設定")
-        return None
-    fc_u = str(full_code or "").strip().upper()
-    is_jp = fc_u.endswith(".T")
-    mkt = "JP" if is_jp else "US"
-    sym = to_moomoo_symbol(fc_u)
-    code4 = fc_u.replace(".T", "")
+        return {}
+    mkt = str(market or "US").strip().upper()
     today_d = now_jst().date()
     start_s = today_d.strftime("%Y-%m-%d")
     end_s = (today_d + timedelta(days=7)).strftime("%Y-%m-%d")
     q_str = f"market={mkt}&start={start_s}&end={end_s}"
     try:
-        data = moomoo_rest_get("/api/v1.0/quote/earnings-calendar", query_str=q_str, timeout=3.8, diag_key="earnings")
+        data = moomoo_rest_get("/api/v1.0/quote/earnings-calendar", query_str=q_str, timeout=4.2, diag_key=f"earnings_{mkt}")
         d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
         ev_list = d_obj.get("list") or d_obj.get("items") or d_obj.get("earnings_list") or data.get("list") or []
         if not isinstance(ev_list, list):
-            record_moomoo_diag("earnings", False, f"応答形式不正 ({mkt})")
-            return None
-        future_days = []
+            record_moomoo_diag(f"earnings_{mkt}", False, f"応答形式不正 ({mkt})")
+            return {}
+        out_map = {}
         for ev in ev_list:
             if not isinstance(ev, dict):
                 continue
             ev_sym = str(ev.get("symbol") or ev.get("code") or "").strip().upper()
-            if ev_sym not in (sym, code4, fc_u):
+            if not ev_sym:
                 continue
+            fc_key = from_moomoo_symbol(ev_sym) if ("." in ev_sym) else (f"{ev_sym}.T" if mkt == "JP" and not ev_sym.endswith(".T") else ev_sym)
             d_str = str(ev.get("date") or ev.get("earnings_date") or ev.get("earningsDate") or "")[:10]
             if not d_str:
                 continue
@@ -1320,68 +1331,109 @@ def fetch_moomoo_earnings_days(full_code: str):
             dt_obj = ts.date()
             diff_d = (dt_obj - today_d).days
             if 0 <= diff_d <= 7:
-                future_days.append(int(np.busday_count(today_d.isoformat(), dt_obj.isoformat())))
-        res_days = min(future_days) if future_days else None
-        record_moomoo_diag("earnings", True, f"照合完了 ({sym}: {f'あと{res_days}営業日' if res_days is not None else '7日以内予定なし'})")
-        return res_days
+                bdays = int(np.busday_count(today_d.isoformat(), dt_obj.isoformat()))
+                if fc_key not in out_map or bdays < out_map[fc_key]:
+                    out_map[fc_key] = bdays
+        record_moomoo_diag(f"earnings_{mkt}", True, f"市場一括取得完了 ({mkt}: {len(out_map)}銘柄)")
+        return out_map
     except HttpResponseError as he:
-        record_moomoo_diag("earnings", False, f"HTTP {he.code} ({sym}): {he.body[:120] or he.reason}")
-        return None
+        record_moomoo_diag(f"earnings_{mkt}", False, f"HTTP {he.code} ({mkt}): {he.body[:120] or he.reason}")
+        return {}
     except Exception as e:
-        record_moomoo_diag("earnings", False, f"{type(e).__name__} ({sym}): {str(e)[:120]}")
-        record_system_error(f"fetch_moomoo_earnings_days:{sym}", e)
-        return None
+        record_moomoo_diag(f"earnings_{mkt}", False, f"{type(e).__name__} ({mkt}): {str(e)[:120]}")
+        return {}
 
-@st.cache_data(ttl=30)
-def fetch_moomoo_snapshot(full_code: str) -> dict:
+def fetch_moomoo_earnings_days(full_code: str):
+    cfg = load_moomoo_cfg()
+    if not cfg.get("app_key") or not cfg.get("private_key"):
+        return None
+    fc_u = str(full_code or "").strip().upper()
+    mkt = "JP" if fc_u.endswith(".T") else "US"
+    emap = fetch_moomoo_market_earnings_map(mkt)
+    return emap.get(fc_u)
+
+def _parse_single_snapshot_item(s0: dict, fallback_sym: str = "") -> dict:
+    if not isinstance(s0, dict):
+        return {}
+    sym = str(s0.get("code") or s0.get("symbol") or fallback_sym).strip().upper()
+    def _f(k_list):
+        for k in k_list:
+            v = s0.get(k)
+            if v is not None and str(v).strip() != "":
+                try:
+                    fv = float(v)
+                    if math.isfinite(fv):
+                        return fv
+                except Exception:
+                    pass
+        return None
+    out = {
+        "symbol": sym,
+        "last_price": _f(["last_price", "cur_price", "price", "close"]),
+        "volume": _f(["volume", "vol"]),
+        "turnover": _f(["turnover", "amount"]),
+        "turnover_rate": _f(["turnover_rate", "turnoverRate"]),
+        "pre_price": _f(["pre_price", "preMarketPrice", "pre_market_price"]),
+        "pre_volume": _f(["pre_volume", "preMarketVolume", "pre_market_volume"]),
+        "after_price": _f(["after_price", "afterMarketPrice", "after_market_price"]),
+        "after_volume": _f(["after_volume", "afterMarketVolume", "after_market_volume"]),
+        "pe_ratio": _f(["pe_ratio", "pe_ttm", "trailingPE"]),
+        "pb_ratio": _f(["pb_ratio", "pb", "priceToBook"]),
+        "roe": _f(["roe", "returnOnEquity"]),
+        "market_cap": _f(["market_cap", "total_market_val", "marketCap"]),
+        "short_ratio": _f(["short_ratio", "shortPercentOfFloat"]),
+    }
+    return {k: v for k, v in out.items() if v is not None}
+
+@st.cache_data(ttl=25)
+def fetch_moomoo_snapshots_batch(codes_tuple: tuple) -> dict:
     cfg = load_moomoo_cfg()
     if not cfg.get("app_key") or not cfg.get("private_key"):
         return {}
+    jp_ok = bool(cfg.get("jp_realtime_enabled", False))
+    sym_to_fc = {}
+    for raw_c in codes_tuple:
+        fc_u = str(raw_c or "").strip().upper()
+        if not fc_u:
+            continue
+        if fc_u.endswith(".T") and not jp_ok:
+            continue
+        sym_to_fc[to_moomoo_symbol(fc_u)] = fc_u
+    if not sym_to_fc:
+        return {}
+    syms = list(sym_to_fc.keys())
+    out_map = {}
+    for i in range(0, len(syms), 50):
+        chunk = syms[i:i + 50]
+        try:
+            data = moomoo_rest_post("/api/v1.0/quote/snapshot", {"code_list": chunk}, timeout=4.2, diag_key="snapshot_batch")
+            d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+            s_list = d_obj.get("snapshot_list") or d_obj.get("list") or data.get("snapshot_list") or data.get("list") or []
+            if isinstance(s_list, list):
+                for item in s_list:
+                    parsed = _parse_single_snapshot_item(item)
+                    sym_k = parsed.get("symbol", "")
+                    fc_k = sym_to_fc.get(sym_k) or (from_moomoo_symbol(sym_k) if sym_k else "")
+                    if fc_k and parsed:
+                        out_map[fc_k] = parsed
+        except HttpResponseError as he:
+            record_moomoo_diag("snapshot_batch", False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
+        except Exception as e:
+            record_moomoo_diag("snapshot_batch", False, f"{type(e).__name__}: {str(e)[:120]}")
+    if out_map:
+        record_moomoo_diag("snapshot_batch", True, f"一括取得成功 ({len(out_map)}/{len(syms)}銘柄)")
+    return out_map
+
+@st.cache_data(ttl=25)
+def fetch_moomoo_snapshot(full_code: str) -> dict:
     fc_u = str(full_code or "").strip().upper()
-    is_jp = fc_u.endswith(".T")
-    if is_jp and not cfg.get("jp_realtime_enabled", False):
+    if not fc_u:
         return {}
-    sym = to_moomoo_symbol(fc_u)
-    try:
-        data = moomoo_rest_post("/api/v1.0/quote/snapshot", {"code_list": [sym]}, timeout=3.8, diag_key="snapshot")
-        d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
-        s_list = d_obj.get("snapshot_list") or d_obj.get("list") or data.get("snapshot_list") or data.get("list") or []
-        if not isinstance(s_list, list) or not s_list or not isinstance(s_list[0], dict):
-            return {}
-        s0 = s_list[0]
-        def _f(k_list):
-            for k in k_list:
-                v = s0.get(k)
-                if v is not None and str(v).strip() != "":
-                    try:
-                        return float(v)
-                    except Exception:
-                        pass
-            return None
-        out = {
-            "symbol": sym,
-            "last_price": _f(["last_price", "cur_price", "price", "close"]),
-            "volume": _f(["volume", "vol"]),
-            "turnover": _f(["turnover", "amount"]),
-            "turnover_rate": _f(["turnover_rate", "turnoverRate"]),
-            "pre_price": _f(["pre_price", "preMarketPrice", "pre_market_price"]),
-            "pre_volume": _f(["pre_volume", "preMarketVolume", "pre_market_volume"]),
-            "after_price": _f(["after_price", "afterMarketPrice", "after_market_price"]),
-            "after_volume": _f(["after_volume", "afterMarketVolume", "after_market_volume"]),
-            "pe_ratio": _f(["pe_ratio", "pe_ttm", "trailingPE"]),
-            "pb_ratio": _f(["pb_ratio", "pb", "priceToBook"]),
-            "roe": _f(["roe", "returnOnEquity"]),
-            "market_cap": _f(["market_cap", "total_market_val", "marketCap"]),
-            "short_ratio": _f(["short_ratio", "shortPercentOfFloat"]),
-        }
-        record_moomoo_diag("snapshot", True, f"取得成功 ({sym}: px={out.get('last_price') or '-'}, turnRate={out.get('turnover_rate') or '-'})")
-        return {k: v for k, v in out.items() if v is not None}
-    except HttpResponseError as he:
-        record_moomoo_diag("snapshot", False, f"HTTP {he.code} ({sym}): {he.body[:120] or he.reason}")
-        return {}
-    except Exception as e:
-        record_moomoo_diag("snapshot", False, f"{type(e).__name__} ({sym}): {str(e)[:120]}")
-        return {}
+    res_map = fetch_moomoo_snapshots_batch((fc_u,))
+    out = res_map.get(fc_u, {})
+    if out:
+        record_moomoo_diag("snapshot", True, f"取得成功 ({out.get('symbol', fc_u)}: px={out.get('last_price') or '-'}, turnRate={out.get('turnover_rate') or '-'})")
+    return out
 
 @st.cache_data(ttl=45)
 def fetch_moomoo_capital_distribution(full_code: str) -> dict:
@@ -1446,21 +1498,26 @@ def fetch_moomoo_market_state() -> dict:
     if not cfg.get("app_key") or not cfg.get("private_key"):
         return {}
     try:
-        data = moomoo_rest_get("/api/v1.0/quote/market-state", query_str="", timeout=3.5, diag_key="market_state")
+        data = moomoo_rest_post(
+            "/api/v1.0/quote/market-state",
+            {"code_list": ["US.NVDA", "JP.7203"]},
+            timeout=3.5,
+            diag_key="market_state",
+        )
         d_obj = data.get("data") if isinstance(data.get("data"), dict) else data
         if not isinstance(d_obj, dict):
             return {}
         us_st = str(d_obj.get("market_us") or d_obj.get("US") or d_obj.get("us_state") or "").strip()
         jp_st = str(d_obj.get("market_jp") or d_obj.get("JP") or d_obj.get("jp_state") or "").strip()
         if not us_st and not jp_st:
-            st_list = d_obj.get("state_list") or d_obj.get("list") or []
+            st_list = d_obj.get("market_state_list") or d_obj.get("state_list") or d_obj.get("list") or []
             if isinstance(st_list, list):
                 for item in st_list:
                     if not isinstance(item, dict): continue
-                    mkt_k = str(item.get("market") or "").upper()
-                    st_v = str(item.get("state") or item.get("market_state") or "").strip()
-                    if "US" in mkt_k: us_st = st_v
-                    elif "JP" in mkt_k: jp_st = st_v
+                    mkt_k = str(item.get("code") or item.get("symbol") or item.get("market") or "").upper()
+                    st_v = str(item.get("market_state") or item.get("state") or "").strip()
+                    if mkt_k.startswith("US.") or "US" in mkt_k: us_st = st_v
+                    elif mkt_k.startswith("JP.") or "JP" in mkt_k: jp_st = st_v
         if us_st or jp_st:
             record_moomoo_diag("market_state", True, f"US={us_st or '-'} / JP={jp_st or '-'}")
             return {"US": us_st, "JP": jp_st}
@@ -1492,7 +1549,7 @@ def fetch_moomoo_screener_movers() -> list:
                     {"field": "VOLUME", "min": 500000 if mkt == "US" else 100000, "max": 1e12, "is_no_filter": False},
                 ],
             }
-            data = moomoo_rest_post("/api/v1.0/quote/stock-filter", payload, timeout=4.2, diag_key=f"stock_filter_{mkt}")
+            data = moomoo_rest_post("/api/v1.0/quote/stock-screen", payload, timeout=4.2, diag_key=f"stock_screen_{mkt}")
             d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
             s_list = d_obj.get("list") or d_obj.get("items") or d_obj.get("stock_list") or data.get("list") or []
             if not isinstance(s_list, list):
@@ -1515,11 +1572,11 @@ def fetch_moomoo_screener_movers() -> list:
                 nm = str(it.get("name") or "").strip() or fc
                 genre = "半導体・前工程・検査" if any(k in nm.upper() for k in ("NVDA", "AMD", "AVGO", "TSM", "SEMI", "CHIP")) else "AI・防衛・国策"
                 out.append((fc, nm, genre, "moomooスクリーナー急動意発掘", "🐂 moomooスクリーナー"))
-            record_moomoo_diag(f"stock_filter_{mkt}", True, f"{len(out)}件抽出")
+            record_moomoo_diag(f"stock_screen_{mkt}", True, f"{len(out)}件抽出")
         except HttpResponseError as he:
-            record_moomoo_diag(f"stock_filter_{mkt}", False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
+            record_moomoo_diag(f"stock_screen_{mkt}", False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
         except Exception as e:
-            record_moomoo_diag(f"stock_filter_{mkt}", False, f"{type(e).__name__}: {str(e)[:120]}")
+            record_moomoo_diag(f"stock_screen_{mkt}", False, f"{type(e).__name__}: {str(e)[:120]}")
     return out[:12]
 
 def probe_moomoo_v1_capabilities(app_key: str = "", private_key: str = "", base_url: str = "") -> list:
@@ -1533,17 +1590,18 @@ def probe_moomoo_v1_capabilities(app_key: str = "", private_key: str = "", base_
     today_d = now_jst().date()
     start_s = (today_d - timedelta(days=7)).strftime("%Y-%m-%d")
     end_s = today_d.strftime("%Y-%m-%d")
+    end_kline_s = (today_d + timedelta(days=1)).strftime("%Y-%m-%d")
     probes = [
         ("取引日カレンダー", "GET", "/api/v1.0/quote/trading-days", f"market=US&start={start_s}&end={end_s}", None),
-        ("K線チャート(5分足)", "GET", "/api/v1.0/quote/US.NVDA/history-kline", f"end={end_s}&ktype=6&num=10", None),
+        ("K線チャート(5分足)", "GET", "/api/v1.0/quote/US.NVDA/history-kline", f"end={end_kline_s}&ktype=6&num=10", None),
         ("ニュース検索", "GET", "/api/v1.0/news/search", "keyword=NVDA&limit=3", None),
         ("決算カレンダー", "GET", "/api/v1.0/quote/earnings-calendar", f"market=US&start={start_s}&end={end_s}", None),
         ("拡張スナップショット", "POST", "/api/v1.0/quote/snapshot", "", {"code_list": ["US.NVDA"]}),
         ("資金フロー分布(大口)", "GET", "/api/v1.0/quote/US.NVDA/capital-distribution", "", None),
-        ("板情報(Order Book)", "GET", "/api/v1.0/quote/US.NVDA/order-book", "num=5", None),
-        ("歩み値(Ticker/CVD)", "GET", "/api/v1.0/quote/US.NVDA/ticker", "num=20", None),
+        ("板情報(Order Book)", "POST", "/api/v1.0/quote/order-book", "", {"code": "US.NVDA", "num": 5}),
+        ("歩み値(Ticker/CVD)", "GET", "/api/v1.0/quote/US.NVDA/rt-ticker", "num=20", None),
         ("米国株オプションチェーン", "GET", "/api/v1.0/quote/US.NVDA/option-chain", "", None),
-        ("銘柄スクリーナー", "POST", "/api/v1.0/quote/stock-filter", "", {"market": "US", "begin": 0, "num": 3, "sort_field": "CHANGE_RATE", "ascend": False, "filter_list": []}),
+        ("銘柄スクリーナー", "POST", "/api/v1.0/quote/stock-screen", "", {"market": "US", "begin": 0, "num": 3, "sort_field": "CHANGE_RATE", "ascend": False, "filter_list": []}),
     ]
     results = []
     def _run_one(p_item):
@@ -5393,7 +5451,13 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
         )
     news_drawer_html = f'<div style="background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);border-radius:6px;padding:5px 8px;margin-bottom:6px;color:#d1fae5;">📰 <b>速報カタリスト連動:</b> {html.escape(news_cat_lbl)}</div>' if news_cat_lbl else ""
     mm_cap_sum = str(r_m.get("moomoo_cap_summary", "")).strip()
-    mm_drawer_html = f'<b>■ moomoo大口資金フロー:</b> <span style="color:#fde047;">{html.escape(mm_cap_sum)}</span><br>' if mm_cap_sum else ""
+    mm_tr_rate = r_m.get("moomoo_turnover_rate")
+    mm_extra_parts = []
+    if mm_cap_sum:
+        mm_extra_parts.append(mm_cap_sum)
+    if mm_tr_rate is not None and float(mm_tr_rate) > 0:
+        mm_extra_parts.append(f"回転率 {float(mm_tr_rate):.2f}%")
+    mm_drawer_html = f'<b>■ moomooリアルタイム需給:</b> <span style="color:#fde047;">{html.escape(" ｜ ".join(mm_extra_parts))}</span><br>' if mm_extra_parts else ""
 
     intraday_svg_block = build_intraday_svg_chart(intraday_df, r_m) if (is_focused or is_custom) and intraday_df is not None else ""
 
@@ -6650,6 +6714,19 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
         spec = get_style_spec(style); st_p = spec["pfx"]
         daily_df_5m = df.groupby("_trade_date").agg(Open=("Open", "first"), High=("High", "max"), Low=("Low", "min"), Close=("Close", "last"), Volume=("Volume", "sum")).sort_index()
         c, o, h, l, v = [np.asarray(df[col].values, dtype=float).reshape(-1) for col in ["Close", "Open", "High", "Low", "Volume"]]
+
+        mm_ex = moomoo_extra if isinstance(moomoo_extra, dict) else {}
+        mm_cap = mm_ex.get("cap_dist") if isinstance(mm_ex.get("cap_dist"), dict) else {}
+        mm_snap = mm_ex.get("snapshot") if isinstance(mm_ex.get("snapshot"), dict) else {}
+        rt_snap_px = float(mm_snap.get("last_price") or 0.0)
+        if rt_snap_px > 0 and math.isfinite(rt_snap_px):
+            c[-1] = rt_snap_px
+            h[-1] = max(float(h[-1]), rt_snap_px)
+            l[-1] = min(float(l[-1]), rt_snap_px)
+            df.iloc[-1, df.columns.get_loc("Close")] = rt_snap_px
+            df.iloc[-1, df.columns.get_loc("High")] = h[-1]
+            df.iloc[-1, df.columns.get_loc("Low")] = l[-1]
+
         cv = float(c[-1]); prev_day_close = float(daily_df_5m["Close"].iloc[-2]) if len(daily_df_5m) >= 2 else float(o[0])
         day_ret = float((cv - prev_day_close) / max(prev_day_close, 1e-4) * 100.0)
 
@@ -6762,9 +6839,6 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
         bb_exp_score = float(np.clip(35.0 + (q_adv["bb_exp_ratio"] - 0.8) * 32.0, 10.0, 98.0))
         vol_spike_score = float(np.clip(30.0 + q_adv["vol_spike_bull_pct"] * 2.5, 10.0, 98.0))
 
-        mm_ex = moomoo_extra if isinstance(moomoo_extra, dict) else {}
-        mm_cap = mm_ex.get("cap_dist") if isinstance(mm_ex.get("cap_dist"), dict) else {}
-        mm_snap = mm_ex.get("snapshot") if isinstance(mm_ex.get("snapshot"), dict) else {}
         mm_big_ratio = float(mm_cap.get("big_net_ratio", 0.0) or 0.0)
         mm_inst_adj = float(np.clip(mm_big_ratio * 12.0, -5.0, 5.0)) if mm_cap else 0.0
         mm_active = bool(mm_ex.get("kline_active") or mm_cap or mm_snap)
@@ -6774,11 +6848,12 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
             unit_c = "円" if is_jp else "$"
             mm_cap_summary = f"特大口＋大口純流入 {inst_net_v:+,.0f}{unit_c} (全体比 {mm_big_ratio*100:+.1f}%)"
         mm_turnover_rate = mm_snap.get("turnover_rate")
+        mm_tr_bonus = float(np.clip((float(mm_turnover_rate) - 1.5) * 0.8, 0.0, 3.5)) if (mm_turnover_rate is not None and float(mm_turnover_rate) > 1.5) else 0.0
 
         is_30m_rs_leader = bool(intraday_rs_30m >= 0.8 and cv >= vwap_today)
         core_vol_score = float(qm["q_score"]) * 0.60 + bb_exp_score * 0.40
         core_inst_score = float(np.clip(float(ms["ms_score"]) * 0.52 + inst_flow_score * 0.48 + (6.0 if is_30m_rs_leader else 0.0) + (3.5 if ob_support_px > 0 else 0.0) + mm_inst_adj, 10.0, 99.0))
-        core_mom_score = float(q_adv["surge_attention_score"]) * 0.55 + vol_spike_score * 0.45
+        core_mom_score = float(np.clip(float(q_adv["surge_attention_score"]) * 0.55 + vol_spike_score * 0.45 + mm_tr_bonus, 10.0, 99.0))
 
         m_bias = compute_ticker_macro_bias(code, genre, macro)
         rs_alpha = round(float(daily_2y["latest_rs_alpha"]), 2) if daily_2y.get("has_data") else round(day_ret - m_bias, 2)
@@ -6967,6 +7042,19 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
     codes = list(codes_tuple)
     buzz_map, macro_10y_map, daily_2y_map, earnings_map, raw = {}, {}, {}, {}, {}
 
+    def _build_fast_buzz_from_bg_news(u_tup: tuple) -> dict:
+        news_items = get_bg_news_snapshot(force_sync_if_empty=False).get("items", [])
+        by_c = _build_news_by_code_map(news_items)
+        b_out = {}
+        for c_i, _, _, _ in u_tup:
+            c_u = str(c_i).strip().upper()
+            matched = by_c.get(c_u, [])
+            b_out[c_i] = {
+                "news_hits": len(matched),
+                "headlines": [str(m.get("title", "")) for m in matched[:2]],
+            }
+        return b_out
+
     def _fetch_mm_pool_overrides(code_list: list) -> tuple:
         mm_cfg = load_moomoo_cfg()
         if not mm_cfg.get("app_key") or not mm_cfg.get("private_key"):
@@ -6976,16 +7064,19 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
         if not targets:
             return {}, {}
         ov_map, extra_map = {}, {}
+        snap_batch_map = fetch_moomoo_snapshots_batch(tuple(targets))
+
         def _fetch_mm_single(cm: str):
             df_m = fetch_moomoo_quote_klines(cm, "5m", 370)
             cap_m = fetch_moomoo_capital_distribution(cm)
-            snap_m = fetch_moomoo_snapshot(cm)
-            return cm, df_m, cap_m, snap_m
+            return cm, df_m, cap_m
+
         with ThreadPoolExecutor(max_workers=min(len(targets), 6)) as ex_m:
             fut_m = [ex_m.submit(_fetch_mm_single, c) for c in targets]
             for fm in as_completed(fut_m):
                 try:
-                    cm, df_m, cap_m, snap_m = fm.result()
+                    cm, df_m, cap_m = fm.result()
+                    snap_m = snap_batch_map.get(str(cm).strip().upper(), {})
                     has_k = bool(df_m is not None and not df_m.empty)
                     if has_k:
                         ov_map[cm] = df_m
@@ -6993,18 +7084,21 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
                         extra_map[cm] = {"kline_active": has_k, "cap_dist": cap_m, "snapshot": snap_m}
                 except Exception:
                     pass
+        for cm in targets:
+            if cm not in extra_map:
+                snap_m = snap_batch_map.get(str(cm).strip().upper(), {})
+                if snap_m:
+                    extra_map[cm] = {"kline_active": False, "cap_dist": {}, "snapshot": snap_m}
         return ov_map, extra_map
 
+    buzz_map = _build_fast_buzz_from_bg_news(universe_tuple)
     mm_overrides, mm_extra_map = {}, {}
-    with ThreadPoolExecutor(max_workers=6) as ex_io:
-        f_buzz = ex_io.submit(fetch_real_market_buzz, universe_tuple)
+    with ThreadPoolExecutor(max_workers=5) as ex_io:
         f_10y = ex_io.submit(fetch_10y_macro_metrics, codes_tuple)
         f_2y = ex_io.submit(fetch_2y_daily_metrics, codes_tuple)
         f_earn = ex_io.submit(_fetch_all_earnings_parallel, codes)
         f_5m = ex_io.submit(_download_5m_pool, codes)
         f_mm = ex_io.submit(_fetch_mm_pool_overrides, codes)
-        try: buzz_map = f_buzz.result()
-        except Exception as e: record_system_error("_collect_raw_market_snapshot:buzz", e)
         try: macro_10y_map = f_10y.result()
         except Exception as e: record_system_error("_collect_raw_market_snapshot:10y", e)
         try: daily_2y_map = f_2y.result()
