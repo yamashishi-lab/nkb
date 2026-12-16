@@ -4671,7 +4671,7 @@ def _fit_short_3way_logreg(df_5m: pd.DataFrame, is_jp: bool, slots: list, slot_v
             for k in range(nd):
                 cpv += ((hi[k] + lo[k] + cl[k]) / 3.0) * vo[k]; cv += vo[k]
                 vw_d[k] = (cpv / cv) if cv > 0 else cl[k]
-                hls = hi[k] - la_min if False else (hi[k] - lo[k])
+                hls = hi[k] - lo[k]
                 clv = (((cl[k] - lo[k]) - (hi[k] - cl[k])) / hls) if hls > 1e-6 else (1.0 if cl[k] > op[k] else (-1.0 if cl[k] < op[k] else 0.0))
                 ccvd += clv * vo[k]; cvd_d[k], cv_d[k] = ccvd, cv
             dx, dy = [], []
@@ -5019,10 +5019,10 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                 sd_v = math.sqrt(max((cpv2 / cv) - (vw ** 2), 0.0)) if cv > 0 else 0.0
                 hls = hv - lv
                 clv = (((cv_px - lv) - (hv - cv_px)) / hls) if hls > 1e-6 else (1.0 if cv_px > ov else (-1.0 if cv_px < ov else 0.0))
-                ccvd += clv * vv
+                ccvd += clv * vv; cvd_map[hm] = round(ccvd, 1)
                 actual_map[hm], vwap_map[hm] = round(cv_px, 2), round(vw, 2)
                 vwap_p1_map[hm], vwap_m1_map[hm], vwap_p2_map[hm], vwap_m2_map[hm] = round(vw + sd_v, 2), round(vw - sd_v, 2), round(vw + 2.0 * sd_v, 2), round(vw - 2.0 * sd_v, 2)
-                act_vol_map[hm], act_dir_map[hm], act_low_map[hm], act_high_map[hm], cvd_map[hm] = vv, (1 if cv_px >= ov else -1), lv, hv, round(ccvd, 1)
+                act_vol_map[hm], act_dir_map[hm], act_low_map[hm], act_high_map[hm] = vv, (1 if cv_px >= ov else -1), lv, hv
                 cum_cvd_latest, cum_vol_latest = ccvd, cv
 
     actual_arr = [actual_map.get(sl) for sl in slots]
@@ -6299,7 +6299,6 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             )
 
         if cap_d or cvd_d:
-            u_c = "円" if is_jp else "$"
             def _fmt_flow(v_f):
                 av = abs(float(v_f or 0.0))
                 sgn_s = "+" if float(v_f or 0.0) >= 0 else "-"
