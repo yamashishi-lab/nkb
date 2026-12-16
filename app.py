@@ -13,6 +13,11 @@ from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone, timedelta
 
 try:
+    from zoneinfo import ZoneInfo
+except Exception:
+    ZoneInfo = None
+
+try:
     import requests
     from requests.adapters import HTTPAdapter
     _HAS_REQUESTS = True
@@ -843,6 +848,17 @@ def save_llm_encrypted(model: str, api_key: str):
     st.session_state["last_working_gemini_model"] = ""
     st.session_state["last_working_gemini_auth"] = ""
 
+_MM_DIAG_LOCK = threading.RLock()
+_MM_DIAG_LOG = {}
+
+def record_moomoo_diag(key: str, ok: bool, detail: str):
+    with _MM_DIAG_LOCK:
+        _MM_DIAG_LOG[str(key)] = {
+            "ok": bool(ok),
+            "detail": str(detail or "")[:180],
+            "time": now_jst().strftime("%H:%M:%S"),
+        }
+
 def load_moomoo_cfg() -> dict:
     raw = db_get("moomoo_cfg", {})
     if not isinstance(raw, dict): raw = {}
@@ -918,11 +934,18 @@ def moomoo_rest_get(path: str, query_str: str = "", app_key: str = "", private_k
     pk = (private_key or cfg.get("private_key", "")).strip()
     bu = (base_url or cfg.get("base_url", "https://webapi.moomoo.com")).rstrip("/")
     if not ak or not pk:
+        record_moomoo_diag(path, False, "APIキー未設定")
         return {}
     hdrs = build_moomoo_signed_headers(ak, pk, "GET", path, query_str=query_str)
     full_url = f"{bu}{path}?{query_str}" if query_str else f"{bu}{path}"
     raw_b = http_get_bytes(full_url, headers=hdrs, timeout=timeout)
-    return json.loads(raw_b.decode("utf-8", errors="ignore"))
+    data = json.loads(raw_b.decode("utf-8", errors="ignore"))
+    if isinstance(data, dict):
+        ret_t = data.get("retType")
+        c_val = data.get("code")
+        if (ret_t is not None and ret_t != 0) or (c_val not in (0, "0", 200, None)):
+            record_moomoo_diag(path, False, f"APIエラー応答: {str(data)[:150]}")
+    return data
 
 def moomoo_rest_post(path: str, payload: dict, app_key: str = "", private_key: str = "", base_url: str = "", timeout: float = 5.0) -> dict:
     cfg = load_moomoo_cfg()
@@ -930,31 +953,42 @@ def moomoo_rest_post(path: str, payload: dict, app_key: str = "", private_key: s
     pk = (private_key or cfg.get("private_key", "")).strip()
     bu = (base_url or cfg.get("base_url", "https://webapi.moomoo.com")).rstrip("/")
     if not ak or not pk:
+        record_moomoo_diag(path, False, "APIキー未設定")
         return {}
     body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     hdrs = build_moomoo_signed_headers(ak, pk, "POST", path, query_str="", body_bytes=body_bytes)
     hdrs["Content-Type"] = "application/json"
     full_url = f"{bu}{path}"
+    data = {}
     sess = _get_http_session()
+    used_sess = False
     if sess is not None:
         try:
             resp = sess.post(full_url, data=body_bytes, headers=hdrs, timeout=timeout)
             if resp.status_code >= 400:
                 raise HttpResponseError(resp.status_code, resp.reason, (resp.text or "")[:300])
-            return json.loads(resp.content.decode("utf-8", errors="ignore"))
+            data = json.loads(resp.content.decode("utf-8", errors="ignore"))
+            used_sess = True
         except HttpResponseError:
             raise
         except Exception:
-            pass
-    req = urllib.request.Request(full_url, data=body_bytes, headers=hdrs, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()) as r:
-            return json.loads(r.read().decode("utf-8", errors="ignore"))
-    except urllib.error.HTTPError as he:
-        eb = ""
-        try: eb = he.read().decode("utf-8", errors="ignore")[:300]
-        except Exception: pass
-        raise HttpResponseError(he.code, str(he.reason), eb)
+            used_sess = False
+    if not used_sess:
+        req = urllib.request.Request(full_url, data=body_bytes, headers=hdrs, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()) as r:
+                data = json.loads(r.read().decode("utf-8", errors="ignore"))
+        except urllib.error.HTTPError as he:
+            eb = ""
+            try: eb = he.read().decode("utf-8", errors="ignore")[:300]
+            except Exception: pass
+            raise HttpResponseError(he.code, str(he.reason), eb)
+    if isinstance(data, dict):
+        ret_t = data.get("retType")
+        c_val = data.get("code")
+        if (ret_t is not None and ret_t != 0) or (c_val not in (0, "0", 200, None)):
+            record_moomoo_diag(path, False, f"APIエラー応答: {str(data)[:150]}")
+    return data
 
 def test_moomoo_readonly_api(app_key: str, private_key: str, base_url: str = "https://webapi.moomoo.com") -> tuple:
     ak = str(app_key or "").strip()
@@ -984,12 +1018,78 @@ def test_moomoo_readonly_api(app_key: str, private_key: str, base_url: str = "ht
     except Exception as e:
         return False, f"署名または通信例外: {type(e).__name__} ({str(e)[:100]})"
 
+def _parse_moomoo_ts_to_market_tz(ts_raw, is_jp: bool):
+    if ts_raw is None or ts_raw == "":
+        return None
+    tz_t = JST if is_jp else (ZoneInfo("America/New_York") if ZoneInfo is not None else timezone(timedelta(hours=-5)))
+    dt_obj = None
+    if isinstance(ts_raw, (int, float)):
+        num_v = float(ts_raw)
+        if num_v <= 0:
+            return None
+        unit_s = "ms" if num_v > 1e12 else "s"
+        dt_obj = pd.to_datetime(int(num_v), unit=unit_s, utc=True, errors="coerce")
+    else:
+        s_val = str(ts_raw).strip()
+        if not s_val:
+            return None
+        if re.fullmatch(r"\d+(\.\d+)?", s_val):
+            num_v = float(s_val)
+            if num_v <= 0:
+                return None
+            unit_s = "ms" if num_v > 1e12 else "s"
+            dt_obj = pd.to_datetime(int(num_v), unit=unit_s, utc=True, errors="coerce")
+        else:
+            dt_obj = pd.to_datetime(s_val, errors="coerce")
+    if dt_obj is None or pd.isna(dt_obj):
+        return None
+    if getattr(dt_obj, "tzinfo", None) is None:
+        return dt_obj.tz_localize(tz_t)
+    return dt_obj.tz_convert(tz_t)
+
+def merge_5m_with_moomoo(df_yf, df_mm, full_code: str):
+    is_jp = str(full_code or "").strip().upper().endswith(".T")
+    tz_t = JST if is_jp else (ZoneInfo("America/New_York") if ZoneInfo is not None else timezone(timedelta(hours=-5)))
+
+    def _to_naive_market_df(df_in):
+        if df_in is None or not isinstance(df_in, pd.DataFrame) or df_in.empty:
+            return None
+        req_cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df_in.columns]
+        if len(req_cols) < 5:
+            return None
+        d_sub = df_in[req_cols].dropna(subset=["Open", "High", "Low", "Close", "Volume"]).copy()
+        if d_sub.empty:
+            return None
+        idx = d_sub.index if isinstance(d_sub.index, pd.DatetimeIndex) else pd.to_datetime(d_sub.index, errors="coerce")
+        valid_mask = ~pd.isna(idx)
+        d_sub = d_sub.loc[valid_mask]
+        idx = idx[valid_mask]
+        if len(d_sub) == 0:
+            return None
+        if idx.tz is None:
+            idx_naive = idx
+        else:
+            idx_naive = idx.tz_convert(tz_t).tz_localize(None)
+        d_sub.index = idx_naive
+        return d_sub[~d_sub.index.duplicated(keep="last")].sort_index()
+
+    df_yf_norm = _to_naive_market_df(df_yf)
+    df_mm_norm = _to_naive_market_df(df_mm)
+    if df_yf_norm is None:
+        return df_mm_norm
+    if df_mm_norm is None:
+        return df_yf_norm
+    merged = pd.concat([df_yf_norm, df_mm_norm])
+    return merged[~merged.index.duplicated(keep="last")].sort_index()
+
 def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int = 120):
     cfg = load_moomoo_cfg()
     if not cfg.get("app_key") or not cfg.get("private_key"):
+        record_moomoo_diag(f"kline_{interval}", False, "APIキー未設定")
         return None
     is_jp = str(full_code).strip().upper().endswith(".T")
     if is_jp and not cfg.get("jp_realtime_enabled", False):
+        record_moomoo_diag(f"kline_{interval}", False, "日本株RT設定OFFのためスキップ")
         return None
     sym = to_moomoo_symbol(full_code)
     ktype = 1 if interval == "1m" else (2 if interval == "1d" else 6)
@@ -1002,21 +1102,18 @@ def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int =
         d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
         klist = d_obj.get("kline_list") or data.get("kline_list") or []
         if not isinstance(klist, list) or len(klist) < 5:
+            record_moomoo_diag(f"kline_{interval}", False, f"データ不足 ({sym}: {len(klist) if isinstance(klist, list) else 0}本)")
             return None
         vol_prec = int(d_obj.get("volume_precision") or 0)
         vol_div = float(10 ** vol_prec) if vol_prec > 0 else 1.0
         rows, idx_list = [], []
-        tz_t = JST if is_jp else timezone(timedelta(hours=-5))
         for item in klist:
             if not isinstance(item, dict):
                 continue
-            ts_ms = item.get("time_key") or item.get("timestamp")
-            if not ts_ms:
-                continue
-            dt_obj = pd.to_datetime(int(ts_ms), unit="ms", utc=True, errors="coerce")
+            ts_raw = item.get("time_key") if item.get("time_key") is not None else item.get("timestamp")
+            dt_obj = _parse_moomoo_ts_to_market_tz(ts_raw, is_jp)
             if dt_obj is None or pd.isna(dt_obj):
                 continue
-            dt_obj = dt_obj.tz_convert(tz_t)
             c_v = float(item.get("close") or 0.0)
             if c_v <= 0:
                 continue
@@ -1027,48 +1124,112 @@ def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int =
             idx_list.append(dt_obj)
             rows.append({"Open": o_v, "High": h_v, "Low": l_v, "Close": c_v, "Volume": v_v})
         if len(rows) < 5:
+            record_moomoo_diag(f"kline_{interval}", False, f"有効足不足 ({sym}: {len(rows)}本)")
             return None
         df_mm = pd.DataFrame(rows, index=pd.DatetimeIndex(idx_list))
-        return df_mm[~df_mm.index.duplicated(keep="last")].sort_index()
-    except Exception:
+        df_mm = df_mm[~df_mm.index.duplicated(keep="last")].sort_index()
+        record_moomoo_diag(f"kline_{interval}", True, f"{len(df_mm)}本取得 ({sym})")
+        return df_mm
+    except HttpResponseError as he:
+        record_moomoo_diag(f"kline_{interval}", False, f"HTTP {he.code} ({sym}): {he.body[:120] or he.reason}")
+        return None
+    except Exception as e:
+        record_moomoo_diag(f"kline_{interval}", False, f"{type(e).__name__} ({sym}): {str(e)[:120]}")
+        record_system_error(f"fetch_moomoo_quote_klines:{sym}", e)
         return None
 
-def fetch_moomoo_search_news(keyword: str, max_items: int = 8) -> list:
-    cfg = load_moomoo_cfg()
-    if not cfg.get("app_key") or not cfg.get("private_key") or not keyword:
-        return []
-    q_str = f"keyword={urllib.parse.quote(str(keyword))}&limit={int(max_items)}"
+def _parse_moomoo_news_pub_jst(pub_raw) -> str:
+    if pub_raw is None or pub_raw == "":
+        return ""
     try:
-        data = moomoo_rest_get("/api/v1.0/news/search", query_str=q_str, timeout=3.8)
-        d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
-        raw_l = d_obj.get("list") or d_obj.get("items") or d_obj.get("news_list") or data.get("list") or []
-        if not isinstance(raw_l, list):
-            return []
-        out = []
-        for it in raw_l[:int(max_items)]:
-            if not isinstance(it, dict):
-                continue
-            title = str(it.get("title") or it.get("headline") or "").strip()
-            if not title:
-                continue
-            pub_raw = it.get("pub_time") or it.get("pubTime") or it.get("timestamp") or it.get("time") or ""
-            if isinstance(pub_raw, (int, float)) and pub_raw > 1e9:
-                unit_s = "ms" if pub_raw > 1e12 else "s"
-                dt_p = pd.to_datetime(int(pub_raw), unit=unit_s, utc=True, errors="coerce")
-                pub_s = dt_p.tz_convert(JST).strftime("%Y-%m-%d %H:%M") if (dt_p is not None and not pd.isna(dt_p)) else ""
+        dt_obj = None
+        if isinstance(pub_raw, (int, float)):
+            nv = float(pub_raw)
+            if nv > 1e9:
+                unit_s = "ms" if nv > 1e12 else "s"
+                dt_obj = pd.to_datetime(int(nv), unit=unit_s, utc=True, errors="coerce")
+        else:
+            s_val = str(pub_raw).strip()
+            if re.fullmatch(r"\d+(\.\d+)?", s_val):
+                nv = float(s_val)
+                if nv > 1e9:
+                    unit_s = "ms" if nv > 1e12 else "s"
+                    dt_obj = pd.to_datetime(int(nv), unit=unit_s, utc=True, errors="coerce")
             else:
-                pub_s = str(pub_raw).strip()
-            src_s = str(it.get("source") or "moomoo Wire").strip()
-            lnk_s = str(it.get("url") or it.get("link") or "https://www.moomoo.com/").strip()
-            sum_s = str(it.get("summary") or it.get("abstract") or title).strip()
-            out.append({"title": title, "summary": sum_s, "source": src_s, "link": lnk_s, "pub_date": pub_s})
-        return out
+                dt_obj = pd.to_datetime(s_val, errors="coerce")
+        if dt_obj is not None and not pd.isna(dt_obj):
+            if getattr(dt_obj, "tzinfo", None) is None:
+                dt_jst = dt_obj.tz_localize(JST)
+            else:
+                dt_jst = dt_obj.tz_convert(JST)
+            return dt_jst.strftime("%Y-%m-%d %H:%M")
     except Exception:
+        pass
+    return ""
+
+def _query_moomoo_news_once(kw_str: str, max_items: int) -> list:
+    q_str = f"keyword={urllib.parse.quote(str(kw_str))}&limit={int(max_items)}"
+    data = moomoo_rest_get("/api/v1.0/news/search", query_str=q_str, timeout=3.8)
+    d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+    raw_l = d_obj.get("list") or d_obj.get("items") or d_obj.get("news_list") or data.get("list") or []
+    if not isinstance(raw_l, list):
+        return []
+    out = []
+    for it in raw_l[:int(max_items)]:
+        if not isinstance(it, dict):
+            continue
+        title = str(it.get("title") or it.get("headline") or "").strip()
+        if not title:
+            continue
+        pub_raw = (
+            it.get("pub_time")
+            if it.get("pub_time") is not None
+            else (
+                it.get("pubTime")
+                if it.get("pubTime") is not None
+                else (
+                    it.get("timestamp")
+                    if it.get("timestamp") is not None
+                    else (it.get("time") if it.get("time") is not None else it.get("created_at"))
+                )
+            )
+        )
+        pub_s = _parse_moomoo_news_pub_jst(pub_raw)
+        src_s = str(it.get("source") or "moomoo Wire").strip()
+        lnk_s = str(it.get("url") or it.get("link") or "https://www.moomoo.com/").strip()
+        sum_s = str(it.get("summary") or it.get("abstract") or title).strip()
+        out.append({"title": title, "summary": sum_s, "source": src_s, "link": lnk_s, "pub_date": pub_s})
+    return out
+
+def fetch_moomoo_search_news(keyword: str, max_items: int = 8, fallback_kw: str = "") -> list:
+    cfg = load_moomoo_cfg()
+    if not cfg.get("app_key") or not cfg.get("private_key"):
+        record_moomoo_diag("news", False, "APIキー未設定")
+        return []
+    kw1 = str(keyword or "").strip()
+    kw2 = str(fallback_kw or "").strip()
+    if not kw1 and not kw2:
+        return []
+    try:
+        used_kw = kw1 or kw2
+        out = _query_moomoo_news_once(used_kw, max_items)
+        if not out and kw1 and kw2 and kw2 != kw1:
+            used_kw = kw2
+            out = _query_moomoo_news_once(used_kw, max_items)
+        record_moomoo_diag("news", True, f"{len(out)}件取得 (kw={used_kw[:24]})")
+        return out
+    except HttpResponseError as he:
+        record_moomoo_diag("news", False, f"HTTP {he.code} (kw={kw1[:18]}): {he.body[:120] or he.reason}")
+        return []
+    except Exception as e:
+        record_moomoo_diag("news", False, f"{type(e).__name__} (kw={kw1[:18]}): {str(e)[:120]}")
+        record_system_error("fetch_moomoo_search_news", e, f"kw={kw1}")
         return []
 
 def fetch_moomoo_earnings_days(full_code: str):
     cfg = load_moomoo_cfg()
     if not cfg.get("app_key") or not cfg.get("private_key"):
+        record_moomoo_diag("earnings", False, "APIキー未設定")
         return None
     fc_u = str(full_code or "").strip().upper()
     is_jp = fc_u.endswith(".T")
@@ -1084,6 +1245,7 @@ def fetch_moomoo_earnings_days(full_code: str):
         d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
         ev_list = d_obj.get("list") or d_obj.get("items") or d_obj.get("earnings_list") or data.get("list") or []
         if not isinstance(ev_list, list):
+            record_moomoo_diag("earnings", False, f"応答形式不正 ({mkt})")
             return None
         future_days = []
         for ev in ev_list:
@@ -1102,8 +1264,15 @@ def fetch_moomoo_earnings_days(full_code: str):
             diff_d = (dt_obj - today_d).days
             if 0 <= diff_d <= 7:
                 future_days.append(int(np.busday_count(today_d.isoformat(), dt_obj.isoformat())))
-        return min(future_days) if future_days else None
-    except Exception:
+        res_days = min(future_days) if future_days else None
+        record_moomoo_diag("earnings", True, f"照合完了 ({sym}: {f'あと{res_days}営業日' if res_days is not None else '7日以内予定なし'})")
+        return res_days
+    except HttpResponseError as he:
+        record_moomoo_diag("earnings", False, f"HTTP {he.code} ({sym}): {he.body[:120] or he.reason}")
+        return None
+    except Exception as e:
+        record_moomoo_diag("earnings", False, f"{type(e).__name__} ({sym}): {str(e)[:120]}")
+        record_system_error(f"fetch_moomoo_earnings_days:{sym}", e)
         return None
 
 def load_sec(): return db_get("sec", {"banned_fps": {}, "banned_emails": {}, "banned_pins": {}, "banned_names": [], "spoof_logs": [], "device_bio_map": {}}, deepcopy_result=True)
@@ -1421,45 +1590,65 @@ def test_single_llm_api(mod: str, key: str) -> tuple:
         if idx < len(candidates) - 1: time.sleep(0.05)
     return False, f"全候補モデルの接続テストに失敗しました [送信キー: {key_preview}]:\n" + ("\n".join(model_errors) if model_errors else "詳細エラー情報なし")
 
-def call_real_llm_api(sys_p: str, user_p: str, expect_json: bool = False, max_tokens: int = 2048) -> tuple:
+def call_real_llm_api(sys_p: str, user_p: str, expect_json: bool = False, max_tokens: int = 2048, timeout: float = 25.0) -> tuple:
     cfg = load_gemini_cfg(); api_key, sel_mod = sanitize_api_key(cfg.get("api_key", "")), cfg.get("model", "gemini-3-flash-preview")
     if not api_key: return None, ""
     candidates = _build_fallback_chain(sel_mod, api_key)
     auth_attempts = _get_ordered_auth_attempts(api_key)
-    gen_cfg = {"temperature": 0.85, "maxOutputTokens": int(max_tokens)}
-    if expect_json: gen_cfg["responseMimeType"] = "application/json"
-    payload = {"systemInstruction": {"parts": [{"text": sys_p}]}, "contents": [{"role": "user", "parts": [{"text": user_p}]}], "generationConfig": gen_cfg, "safetySettings": _gemini_safety_settings()}
+
+    def _build_payload_for_model(cand_m: str, allow_thinking: bool = True) -> dict:
+        gen_cfg = {"temperature": 0.85, "maxOutputTokens": int(max_tokens)}
+        if expect_json:
+            gen_cfg["responseMimeType"] = "application/json"
+        if allow_thinking and ("2.5" in str(cand_m)):
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 1024}
+        return {
+            "systemInstruction": {"parts": [{"text": sys_p}]},
+            "contents": [{"role": "user", "parts": [{"text": user_p}]}],
+            "generationConfig": gen_cfg,
+            "safetySettings": _gemini_safety_settings(),
+        }
 
     def _try_single_model(cand_m: str):
         base_url = build_gemini_url(cand_m, api_key)
         for auth_label, use_bearer, use_query_key in auth_attempts:
             target_u = f"{base_url}?key={urllib.parse.quote(api_key)}" if use_query_key else base_url
             hdrs = _gemini_headers("") if use_query_key else _gemini_headers(api_key, use_bearer=use_bearer)
-            try:
-                _, resp_b = http_post_json(target_u, payload, headers=hdrs, timeout=12.0)
-                out_txt = _extract_gemini_response_text(json.loads(resp_b.decode("utf-8")))
-                if out_txt:
-                    try:
-                        st.session_state["last_working_gemini_model"] = cand_m
-                        st.session_state["last_working_gemini_auth"] = auth_label
-                    except Exception: pass
-                    return out_txt, cand_m, 200
-            except HttpResponseError as he:
-                record_system_error("call_real_llm_api:http", he, f"Model: {cand_m}, Auth: {auth_label}, Code: {he.code}")
-                if he.code == 429:
-                    return None, cand_m, 429
-                if he.code == 404:
-                    return None, cand_m, 404
-                if he.code in (400, 401, 403):
-                    time.sleep(0.05)
-                    continue
-                return None, cand_m, he.code
-            except Exception as e:
-                record_system_error("call_real_llm_api", e, f"Model: {cand_m}, Auth: {auth_label}")
-                if not use_query_key:
-                    time.sleep(0.05)
-                    continue
-                return None, cand_m, 500
+            for allow_thk in ([True, False] if ("2.5" in str(cand_m)) else [False]):
+                payload = _build_payload_for_model(cand_m, allow_thinking=allow_thk)
+                try:
+                    _, resp_b = http_post_json(target_u, payload, headers=hdrs, timeout=float(timeout))
+                    resp_obj = json.loads(resp_b.decode("utf-8"))
+                    out_txt = _extract_gemini_response_text(resp_obj)
+                    if out_txt:
+                        cands = resp_obj.get("candidates") or []
+                        fin_reason = str(cands[0].get("finishReason", "")) if (cands and isinstance(cands[0], dict)) else ""
+                        if fin_reason == "MAX_TOKENS" and (not expect_json):
+                            out_txt = out_txt.rstrip() + "\n\n（※文字数上限のため一部省略されました）"
+                        try:
+                            st.session_state["last_working_gemini_model"] = cand_m
+                            st.session_state["last_working_gemini_auth"] = auth_label
+                        except Exception: pass
+                        return out_txt, cand_m, 200
+                    break
+                except HttpResponseError as he:
+                    record_system_error("call_real_llm_api:http", he, f"Model: {cand_m}, Auth: {auth_label}, Code: {he.code}")
+                    if he.code == 400 and allow_thk:
+                        continue
+                    if he.code == 429:
+                        return None, cand_m, 429
+                    if he.code == 404:
+                        return None, cand_m, 404
+                    if he.code in (400, 401, 403):
+                        time.sleep(0.05)
+                        break
+                    return None, cand_m, he.code
+                except Exception as e:
+                    record_system_error("call_real_llm_api", e, f"Model: {cand_m}, Auth: {auth_label}")
+                    if not use_query_key:
+                        time.sleep(0.05)
+                        break
+                    return None, cand_m, 500
         return None, cand_m, 403
 
     primary_m = candidates[0] if candidates else sel_mod
@@ -2082,6 +2271,24 @@ def render_admin_control_center():
                     st.success(f"✅ {msg_m}")
                 else:
                     st.error(f"❌ 接続テスト失敗: {msg_m}")
+
+        with _MM_DIAG_LOCK:
+            mm_diag_snap = dict(_MM_DIAG_LOG)
+        if mm_diag_snap:
+            diag_lines = "".join([
+                f'<div style="font-family:\'JetBrains Mono\',monospace;font-size:11px;padding:3px 0;border-bottom:1px solid rgba(148,163,184,0.12);">'
+                f'{"🟢" if v.get("ok") else "🔴"} <b>{html.escape(k)}</b> <span style="color:#94a3b8;">[{html.escape(v.get("time",""))}]</span>: '
+                f'<span style="color:{"#6ee7b7" if v.get("ok") else "#fca5a5"};">{html.escape(v.get("detail",""))}</span></div>'
+                for k, v in mm_diag_snap.items()
+            ])
+        else:
+            diag_lines = '<div style="font-size:11px;color:#94a3b8;">まだmoomoo APIリクエスト履歴はありません（相場・ニュース取得時に自動記録されます）。</div>'
+        st.markdown(
+            f'<div style="background:rgba(15,23,42,0.88);border:1px solid rgba(56,189,248,0.32);border-left:3px solid #38bdf8;border-radius:7px;padding:8px 11px;margin-top:8px;">'
+            f'<div style="font-size:11.5px;font-weight:800;color:#7dd3fc;margin-bottom:4px;">📡 moomoo API リアルタイム稼働診断</div>'
+            f'{diag_lines}</div>',
+            unsafe_allow_html=True,
+        )
 
         st.markdown("<hr style='margin:14px 0; border-color:rgba(56,189,248,0.25);'><h4>📧 SMTPメール通知サーバー設定</h4>", unsafe_allow_html=True)
         smtp_cur = load_smtp()
@@ -2715,8 +2922,40 @@ def generate_ai_news_deep_report(news_item: dict, style_name: str) -> str:
     if cached_txt:
         return cached_txt
     if not load_gemini_cfg().get("api_key"): return ""
-    sys_p = "投資ストラテジストとして速報の『背景』『注目銘柄への影響』『失敗しない買い方・利確・損切りの注意点』を400〜550文字の優しい日本語で出力（難解な専門略語禁止）。"
-    res, _ = call_real_llm_api(sys_p, f"見出し: {news_item.get('title','')}\n概要: {re.sub(r'<[^>]+>', '', news_item.get('summary','')).strip()[:240]}\nスタイル: {style_name}", expect_json=False, max_tokens=1024)
+    clean_summary = re.sub(r'<[^>]+>', '', str(news_item.get('summary', ''))).strip()[:600]
+    src_str = str(news_item.get('source', 'Market Wire')).strip()
+    pub_str = str(news_item.get('pub_date', '')).strip()
+    det_obj = news_item.get('detail') if isinstance(news_item.get('detail'), dict) else {}
+    sec_focus = str(det_obj.get('sector_focus', '')).strip()
+    ext_codes = det_obj.get('extracted_codes') or news_item.get('extracted_codes') or []
+    ext_codes_str = ", ".join([str(c) for c in ext_codes[:8]]) if ext_codes else "特定なし"
+
+    sys_p = f"""あなたは実践派の機関投資家ストラテジストです。速報ニュースの投資インパクトと具体的な売買戦略を、個人投資家にもわかりやすく濃密に解説してください。
+【厳守ルール】
+・文字数目安：800〜1,200文字程度で、文章の途中で絶対に途切れさせず最後の見出しまで完結させること。
+・難解な専門略語（VWAP・RVOL・PER・HVNなど）を使う場合は、必ず括弧や平易な言葉で意味を補うこと。
+・必ず以下の4つの見出し構成で出力すること：
+【1. 速報の核心と背景】
+（何が起きたのか、一過性の思惑材料か、それとも業績や需給構造を変える材料かを解説）
+
+【2. 株価・需給への波及メカニズム】
+（機関投資家・短期筋の資金がどう動きやすいか、注目セクター・関連銘柄への波及ルートを解説）
+
+【3. {style_name}での具体的な立ち回り】
+（高値掴み・飛びつき買いの回避方法、押し目待ちの目安、利確と損切りの具体的な考え方を解説）
+
+【4. 見落としがちな死角・ダマシ警戒点】
+（材料出尽くし売り・寄り天パターンや、想定と逆行した際の撤退条件を解説）"""
+
+    user_p = (
+        f"見出し: {news_item.get('title','')}\n"
+        f"概要: {clean_summary}\n"
+        f"配信元: {src_str} / 配信日時: {pub_str}\n"
+        f"注目セクター領域: {sec_focus or '市況テーマ'}\n"
+        f"抽出関連銘柄: {ext_codes_str}\n"
+        f"対象トレードスタイル: {style_name}"
+    )
+    res, _ = call_real_llm_api(sys_p, user_p, expect_json=False, max_tokens=4096, timeout=28.0)
     if res and len(res.strip()) > 30:
         clean_out = re.sub(r'```[a-zA-Z]*|```', '', res).strip()
         _write_persisted_ai_news(ck, clean_out)
@@ -2770,11 +3009,23 @@ def fetch_single_news_rss(cat: str, q: str, stream_tag: str = "broad", max_age_h
     return out
 
 def _fetch_moomoo_impact_news(max_age_hours: float = 18.0) -> list:
-    out = []
+    out, seen_titles = [], set()
     try:
-        mm_items = fetch_moomoo_search_news("AI semiconductor earnings guidance", max_items=10)
+        mm_items = []
+        with ThreadPoolExecutor(max_workers=2) as ex_mm:
+            f1 = ex_mm.submit(fetch_moomoo_search_news, "earnings", 6)
+            f2 = ex_mm.submit(fetch_moomoo_search_news, "AI", 6, "semiconductor")
+            for f_res in (f1, f2):
+                try:
+                    mm_items.extend(f_res.result())
+                except Exception:
+                    pass
         for it in mm_items:
             t = str(it.get("title") or "").strip()
+            nt = re.sub(r"\s+", "", t)
+            if not nt or nt in seen_titles:
+                continue
+            seen_titles.add(nt)
             desc = str(it.get("summary") or t).strip()
             pub_raw = str(it.get("pub_date") or "").strip()
             age_h = _parse_news_age_hours(pub_raw) if pub_raw else 1.5
@@ -6565,7 +6816,8 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
 
     ret_30m_list = []
     for c in codes:
-        df_tmp = mm_overrides.get(c) if (c in mm_overrides and mm_overrides[c] is not None and not mm_overrides[c].empty) else _extract_ticker_df(raw, c, len(codes))
+        df_yf_tmp = _extract_ticker_df(raw, c, len(codes))
+        df_tmp = merge_5m_with_moomoo(df_yf_tmp, mm_overrides.get(c), c)
         if df_tmp is not None and not df_tmp.empty:
             c_arr = df_tmp["Close"].dropna().values.astype(float)
             if len(c_arr) >= 7 and c_arr[-7] > 0:
@@ -6577,7 +6829,8 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
     ledger_before_hash = hashlib.md5(json.dumps(shared_ledger, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     evaluated_all = []
     def _w(c, n, g, t):
-        df = mm_overrides.get(c) if (c in mm_overrides and mm_overrides[c] is not None and not mm_overrides[c].empty) else _extract_ticker_df(raw, c, len(codes))
+        df_yf_w = _extract_ticker_df(raw, c, len(codes))
+        df = merge_5m_with_moomoo(df_yf_w, mm_overrides.get(c), c)
         r = analyze_df(df, c, n, t, g, macro, buzz_map, style, core_vol=core_vol, core_inst=core_inst, core_mom=core_mom, total_capital=1000000, risk_tolerance_pct=2.0, shared_ledger=shared_ledger, save_db=False, macro_10y_map=macro_10y_map, daily_2y_map=daily_2y_map, bench_30m_ret=market_median_30m_ret, earnings_days_left=earnings_map.get(c), news_by_code=news_by_code)
         if r:
             r["is_new_challenger"] = (c in challenger_codes_set)
@@ -6757,19 +7010,19 @@ def fetch_one_with_df(code, macro, style, core_vol=True, core_inst=True, core_mo
 
         def _t_news():
             hits = search_single_query(f"{inf['name']} 株" if is_jp_q else f'"{inf["name"]}" OR "{code}" stock', 5, trusted_only=False, lang="ja" if is_jp_q else "en")
-            mm_hits = fetch_moomoo_search_news(f"{inf['name']} {code.replace('.T','')}", max_items=4)
+            mm_hits = fetch_moomoo_search_news(code.replace(".T", ""), max_items=4, fallback_kw=inf["name"])
             return {code: {"news_hits": len(hits) + len(mm_hits)}}
 
         def _t_5m():
-            df_mm = fetch_moomoo_quote_klines(code, interval="5m", count=370)
-            if df_mm is not None and len(df_mm) >= 25:
-                return df_mm
+            df_yf_base = None
             tkr = yf.Ticker(code)
             for p_str in ("60d", "1mo", "15d"):
                 hdf = tkr.history(period=p_str, interval="5m")
                 if hdf is not None and not hdf.empty:
-                    return hdf
-            return None
+                    df_yf_base = hdf
+                    break
+            df_mm = fetch_moomoo_quote_klines(code, interval="5m", count=370)
+            return merge_5m_with_moomoo(df_yf_base, df_mm, code)
 
         local_buzz, macro_10y_map, daily_2y_map, e_days, hist_df = {}, {}, {}, None, None
         with ThreadPoolExecutor(max_workers=5) as ex_one:
@@ -6855,7 +7108,7 @@ def evaluate_journal_trade_audit(entry: dict, all_stocks: list) -> str:
     if load_gemini_cfg().get("api_key"):
         sys_p = "クオンツ監査委員会のAEGISとSENTINELとしてトレード記録を100点満点で採点し、エントリー根拠・損切り規律・利確執行の良かった点と改善点を300〜420文字で具体的に講評せよ。"
         u_p = f"銘柄:{name}({code}) / 市場:{'日本株(JPY)' if is_jp_j else '米国株(USD)'} / 方向:{side} / 執行グレード:{exec_g} / 約定:{ep_disp} / 決済:{xp_disp} / 計画TP:{tp_disp} / 計画SL:{sl_disp} / 損益:{pnl_pct:+.2f}% ({pnl_disp})"
-        res, _ = call_real_llm_api(sys_p, u_p, expect_json=False, max_tokens=1024)
+        res, _ = call_real_llm_api(sys_p, u_p, expect_json=False, max_tokens=2048)
         if res and len(res.strip()) > 25:
             return re.sub(r'```[a-zA-Z]*|```', '', res).strip()
 
@@ -7264,13 +7517,14 @@ if focused_item:
         snap_f = bg_mkt_main.get("snapshot")
     if isinstance(snap_f, dict):
         mm_ov_f = snap_f.get("mm_5m_overrides") or {}
-        if foc_fc in mm_ov_f and mm_ov_f[foc_fc] is not None and not mm_ov_f[foc_fc].empty:
-            foc_df = normalize_ohlcv_df(mm_ov_f[foc_fc], min_rows=25)
-        elif isinstance(snap_f.get("raw_5m"), (pd.DataFrame, dict)):
+        df_yf_f = None
+        if isinstance(snap_f.get("raw_5m"), (pd.DataFrame, dict)):
             raw_5m_snap = snap_f["raw_5m"]
             tot_codes_snap = int(snap_f.get("total_codes") or (len(snap_f.get("universe") or ()) or 50))
-            df_cand_f = _extract_ticker_df(raw_5m_snap, foc_fc, tot_codes_snap)
-            foc_df = normalize_ohlcv_df(df_cand_f, min_rows=25)
+            df_yf_f = _extract_ticker_df(raw_5m_snap, foc_fc, tot_codes_snap)
+        merged_f = merge_5m_with_moomoo(df_yf_f, mm_ov_f.get(foc_fc), foc_fc)
+        if merged_f is not None and not merged_f.empty:
+            foc_df = normalize_ohlcv_df(merged_f, min_rows=25)
     if foc_df is None:
         _, foc_df = fetch_one_with_df(foc_fc, macro_info, investment_style, core_vol=("core_vol" in ac_b), core_inst=("core_inst" in ac_b), core_mom=("core_mom" in ac_b), total_cap=total_capital, risk_pct=risk_tolerance_pct, news_sig="static")
     render_card(focused_item, is_custom=False, kp=f"foc_{focused_item['code']}", is_focused=True, intraday_df=foc_df, shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot); st.stop()
