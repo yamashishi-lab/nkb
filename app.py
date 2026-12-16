@@ -351,7 +351,7 @@ UPCOMING_IPO_WATCHLIST = [
         "stage_label": "🟠 上場準備・承認監視候補（大型フィンテック）",
         "name": "PayPay（ペイペイ）",
         "market": "東証プライム / 米国NASDAQ（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場検証中",
+        "listing_date_disp": "マルチソース上場実態検証中",
         "offer_info": "JPX/SEC/市場データ照合中",
         "bb_info": "JPX・Yahoo!ファイナンスIPO照合中",
         "lead_underwriter": "野村證券 / 三菱UFJモルガン・スタンレー / ゴールドマン・サックス（観測）",
@@ -385,7 +385,7 @@ UPCOMING_IPO_WATCHLIST = [
         "stage_label": "🟠 上場準備・承認監視候補（AI・クラウド）",
         "name": "Sakana AI（サカナAI）",
         "market": "東証プライム / グロース（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場検証中",
+        "listing_date_disp": "マルチソース上場実態検証中",
         "offer_info": "JPX/市場データ照合中",
         "bb_info": "JPX・Yahoo!ファイナンスIPO照合中",
         "lead_underwriter": "野村證券 / SMBC日興証券 / モルガン・スタンレー（観測）",
@@ -1891,7 +1891,8 @@ def test_single_llm_api(mod: str, key: str) -> tuple:
                 st.session_state["last_working_gemini_auth"] = auth_label
                 return True, f"接続成功 [認識キー: {key_preview}] (稼働モデル: {m_test}{' (※' + mod + 'から自動フォールバック)' if m_test != mod else ''}{' / 認証方式: ' + auth_label if (use_bearer or use_query_key) else ''})\n応答: {txt.strip()[:40]}"
             except HttpResponseError as he:
-                model_errors.append(f"・{m_test} [{auth_label}]: HTTP {he.code} ({re.sub(r'\s+', ' ', he.body)[:120] or he.reason})")
+                clean_err_body = re.sub(r"\s+", " ", str(he.body or ""))[:120] or str(he.reason or "")
+                model_errors.append(f"・{m_test} [{auth_label}]: HTTP {he.code} ({clean_err_body})")
                 if he.code == 404: break
                 if he.code in (400, 401, 403): time.sleep(0.05); continue
                 break
@@ -2619,12 +2620,24 @@ def render_admin_control_center():
         with _MM_CB_LOCK:
             mm_cb_snap = {k: max(0, int(v - time.time())) for k, v in _MM_CB_UNTIL.items() if v > time.time()}
         if mm_diag_snap:
-            diag_lines = "".join([
-                f'<div style="font-family:\'JetBrains Mono\',monospace;font-size:11px;padding:3px 0;border-bottom:1px solid rgba(148,163,184,0.12);">'
-                f'{"🟢" if v.get("ok") else ("⚪" if "v1対象外" in v.get("detail","") else ("🟡" if "権限対象外" in v.get("detail","") else "🔴"))} <b>{html.escape(k)}</b> <span style="color:#94a3b8;">[{html.escape(v.get("time",""))}]</span>: '
-                f'<span style="color:{"#6ee7b7" if v.get("ok") else ("#cbd5e1" if "v1対象外" in v.get("detail","") else ("#fde047" if "権限対象外" in v.get("detail","") else "#fca5a5"))};">{html.escape(v.get("detail",""))}</span></div>'
-                for k, v in mm_diag_snap.items()
-            ])
+            diag_rows_html = []
+            for k, v in mm_diag_snap.items():
+                det_str = str(v.get("detail", ""))
+                tm_str = str(v.get("time", ""))
+                if v.get("ok"):
+                    ico, col_c = "🟢", "#6ee7b7"
+                elif "v1対象外" in det_str:
+                    ico, col_c = "⚪", "#cbd5e1"
+                elif "権限対象外" in det_str:
+                    ico, col_c = "🟡", "#fde047"
+                else:
+                    ico, col_c = "🔴", "#fca5a5"
+                diag_rows_html.append(
+                    f'<div style="font-family:\'JetBrains Mono\',monospace;font-size:11px;padding:3px 0;border-bottom:1px solid rgba(148,163,184,0.12);">'
+                    f'{ico} <b>{html.escape(str(k))}</b> <span style="color:#94a3b8;">[{html.escape(tm_str)}]</span>: '
+                    f'<span style="color:{col_c};">{html.escape(det_str)}</span></div>'
+                )
+            diag_lines = "".join(diag_rows_html)
         else:
             diag_lines = '<div style="font-size:11px;color:#94a3b8;">まだmoomoo APIリクエスト履歴はありません（相場・ニュース取得時に自動記録されます）。</div>'
         cb_note_html = f'<div style="font-size:10.5px;color:#fde047;margin-top:4px;">⏸️ サーキットブレーカー自動遮断中: {html.escape(", ".join(f"{k}(残{sec}s)" for k, sec in mm_cb_snap.items()))}</div>' if mm_cb_snap else ""
