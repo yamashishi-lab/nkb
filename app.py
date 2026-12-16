@@ -850,6 +850,32 @@ def save_llm_encrypted(model: str, api_key: str):
 
 _MM_DIAG_LOCK = threading.RLock()
 _MM_DIAG_LOG = {}
+_MM_CB_LOCK = threading.RLock()
+_MM_CB_UNTIL = {}
+
+def _mm_cb_is_open(path: str) -> bool:
+    p_key = str(path or "").strip()
+    if not p_key:
+        return False
+    now_t = time.time()
+    with _MM_CB_LOCK:
+        until_t = float(_MM_CB_UNTIL.get(p_key, 0.0))
+        if until_t > now_t:
+            return True
+        if p_key in _MM_CB_UNTIL:
+            del _MM_CB_UNTIL[p_key]
+    return False
+
+def _mm_cb_trip(path: str, seconds: float):
+    p_key = str(path or "").strip()
+    if not p_key:
+        return
+    with _MM_CB_LOCK:
+        _MM_CB_UNTIL[p_key] = time.time() + float(seconds)
+
+def _mm_cb_clear():
+    with _MM_CB_LOCK:
+        _MM_CB_UNTIL.clear()
 
 def record_moomoo_diag(key: str, ok: bool, detail: str):
     with _MM_DIAG_LOCK:
@@ -893,12 +919,23 @@ def save_moomoo_encrypted(app_key: str, private_key: str, jp_realtime_enabled: b
         "base_url": clean_u,
         "auto_trade_reserved": True,
     })
+    _mm_cb_clear()
 
 def to_moomoo_symbol(full_code: str) -> str:
     fc = str(full_code or "").strip().upper()
     if fc.endswith(".T"):
         return f"JP.{fc.replace('.T', '')}"
     return f"US.{fc}"
+
+def _normalize_moomoo_query(query_str: str) -> str:
+    q_raw = str(query_str or "").strip().lstrip("?")
+    if not q_raw:
+        return ""
+    pairs = urllib.parse.parse_qsl(q_raw, keep_blank_values=True)
+    if not pairs:
+        return q_raw
+    pairs.sort(key=lambda kv: (kv[0], kv[1]))
+    return urllib.parse.urlencode(pairs, quote_via=urllib.parse.quote)
 
 def build_moomoo_signed_headers(app_key: str, private_key_pem: str, method: str, path: str, query_str: str = "", body_bytes: bytes = b"") -> dict:
     from cryptography.hazmat.primitives.serialization import load_pem_private_key
@@ -909,8 +946,9 @@ def build_moomoo_signed_headers(app_key: str, private_key_pem: str, method: str,
     ts_ms = str(int(time.time() * 1000))
     nonce = secrets.token_hex(16)
     method_u = str(method or "GET").upper()
+    norm_q = _normalize_moomoo_query(query_str)
     body_part = hashlib.sha256(body_bytes).hexdigest().lower() if body_bytes else ""
-    signing_str = f"{ts_ms}\n{method_u}\n{path}\n{query_str}\n{body_part}"
+    signing_str = f"{ts_ms}\n{method_u}\n{path}\n{norm_q}\n{body_part}"
 
     pem_norm = str(private_key_pem or "").replace("\\n", "\n").strip()
     priv = load_pem_private_key(pem_norm.encode("utf-8"), password=None)
@@ -928,32 +966,47 @@ def build_moomoo_signed_headers(app_key: str, private_key_pem: str, method: str,
         "User-Agent": "YamashishiLab/3.0",
     }
 
-def moomoo_rest_get(path: str, query_str: str = "", app_key: str = "", private_key: str = "", base_url: str = "", timeout: float = 5.0) -> dict:
+def moomoo_rest_get(path: str, query_str: str = "", app_key: str = "", private_key: str = "", base_url: str = "", timeout: float = 5.0, diag_key: str = "") -> dict:
+    d_key = diag_key or path
+    if _mm_cb_is_open(path):
+        return {}
     cfg = load_moomoo_cfg()
     ak = (app_key or cfg.get("app_key", "")).strip()
     pk = (private_key or cfg.get("private_key", "")).strip()
     bu = (base_url or cfg.get("base_url", "https://webapi.moomoo.com")).rstrip("/")
     if not ak or not pk:
-        record_moomoo_diag(path, False, "APIキー未設定")
+        record_moomoo_diag(d_key, False, "APIキー未設定")
         return {}
-    hdrs = build_moomoo_signed_headers(ak, pk, "GET", path, query_str=query_str)
-    full_url = f"{bu}{path}?{query_str}" if query_str else f"{bu}{path}"
-    raw_b = http_get_bytes(full_url, headers=hdrs, timeout=timeout)
+    norm_q = _normalize_moomoo_query(query_str)
+    hdrs = build_moomoo_signed_headers(ak, pk, "GET", path, query_str=norm_q)
+    full_url = f"{bu}{path}?{norm_q}" if norm_q else f"{bu}{path}"
+    try:
+        raw_b = http_get_bytes(full_url, headers=hdrs, timeout=timeout)
+    except HttpResponseError as he:
+        if he.code in (401, 403, 404):
+            _mm_cb_trip(path, 600.0)
+        elif he.code == 429:
+            _mm_cb_trip(path, 60.0)
+        record_moomoo_diag(d_key, False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
+        raise
     data = json.loads(raw_b.decode("utf-8", errors="ignore"))
     if isinstance(data, dict):
         ret_t = data.get("retType")
         c_val = data.get("code")
         if (ret_t is not None and ret_t != 0) or (c_val not in (0, "0", 200, None)):
-            record_moomoo_diag(path, False, f"APIエラー応答: {str(data)[:150]}")
+            record_moomoo_diag(d_key, False, f"APIエラー応答: {str(data)[:150]}")
     return data
 
-def moomoo_rest_post(path: str, payload: dict, app_key: str = "", private_key: str = "", base_url: str = "", timeout: float = 5.0) -> dict:
+def moomoo_rest_post(path: str, payload: dict, app_key: str = "", private_key: str = "", base_url: str = "", timeout: float = 5.0, diag_key: str = "") -> dict:
+    d_key = diag_key or path
+    if _mm_cb_is_open(path):
+        return {}
     cfg = load_moomoo_cfg()
     ak = (app_key or cfg.get("app_key", "")).strip()
     pk = (private_key or cfg.get("private_key", "")).strip()
     bu = (base_url or cfg.get("base_url", "https://webapi.moomoo.com")).rstrip("/")
     if not ak or not pk:
-        record_moomoo_diag(path, False, "APIキー未設定")
+        record_moomoo_diag(d_key, False, "APIキー未設定")
         return {}
     body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     hdrs = build_moomoo_signed_headers(ak, pk, "POST", path, query_str="", body_bytes=body_bytes)
@@ -969,7 +1022,12 @@ def moomoo_rest_post(path: str, payload: dict, app_key: str = "", private_key: s
                 raise HttpResponseError(resp.status_code, resp.reason, (resp.text or "")[:300])
             data = json.loads(resp.content.decode("utf-8", errors="ignore"))
             used_sess = True
-        except HttpResponseError:
+        except HttpResponseError as he:
+            if he.code in (401, 403, 404):
+                _mm_cb_trip(path, 600.0)
+            elif he.code == 429:
+                _mm_cb_trip(path, 60.0)
+            record_moomoo_diag(d_key, False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
             raise
         except Exception:
             used_sess = False
@@ -982,12 +1040,17 @@ def moomoo_rest_post(path: str, payload: dict, app_key: str = "", private_key: s
             eb = ""
             try: eb = he.read().decode("utf-8", errors="ignore")[:300]
             except Exception: pass
+            if he.code in (401, 403, 404):
+                _mm_cb_trip(path, 600.0)
+            elif he.code == 429:
+                _mm_cb_trip(path, 60.0)
+            record_moomoo_diag(d_key, False, f"HTTP {he.code}: {eb[:120] or str(he.reason)}")
             raise HttpResponseError(he.code, str(he.reason), eb)
     if isinstance(data, dict):
         ret_t = data.get("retType")
         c_val = data.get("code")
         if (ret_t is not None and ret_t != 0) or (c_val not in (0, "0", 200, None)):
-            record_moomoo_diag(path, False, f"APIエラー応答: {str(data)[:150]}")
+            record_moomoo_diag(d_key, False, f"APIエラー応答: {str(data)[:150]}")
     return data
 
 def test_moomoo_readonly_api(app_key: str, private_key: str, base_url: str = "https://webapi.moomoo.com") -> tuple:
@@ -997,6 +1060,7 @@ def test_moomoo_readonly_api(app_key: str, private_key: str, base_url: str = "ht
         return False, "AppKey ID と Private Key（PEM全文）の両方を入力してください。"
     if "BEGIN PRIVATE KEY" not in pk:
         return False, "Private Key は -----BEGIN PRIVATE KEY----- から -----END PRIVATE KEY----- まで全文を貼り付けてください。"
+    _mm_cb_clear()
     today_d = now_jst().date()
     start_s = (today_d - timedelta(days=7)).strftime("%Y-%m-%d")
     end_s = today_d.strftime("%Y-%m-%d")
@@ -1008,6 +1072,7 @@ def test_moomoo_readonly_api(app_key: str, private_key: str, base_url: str = "ht
             private_key=pk,
             base_url=base_url,
             timeout=6.0,
+            diag_key="trading_days",
         )
         code_val = data.get("code", data.get("retType", 0))
         if int(code_val or 0) in (0, 200) and ("data" in data or "trading_days" in str(data)):
@@ -1098,7 +1163,7 @@ def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int =
     path = f"/api/v1.0/quote/{sym}/history-kline"
     q_str = f"end={end_s}&ktype={ktype}&num={num_clamped}"
     try:
-        data = moomoo_rest_get(path, query_str=q_str, timeout=4.5)
+        data = moomoo_rest_get(path, query_str=q_str, timeout=4.5, diag_key=f"kline_{interval}")
         d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
         klist = d_obj.get("kline_list") or data.get("kline_list") or []
         if not isinstance(klist, list) or len(klist) < 5:
@@ -1159,7 +1224,7 @@ def _parse_moomoo_news_pub_jst(pub_raw) -> str:
                 dt_obj = pd.to_datetime(s_val, errors="coerce")
         if dt_obj is not None and not pd.isna(dt_obj):
             if getattr(dt_obj, "tzinfo", None) is None:
-                dt_jst = dt_obj.tz_localize(JST)
+                dt_jst = dt_obj.tz_localize(timezone.utc).tz_convert(JST)
             else:
                 dt_jst = dt_obj.tz_convert(JST)
             return dt_jst.strftime("%Y-%m-%d %H:%M")
@@ -1167,11 +1232,11 @@ def _parse_moomoo_news_pub_jst(pub_raw) -> str:
         pass
     return ""
 
-def _query_moomoo_news_once(kw_str: str, max_items: int) -> list:
+def _query_moomoo_news_once(kw_str: str, max_items: int, diag_key: str = "news") -> list:
     q_str = f"keyword={urllib.parse.quote(str(kw_str))}&limit={int(max_items)}"
-    data = moomoo_rest_get("/api/v1.0/news/search", query_str=q_str, timeout=3.8)
+    data = moomoo_rest_get("/api/v1.0/news/search", query_str=q_str, timeout=3.8, diag_key=diag_key)
     d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
-    raw_l = d_obj.get("list") or d_obj.get("items") or d_obj.get("news_list") or data.get("list") or []
+    raw_l = d_obj.get("list") or d_obj.get("items") or d_obj.get("news_list") or data.get("list") or data.get("items") or []
     if not isinstance(raw_l, list):
         return []
     out = []
@@ -1181,30 +1246,22 @@ def _query_moomoo_news_once(kw_str: str, max_items: int) -> list:
         title = str(it.get("title") or it.get("headline") or "").strip()
         if not title:
             continue
-        pub_raw = (
-            it.get("pub_time")
-            if it.get("pub_time") is not None
-            else (
-                it.get("pubTime")
-                if it.get("pubTime") is not None
-                else (
-                    it.get("timestamp")
-                    if it.get("timestamp") is not None
-                    else (it.get("time") if it.get("time") is not None else it.get("created_at"))
-                )
-            )
-        )
+        pub_raw = None
+        for pk in ("pub_time", "pubTime", "publish_time", "published_at", "timestamp", "time", "created_at"):
+            if it.get(pk) is not None and str(it.get(pk)).strip() != "":
+                pub_raw = it.get(pk)
+                break
         pub_s = _parse_moomoo_news_pub_jst(pub_raw)
-        src_s = str(it.get("source") or "moomoo Wire").strip()
+        src_s = str(it.get("source") or it.get("publisher") or "moomoo Wire").strip()
         lnk_s = str(it.get("url") or it.get("link") or "https://www.moomoo.com/").strip()
-        sum_s = str(it.get("summary") or it.get("abstract") or title).strip()
+        sum_s = str(it.get("summary") or it.get("abstract") or it.get("content") or title).strip()
         out.append({"title": title, "summary": sum_s, "source": src_s, "link": lnk_s, "pub_date": pub_s})
     return out
 
-def fetch_moomoo_search_news(keyword: str, max_items: int = 8, fallback_kw: str = "") -> list:
+def fetch_moomoo_search_news(keyword: str, max_items: int = 8, fallback_kw: str = "", diag_key: str = "news") -> list:
     cfg = load_moomoo_cfg()
     if not cfg.get("app_key") or not cfg.get("private_key"):
-        record_moomoo_diag("news", False, "APIキー未設定")
+        record_moomoo_diag(diag_key, False, "APIキー未設定")
         return []
     kw1 = str(keyword or "").strip()
     kw2 = str(fallback_kw or "").strip()
@@ -1212,17 +1269,17 @@ def fetch_moomoo_search_news(keyword: str, max_items: int = 8, fallback_kw: str 
         return []
     try:
         used_kw = kw1 or kw2
-        out = _query_moomoo_news_once(used_kw, max_items)
+        out = _query_moomoo_news_once(used_kw, max_items, diag_key=diag_key)
         if not out and kw1 and kw2 and kw2 != kw1:
             used_kw = kw2
-            out = _query_moomoo_news_once(used_kw, max_items)
-        record_moomoo_diag("news", True, f"{len(out)}件取得 (kw={used_kw[:24]})")
+            out = _query_moomoo_news_once(used_kw, max_items, diag_key=diag_key)
+        record_moomoo_diag(diag_key, True, f"{len(out)}件取得 (kw={used_kw[:24]})")
         return out
     except HttpResponseError as he:
-        record_moomoo_diag("news", False, f"HTTP {he.code} (kw={kw1[:18]}): {he.body[:120] or he.reason}")
+        record_moomoo_diag(diag_key, False, f"HTTP {he.code} (kw={kw1[:18]}): {he.body[:120] or he.reason}")
         return []
     except Exception as e:
-        record_moomoo_diag("news", False, f"{type(e).__name__} (kw={kw1[:18]}): {str(e)[:120]}")
+        record_moomoo_diag(diag_key, False, f"{type(e).__name__} (kw={kw1[:18]}): {str(e)[:120]}")
         record_system_error("fetch_moomoo_search_news", e, f"kw={kw1}")
         return []
 
@@ -1241,7 +1298,7 @@ def fetch_moomoo_earnings_days(full_code: str):
     end_s = (today_d + timedelta(days=7)).strftime("%Y-%m-%d")
     q_str = f"market={mkt}&start={start_s}&end={end_s}"
     try:
-        data = moomoo_rest_get("/api/v1.0/quote/earnings-calendar", query_str=q_str, timeout=3.8)
+        data = moomoo_rest_get("/api/v1.0/quote/earnings-calendar", query_str=q_str, timeout=3.8, diag_key="earnings")
         d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
         ev_list = d_obj.get("list") or d_obj.get("items") or d_obj.get("earnings_list") or data.get("list") or []
         if not isinstance(ev_list, list):
@@ -1274,6 +1331,242 @@ def fetch_moomoo_earnings_days(full_code: str):
         record_moomoo_diag("earnings", False, f"{type(e).__name__} ({sym}): {str(e)[:120]}")
         record_system_error(f"fetch_moomoo_earnings_days:{sym}", e)
         return None
+
+@st.cache_data(ttl=30)
+def fetch_moomoo_snapshot(full_code: str) -> dict:
+    cfg = load_moomoo_cfg()
+    if not cfg.get("app_key") or not cfg.get("private_key"):
+        return {}
+    fc_u = str(full_code or "").strip().upper()
+    is_jp = fc_u.endswith(".T")
+    if is_jp and not cfg.get("jp_realtime_enabled", False):
+        return {}
+    sym = to_moomoo_symbol(fc_u)
+    try:
+        data = moomoo_rest_post("/api/v1.0/quote/snapshot", {"code_list": [sym]}, timeout=3.8, diag_key="snapshot")
+        d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+        s_list = d_obj.get("snapshot_list") or d_obj.get("list") or data.get("snapshot_list") or data.get("list") or []
+        if not isinstance(s_list, list) or not s_list or not isinstance(s_list[0], dict):
+            return {}
+        s0 = s_list[0]
+        def _f(k_list):
+            for k in k_list:
+                v = s0.get(k)
+                if v is not None and str(v).strip() != "":
+                    try:
+                        return float(v)
+                    except Exception:
+                        pass
+            return None
+        out = {
+            "symbol": sym,
+            "last_price": _f(["last_price", "cur_price", "price", "close"]),
+            "volume": _f(["volume", "vol"]),
+            "turnover": _f(["turnover", "amount"]),
+            "turnover_rate": _f(["turnover_rate", "turnoverRate"]),
+            "pre_price": _f(["pre_price", "preMarketPrice", "pre_market_price"]),
+            "pre_volume": _f(["pre_volume", "preMarketVolume", "pre_market_volume"]),
+            "after_price": _f(["after_price", "afterMarketPrice", "after_market_price"]),
+            "after_volume": _f(["after_volume", "afterMarketVolume", "after_market_volume"]),
+            "pe_ratio": _f(["pe_ratio", "pe_ttm", "trailingPE"]),
+            "pb_ratio": _f(["pb_ratio", "pb", "priceToBook"]),
+            "roe": _f(["roe", "returnOnEquity"]),
+            "market_cap": _f(["market_cap", "total_market_val", "marketCap"]),
+            "short_ratio": _f(["short_ratio", "shortPercentOfFloat"]),
+        }
+        record_moomoo_diag("snapshot", True, f"取得成功 ({sym}: px={out.get('last_price') or '-'}, turnRate={out.get('turnover_rate') or '-'})")
+        return {k: v for k, v in out.items() if v is not None}
+    except HttpResponseError as he:
+        record_moomoo_diag("snapshot", False, f"HTTP {he.code} ({sym}): {he.body[:120] or he.reason}")
+        return {}
+    except Exception as e:
+        record_moomoo_diag("snapshot", False, f"{type(e).__name__} ({sym}): {str(e)[:120]}")
+        return {}
+
+@st.cache_data(ttl=45)
+def fetch_moomoo_capital_distribution(full_code: str) -> dict:
+    cfg = load_moomoo_cfg()
+    if not cfg.get("app_key") or not cfg.get("private_key"):
+        return {}
+    fc_u = str(full_code or "").strip().upper()
+    is_jp = fc_u.endswith(".T")
+    if is_jp and not cfg.get("jp_realtime_enabled", False):
+        return {}
+    sym = to_moomoo_symbol(fc_u)
+    path = f"/api/v1.0/quote/{sym}/capital-distribution"
+    try:
+        data = moomoo_rest_get(path, query_str="", timeout=3.8, diag_key="capital_flow")
+        d_obj = data.get("data") if isinstance(data.get("data"), dict) else data
+        if not isinstance(d_obj, dict):
+            return {}
+        def _fv(keys):
+            for k in keys:
+                if d_obj.get(k) is not None:
+                    try:
+                        return float(d_obj[k])
+                    except Exception:
+                        pass
+            return 0.0
+        sup_in = _fv(["capital_in_super", "super_in", "superIn"])
+        sup_out = _fv(["capital_out_super", "super_out", "superOut"])
+        big_in = _fv(["capital_in_big", "big_in", "bigIn"])
+        big_out = _fv(["capital_out_big", "big_out", "bigOut"])
+        mid_in = _fv(["capital_in_mid", "mid_in", "midIn"])
+        mid_out = _fv(["capital_out_mid", "mid_out", "midOut"])
+        sml_in = _fv(["capital_in_small", "small_in", "smallIn"])
+        sml_out = _fv(["capital_out_small", "small_out", "smallOut"])
+        tot_in = sup_in + big_in + mid_in + sml_in
+        tot_out = sup_out + big_out + mid_out + sml_out
+        tot_vol = tot_in + tot_out
+        if tot_vol <= 0:
+            return {}
+        big_net = (sup_in + big_in) - (sup_out + big_out)
+        big_net_ratio = float(np.clip(big_net / max(tot_vol, 1.0), -1.0, 1.0))
+        record_moomoo_diag("capital_flow", True, f"取得成功 ({sym}: 大口純流入={big_net:+,.0f}, 比率={big_net_ratio:+.2f})")
+        return {
+            "symbol": sym,
+            "super_net": sup_in - sup_out,
+            "big_net": big_in - big_out,
+            "mid_net": mid_in - mid_out,
+            "small_net": sml_in - sml_out,
+            "inst_net_total": big_net,
+            "big_net_ratio": round(big_net_ratio, 4),
+            "total_turnover": tot_vol,
+        }
+    except HttpResponseError as he:
+        record_moomoo_diag("capital_flow", False, f"HTTP {he.code} ({sym}): {he.body[:120] or he.reason}")
+        return {}
+    except Exception as e:
+        record_moomoo_diag("capital_flow", False, f"{type(e).__name__} ({sym}): {str(e)[:120]}")
+        return {}
+
+@st.cache_data(ttl=60)
+def fetch_moomoo_market_state() -> dict:
+    cfg = load_moomoo_cfg()
+    if not cfg.get("app_key") or not cfg.get("private_key"):
+        return {}
+    try:
+        data = moomoo_rest_get("/api/v1.0/quote/market-state", query_str="", timeout=3.5, diag_key="market_state")
+        d_obj = data.get("data") if isinstance(data.get("data"), dict) else data
+        if not isinstance(d_obj, dict):
+            return {}
+        us_st = str(d_obj.get("market_us") or d_obj.get("US") or d_obj.get("us_state") or "").strip()
+        jp_st = str(d_obj.get("market_jp") or d_obj.get("JP") or d_obj.get("jp_state") or "").strip()
+        if not us_st and not jp_st:
+            st_list = d_obj.get("state_list") or d_obj.get("list") or []
+            if isinstance(st_list, list):
+                for item in st_list:
+                    if not isinstance(item, dict): continue
+                    mkt_k = str(item.get("market") or "").upper()
+                    st_v = str(item.get("state") or item.get("market_state") or "").strip()
+                    if "US" in mkt_k: us_st = st_v
+                    elif "JP" in mkt_k: jp_st = st_v
+        if us_st or jp_st:
+            record_moomoo_diag("market_state", True, f"US={us_st or '-'} / JP={jp_st or '-'}")
+            return {"US": us_st, "JP": jp_st}
+        return {}
+    except HttpResponseError as he:
+        record_moomoo_diag("market_state", False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
+        return {}
+    except Exception as e:
+        record_moomoo_diag("market_state", False, f"{type(e).__name__}: {str(e)[:120]}")
+        return {}
+
+@st.cache_data(ttl=240)
+def fetch_moomoo_screener_movers() -> list:
+    cfg = load_moomoo_cfg()
+    if not cfg.get("app_key") or not cfg.get("private_key"):
+        return []
+    out, seen = [], set()
+    markets = ["US", "JP"] if cfg.get("jp_realtime_enabled", False) else ["US"]
+    for mkt in markets:
+        try:
+            payload = {
+                "market": mkt,
+                "begin": 0,
+                "num": 12,
+                "sort_field": "CHANGE_RATE",
+                "ascend": False,
+                "filter_list": [
+                    {"field": "CUR_PRICE", "min": 5.0 if mkt == "US" else 200.0, "max": 100000.0, "is_no_filter": False},
+                    {"field": "VOLUME", "min": 500000 if mkt == "US" else 100000, "max": 1e12, "is_no_filter": False},
+                ],
+            }
+            data = moomoo_rest_post("/api/v1.0/quote/stock-filter", payload, timeout=4.2, diag_key=f"stock_filter_{mkt}")
+            d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+            s_list = d_obj.get("list") or d_obj.get("items") or d_obj.get("stock_list") or data.get("list") or []
+            if not isinstance(s_list, list):
+                continue
+            for it in s_list[:10]:
+                if not isinstance(it, dict):
+                    continue
+                raw_sym = str(it.get("symbol") or it.get("code") or "").strip().upper()
+                if not raw_sym:
+                    continue
+                if raw_sym.startswith("JP."):
+                    fc = f"{raw_sym.replace('JP.', '')}.T"
+                elif raw_sym.startswith("US."):
+                    fc = raw_sym.replace("US.", "")
+                else:
+                    fc = f"{raw_sym}.T" if (mkt == "JP" and not raw_sym.endswith(".T")) else raw_sym
+                if fc in seen or fc in DELISTED_OR_INVALID_CODES:
+                    continue
+                seen.add(fc)
+                nm = str(it.get("name") or "").strip() or fc
+                genre = "半導体・前工程・検査" if any(k in nm.upper() for k in ("NVDA", "AMD", "AVGO", "TSM", "SEMI", "CHIP")) else "AI・防衛・国策"
+                out.append((fc, nm, genre, "moomooスクリーナー急動意発掘", "🐂 moomooスクリーナー"))
+            record_moomoo_diag(f"stock_filter_{mkt}", True, f"{len(out)}件抽出")
+        except HttpResponseError as he:
+            record_moomoo_diag(f"stock_filter_{mkt}", False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
+        except Exception as e:
+            record_moomoo_diag(f"stock_filter_{mkt}", False, f"{type(e).__name__}: {str(e)[:120]}")
+    return out[:12]
+
+def probe_moomoo_v1_capabilities(app_key: str = "", private_key: str = "", base_url: str = "") -> list:
+    _mm_cb_clear()
+    cfg = load_moomoo_cfg()
+    ak = (app_key or cfg.get("app_key", "")).strip()
+    pk = (private_key or cfg.get("private_key", "")).strip()
+    bu = (base_url or cfg.get("base_url", "https://webapi.moomoo.com")).rstrip("/")
+    if not ak or not pk:
+        return [{"name": "認証チェック", "endpoint": "-", "ok": False, "status": "未設定", "detail": "AppKey / Private Key が未入力です"}]
+    today_d = now_jst().date()
+    start_s = (today_d - timedelta(days=7)).strftime("%Y-%m-%d")
+    end_s = today_d.strftime("%Y-%m-%d")
+    probes = [
+        ("取引日カレンダー", "GET", "/api/v1.0/quote/trading-days", f"market=US&start={start_s}&end={end_s}", None),
+        ("K線チャート(5分足)", "GET", "/api/v1.0/quote/US.NVDA/history-kline", f"end={end_s}&ktype=6&num=10", None),
+        ("ニュース検索", "GET", "/api/v1.0/news/search", "keyword=NVDA&limit=3", None),
+        ("決算カレンダー", "GET", "/api/v1.0/quote/earnings-calendar", f"market=US&start={start_s}&end={end_s}", None),
+        ("拡張スナップショット", "POST", "/api/v1.0/quote/snapshot", "", {"code_list": ["US.NVDA"]}),
+        ("資金フロー分布(大口)", "GET", "/api/v1.0/quote/US.NVDA/capital-distribution", "", None),
+        ("板情報(Order Book)", "GET", "/api/v1.0/quote/US.NVDA/order-book", "num=5", None),
+        ("歩み値(Ticker/CVD)", "GET", "/api/v1.0/quote/US.NVDA/ticker", "num=20", None),
+        ("米国株オプションチェーン", "GET", "/api/v1.0/quote/US.NVDA/option-chain", "", None),
+        ("銘柄スクリーナー", "POST", "/api/v1.0/quote/stock-filter", "", {"market": "US", "begin": 0, "num": 3, "sort_field": "CHANGE_RATE", "ascend": False, "filter_list": []}),
+    ]
+    results = []
+    def _run_one(p_item):
+        p_name, p_meth, p_path, p_q, p_body = p_item
+        try:
+            if p_meth == "GET":
+                res = moomoo_rest_get(p_path, query_str=p_q, app_key=ak, private_key=pk, base_url=bu, timeout=4.5, diag_key=f"probe_{p_name}")
+            else:
+                res = moomoo_rest_post(p_path, p_body or {}, app_key=ak, private_key=pk, base_url=bu, timeout=4.5, diag_key=f"probe_{p_name}")
+            c_val = res.get("code", res.get("retType", 0)) if isinstance(res, dict) else -1
+            if isinstance(res, dict) and res and int(c_val or 0) in (0, 200):
+                d_keys = list((res.get("data") or res).keys())[:4] if isinstance((res.get("data") or res), dict) else ["list"]
+                return {"name": p_name, "endpoint": p_path, "ok": True, "status": "🟢 200 OK", "detail": f"応答キー: {', '.join(str(k) for k in d_keys)}"}
+            return {"name": p_name, "endpoint": p_path, "ok": False, "status": f"🟡 code={c_val}", "detail": str(res)[:100]}
+        except HttpResponseError as he:
+            return {"name": p_name, "endpoint": p_path, "ok": False, "status": f"🔴 HTTP {he.code}", "detail": (he.body[:100] or he.reason)}
+        except Exception as e:
+            return {"name": p_name, "endpoint": p_path, "ok": False, "status": f"🔴 {type(e).__name__}", "detail": str(e)[:100]}
+    with ThreadPoolExecutor(max_workers=5) as ex_p:
+        futs = [ex_p.submit(_run_one, pi) for pi in probes]
+        for f in futs:
+            results.append(f.result())
+    return results
 
 def load_sec(): return db_get("sec", {"banned_fps": {}, "banned_emails": {}, "banned_pins": {}, "banned_names": [], "spoof_logs": [], "device_bio_map": {}}, deepcopy_result=True)
 def load_mail_db(): return db_get("mail", {"logs": [], "messages": []}, deepcopy_result=True)
@@ -2259,10 +2552,21 @@ def render_admin_control_center():
         mc1, mc2 = st.columns([2, 1.5])
         in_mm_url = mc1.text_input("🌐 REST Base URL", value=mm_cur.get("base_url", "https://webapi.moomoo.com"), key="admin_mm_url_input")
         in_mm_jp = mc2.checkbox("🇯🇵 日本株リアルタイム有効化 (V2昇格後にON)", value=bool(mm_cur.get("jp_realtime_enabled", False)), key="admin_mm_jp_chk")
-        mb1, mb2 = st.columns([1, 1])
+        mb1, mb2, mb3 = st.columns([1, 1, 1])
         if mb1.button("💾 moomoo API設定を暗号化保存", use_container_width=True):
             save_moomoo_encrypted(in_mm_ak, in_mm_pk, in_mm_jp, in_mm_url)
-            st.success("✅ moomoo AppKey / 秘密鍵を暗号化保存しました（自動売買は保留ロック中）。")
+            try:
+                bg_n = _get_bg_news_refresher()
+                with bg_n["lock"]:
+                    bg_n["items"] = None
+                    bg_n["updated_ts"] = 0.0
+                bg_m = _get_bg_market_refresher()
+                with bg_m["lock"]:
+                    bg_m["snapshot"] = None
+                st.cache_data.clear()
+            except Exception:
+                pass
+            st.success("✅ moomoo AppKey / 秘密鍵を暗号化保存し、全キャッシュを即時リセットしました。")
         if mb2.button("⚡ moomoo API 接続テスト実行", use_container_width=True):
             with st.spinner("moomoo WebAPI (Ed25519署名) 接続テスト中..."):
                 ok_m, msg_m = test_moomoo_readonly_api(in_mm_ak, in_mm_pk, in_mm_url)
@@ -2271,9 +2575,30 @@ def render_admin_control_center():
                     st.success(f"✅ {msg_m}")
                 else:
                     st.error(f"❌ 接続テスト失敗: {msg_m}")
+        if mb3.button("🔍 v1利用可能機能を一括プローブ", use_container_width=True):
+            with st.spinner("全10エンドポイントの疎通・権限を一括診断中..."):
+                st.session_state["mm_probe_results"] = probe_moomoo_v1_capabilities(in_mm_ak, in_mm_pk, in_mm_url)
+
+        probe_res = st.session_state.get("mm_probe_results")
+        if isinstance(probe_res, list) and probe_res:
+            p_rows = "".join([
+                f"<tr><td><b>{html.escape(str(pr.get('name','')))}</b></td>"
+                f"<td style='font-family:monospace;font-size:10.5px;'>{html.escape(str(pr.get('endpoint','')))}</td>"
+                f"<td><b>{html.escape(str(pr.get('status','')))}</b></td>"
+                f"<td style='font-size:10.5px;color:#cbd5e1;'>{html.escape(str(pr.get('detail','')))}</td></tr>"
+                for pr in probe_res
+            ])
+            st.markdown(
+                f'<div class="admin-table-container" style="margin-top:8px;margin-bottom:8px;"><table class="admin-table">'
+                f'<thead><tr><th>機能名</th><th>エンドポイント</th><th>疎通結果</th><th>詳細 / 応答構造</th></tr></thead>'
+                f'<tbody>{p_rows}</tbody></table></div>',
+                unsafe_allow_html=True,
+            )
 
         with _MM_DIAG_LOCK:
             mm_diag_snap = dict(_MM_DIAG_LOG)
+        with _MM_CB_LOCK:
+            mm_cb_snap = {k: max(0, int(v - time.time())) for k, v in _MM_CB_UNTIL.items() if v > time.time()}
         if mm_diag_snap:
             diag_lines = "".join([
                 f'<div style="font-family:\'JetBrains Mono\',monospace;font-size:11px;padding:3px 0;border-bottom:1px solid rgba(148,163,184,0.12);">'
@@ -2283,10 +2608,11 @@ def render_admin_control_center():
             ])
         else:
             diag_lines = '<div style="font-size:11px;color:#94a3b8;">まだmoomoo APIリクエスト履歴はありません（相場・ニュース取得時に自動記録されます）。</div>'
+        cb_note_html = f'<div style="font-size:10.5px;color:#fde047;margin-top:4px;">⏸️ サーキットブレーカー自動遮断中: {html.escape(", ".join(f"{k}(残{sec}s)" for k, sec in mm_cb_snap.items()))}</div>' if mm_cb_snap else ""
         st.markdown(
             f'<div style="background:rgba(15,23,42,0.88);border:1px solid rgba(56,189,248,0.32);border-left:3px solid #38bdf8;border-radius:7px;padding:8px 11px;margin-top:8px;">'
             f'<div style="font-size:11.5px;font-weight:800;color:#7dd3fc;margin-bottom:4px;">📡 moomoo API リアルタイム稼働診断</div>'
-            f'{diag_lines}</div>',
+            f'{diag_lines}{cb_note_html}</div>',
             unsafe_allow_html=True,
         )
 
@@ -2724,7 +3050,7 @@ def fetch_us_market_movers() -> list:
 def discover_challenger_tickers(existing_codes_tuple: tuple) -> list:
     challengers = []
     seen = set(existing_codes_tuple) | DELISTED_OR_INVALID_CODES
-    jp_movers, us_movers, rss_snippets = [], [], []
+    mm_movers, jp_movers, us_movers, rss_snippets = [], [], [], []
 
     jp_queries = [
         ('("ストップ高" OR "上方修正" OR "急騰" OR "最高益" OR "自社株買い" OR "新規上場") 株', True, "ja"),
@@ -2734,10 +3060,13 @@ def discover_challenger_tickers(existing_codes_tuple: tuple) -> list:
         ('("surge" OR "soars" OR "beats earnings" OR "AI stock") (NASDAQ OR NYSE)', False, "en"),
     ]
 
-    with ThreadPoolExecutor(max_workers=5) as ex:
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        f_mm = ex.submit(fetch_moomoo_screener_movers)
         f_jp = ex.submit(fetch_jp_market_movers)
         f_us = ex.submit(fetch_us_market_movers)
         f_rss = [ex.submit(search_single_query, q, 8, t_flag, 18.0, lng) for q, t_flag, lng in (jp_queries + en_queries)]
+        try: mm_movers = f_mm.result()
+        except Exception as e_mm: record_system_error("discover_challenger_tickers:mm", e_mm)
         try: jp_movers = f_jp.result()
         except Exception as e_jp: record_system_error("discover_challenger_tickers:jp", e_jp)
         try: us_movers = f_us.result()
@@ -2746,7 +3075,18 @@ def discover_challenger_tickers(existing_codes_tuple: tuple) -> list:
             try: rss_snippets.extend(f_r.result())
             except Exception as e_r: record_system_error("discover_challenger_tickers:rss", e_r)
 
-    jp_added, us_added, rss_added, seed_added = 0, 0, 0, 0
+    mm_added, jp_added, us_added, rss_added, seed_added = 0, 0, 0, 0, 0
+
+    for item in mm_movers:
+        fc = item[0]
+        if fc not in seen:
+            seen.add(fc)
+            meta = resolve_ticker_metadata(fc)
+            nm_use = item[1] if item[1] != fc else meta["name"]
+            genre_use = _infer_genre_from_text(nm_use) if item[2] == "AI・防衛・国策" else item[2]
+            challengers.append((fc, nm_use, genre_use, item[3], item[4] if len(item) >= 5 else "🐂 moomooスクリーナー"))
+            mm_added += 1
+            if mm_added >= 5: break
 
     for item in jp_movers:
         fc = item[0]
@@ -2806,6 +3146,7 @@ def discover_challenger_tickers(existing_codes_tuple: tuple) -> list:
     try:
         db_set("last_discovery_audit", {
             "time": now_jst().strftime("%Y-%m-%d %H:%M:%S"),
+            "mm_screener_cnt": mm_added,
             "jp_rank_cnt": jp_added,
             "us_screener_cnt": us_added,
             "rss_cnt": rss_added,
@@ -2962,7 +3303,7 @@ def generate_ai_news_deep_report(news_item: dict, style_name: str) -> str:
         return clean_out
     return ""
 
-NEWS_IMPACT_KEYWORDS = ["ストップ高", "上方修正", "最高益", "増配", "自社株買い", "TOB", "提携", "急騰", "防衛", "半導体", "NVIDIA", "AI", "SURGE", "BEAT", "ANTHROPIC", "OPENAI", "開示", "決算"]
+NEWS_IMPACT_KEYWORDS = ["ストップ高", "上方修正", "最高益", "増配", "自社株買い", "TOB", "提携", "急騰", "防衛", "半導体", "NVIDIA", "AI", "SURGE", "BEAT", "ANTHROPIC", "OPENAI", "開示", "決算", "EARNINGS", "UPGRADE", "DOWNGRADE", "GUIDANCE", "TARGET", "BUYBACK", "SEC", "FED", "CHIP", "RATE", "IPO"]
 TRUSTED_PRIMARY_MEDIA = ["REUTERS", "ロイター", "BLOOMBERG", "ブルームバーグ", "株探", "KABUTAN", "PR TIMES", "日経", "NIKKEI", "みんかぶ", "MINKABU", "YAHOO FINANCE", "TDNET", "適時開示", "YAHOO!ファイナンス", "MOOMOO"]
 
 def _compute_news_impact_score(title: str, desc: str, source: str = "", age_hours: float = 12.0, stream_tag: str = "") -> int:
@@ -3013,8 +3354,8 @@ def _fetch_moomoo_impact_news(max_age_hours: float = 18.0) -> list:
     try:
         mm_items = []
         with ThreadPoolExecutor(max_workers=2) as ex_mm:
-            f1 = ex_mm.submit(fetch_moomoo_search_news, "earnings", 6)
-            f2 = ex_mm.submit(fetch_moomoo_search_news, "AI", 6, "semiconductor")
+            f1 = ex_mm.submit(fetch_moomoo_search_news, "NVDA OR semiconductor OR AI", 6, "AI", "news_AI")
+            f2 = ex_mm.submit(fetch_moomoo_search_news, "earnings OR guidance OR upgrade", 6, "earnings", "news_earnings")
             for f_res in (f1, f2):
                 try:
                     mm_items.extend(f_res.result())
@@ -3192,8 +3533,14 @@ def _build_global_impact_news_fresh() -> list:
         it["age_label"] = _format_news_age_label(age_v)
         it["is_breaking"] = bool(age_v <= 1.0)
         it["detail"] = analyze_news_impact_and_links(it["title"], it["cat"], it.get("summary", ""))
-    out_all.sort(key=lambda x: (1 if float(x.get("age_hours", 99.0)) <= 1.0 else 0, x.get("impact_score", 60), -float(x.get("age_hours", 99.0))), reverse=True)
-    return out_all[:12]
+    sort_fn = lambda x: (1 if float(x.get("age_hours", 99.0)) <= 1.0 else 0, x.get("impact_score", 60), -float(x.get("age_hours", 99.0)))
+    mm_items = sorted([x for x in out_all if x.get("stream_tag") == "moomoo"], key=sort_fn, reverse=True)
+    other_items = sorted([x for x in out_all if x.get("stream_tag") != "moomoo"], key=sort_fn, reverse=True)
+    reserved_mm = mm_items[:3]
+    reserved_ids = {x.get("id") for x in reserved_mm}
+    rem_pool = sorted([x for x in (mm_items[3:] + other_items) if x.get("id") not in reserved_ids], key=sort_fn, reverse=True)
+    merged_top12 = sorted(reserved_mm + rem_pool[:max(0, 12 - len(reserved_mm))], key=sort_fn, reverse=True)
+    return merged_top12[:12]
 
 def _compute_news_list_signature(items: list) -> str:
     if not items:
@@ -4924,6 +5271,7 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
     exec_badge_style = "background:rgba(16,185,129,0.22);border-color:#10b981;color:#6ee7b7;font-weight:900;" if exec_score >= 4 else ("background:rgba(56,189,248,0.20);border-color:#38bdf8;color:#7dd3fc;font-weight:800;" if exec_score == 3 else "background:rgba(245,158,11,0.22);border-color:#f59e0b;color:#fde047;font-weight:800;")
     exec_badge_html = f'<span class="pill-badge" style="{exec_badge_style}">{html.escape(exec_grade.split("（")[0].split(": ")[0])}</span>'
     dd_badge_html = '<span class="pill-badge" style="background:rgba(249,115,22,0.25);border-color:#f97316;color:#fdba74;font-weight:900;">🔥 DD統合済</span>' if has_dd else ""
+    mm_badge_html = '<span class="pill-badge" style="background:rgba(245,158,11,0.22);border-color:#f59e0b;color:#fde047;font-weight:900;">🐂 moomoo RT</span>' if r_m.get("moomoo_active") else ""
     orig_src_txt = str(r_m.get("origin_source", "")).strip()
     new_badge = f'<span class="pill-badge" style="background:rgba(16,185,129,0.2);border-color:#10b981;color:#6ee7b7;font-weight:800;">🆕 {html.escape(orig_src_txt) if orig_src_txt else "NEW"}</span>' if r_m.get("is_new_challenger") else ""
 
@@ -5044,6 +5392,8 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
             f'</div>'
         )
     news_drawer_html = f'<div style="background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);border-radius:6px;padding:5px 8px;margin-bottom:6px;color:#d1fae5;">📰 <b>速報カタリスト連動:</b> {html.escape(news_cat_lbl)}</div>' if news_cat_lbl else ""
+    mm_cap_sum = str(r_m.get("moomoo_cap_summary", "")).strip()
+    mm_drawer_html = f'<b>■ moomoo大口資金フロー:</b> <span style="color:#fde047;">{html.escape(mm_cap_sum)}</span><br>' if mm_cap_sum else ""
 
     intraday_svg_block = build_intraday_svg_chart(intraday_df, r_m) if (is_focused or is_custom) and intraday_df is not None else ""
 
@@ -5054,7 +5404,7 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
     st.markdown(
         f'<div class="{card_cls}">'
         f'<div class="card-top-meta">'
-        f'<div>{rk_h}{side_badge}{exec_badge_html}{dd_badge_html}{news_cat_badge}{extra_origin_badge}{new_badge}{warn_badges}</div>'
+        f'<div>{rk_h}{side_badge}{exec_badge_html}{dd_badge_html}{mm_badge_html}{news_cat_badge}{extra_origin_badge}{new_badge}{warn_badges}</div>'
         f'<span style="font-size:10px;color:#94a3b8;font-family:\'JetBrains Mono\',monospace;">{html.escape(r_m["genre"])} ｜ {html.escape(st_info["tactic_type"])}</span>'
         f'</div>'
         f'<div class="card-hero-row">'
@@ -5085,7 +5435,7 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
         f'</div>'
         f'<details class="quant-detail-drawer"><summary>📂 3階層MTF・東証プロファイル・全クオンツ指標を展開</summary>'
         f'<div style="font-size:11px;color:#cbd5e1;margin-top:6px;line-height:1.6;">'
-        f'{dd_drawer_html}{news_drawer_html}'
+        f'{dd_drawer_html}{news_drawer_html}{mm_drawer_html}'
         f'<b>■ 10年週足大局:</b> {html.escape(str(m10.get("regime_10y_label", "")))} (スコア{int(m10.get("long_10y_score", 50))}点 / CAGR={m10.get("cagr_10y", 0.0):+.1f}% / 10年POC={html.escape(str(m10.get("poc_10y_str", "-")))})<br>'
         f'<b>■ 日足2年中期:</b> {html.escape(str(d2y.get("regime_1d_label", "")))} ({html.escape(str(d2y.get("ma_align_label", "")))} / {html.escape(vp_struct_lbl)} / MA25乖離={d2y.get("ma25_dev_pct", 0.0):+.1f}% / ATR14={html.escape(str(d2y.get("daily_atr14_str", "-")))})<br>'
         f'<b>■ 執行プロファイル:</b> {html.escape(exec_grade)} ｜ {html.escape(str(r_m.get("combat_tier","")))} (コスト{r_m.get("combat_cost_pct",0.08):.2f}%) ｜ {html.escape(session_reg["label"])}<br>'
@@ -6293,7 +6643,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
     latest_result = traded_rows[0] if traded_rows else (all_verified[0] if all_verified else {"date": today_str, "entry_hm": "-", "plan_short": f"{tactic_type}({entry_mode[:10]})", "entry_str": fmt_px(plan_entry_price, is_jp, full_code), "exit_str": "-", "outcome": "⏳ 保有中・確定決済待機", "result_category": "NOTRADE", "is_win": None, "return_pct": 0.0, "r_mult": 0.0, "profit_val": 0.0, "hold_days": 1})
     return {"win_count": win_count, "lose_count": lose_count, "scratch_count": scratch_count, "total_days": total_days, "notrade_count": notrade_count, "verified_span_days": len(all_verified), "actual_win_rate": actual_win_rate, "profit_factor": profit_factor, "sqn": sqn, "avg_r": avg_r, "avg_win_r": avg_win_r, "avg_lose_r": avg_lose_r, "max_dd_pct": max_dd_pct, "total_profit_yen": total_profit_yen, "latest_result": latest_result, "history_rows": all_verified}
 
-def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vol=True, core_inst=True, core_mom=True, total_capital=1000000, risk_tolerance_pct=2.0, shared_ledger=None, save_db=True, macro_10y_map=None, daily_2y_map=None, bench_30m_ret=None, earnings_days_left=None, news_by_code: dict = None):
+def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vol=True, core_inst=True, core_mom=True, total_capital=1000000, risk_tolerance_pct=2.0, shared_ledger=None, save_db=True, macro_10y_map=None, daily_2y_map=None, bench_30m_ret=None, earnings_days_left=None, news_by_code: dict = None, moomoo_extra: dict = None):
     try:
         df = normalize_ohlcv_df(df_raw, min_rows=25)
         if df is None: return None
@@ -6412,9 +6762,22 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
         bb_exp_score = float(np.clip(35.0 + (q_adv["bb_exp_ratio"] - 0.8) * 32.0, 10.0, 98.0))
         vol_spike_score = float(np.clip(30.0 + q_adv["vol_spike_bull_pct"] * 2.5, 10.0, 98.0))
 
+        mm_ex = moomoo_extra if isinstance(moomoo_extra, dict) else {}
+        mm_cap = mm_ex.get("cap_dist") if isinstance(mm_ex.get("cap_dist"), dict) else {}
+        mm_snap = mm_ex.get("snapshot") if isinstance(mm_ex.get("snapshot"), dict) else {}
+        mm_big_ratio = float(mm_cap.get("big_net_ratio", 0.0) or 0.0)
+        mm_inst_adj = float(np.clip(mm_big_ratio * 12.0, -5.0, 5.0)) if mm_cap else 0.0
+        mm_active = bool(mm_ex.get("kline_active") or mm_cap or mm_snap)
+        mm_cap_summary = ""
+        if mm_cap:
+            inst_net_v = float(mm_cap.get("inst_net_total", 0.0) or 0.0)
+            unit_c = "円" if is_jp else "$"
+            mm_cap_summary = f"特大口＋大口純流入 {inst_net_v:+,.0f}{unit_c} (全体比 {mm_big_ratio*100:+.1f}%)"
+        mm_turnover_rate = mm_snap.get("turnover_rate")
+
         is_30m_rs_leader = bool(intraday_rs_30m >= 0.8 and cv >= vwap_today)
         core_vol_score = float(qm["q_score"]) * 0.60 + bb_exp_score * 0.40
-        core_inst_score = float(np.clip(float(ms["ms_score"]) * 0.52 + inst_flow_score * 0.48 + (6.0 if is_30m_rs_leader else 0.0) + (3.5 if ob_support_px > 0 else 0.0), 10.0, 99.0))
+        core_inst_score = float(np.clip(float(ms["ms_score"]) * 0.52 + inst_flow_score * 0.48 + (6.0 if is_30m_rs_leader else 0.0) + (3.5 if ob_support_px > 0 else 0.0) + mm_inst_adj, 10.0, 99.0))
         core_mom_score = float(q_adv["surge_attention_score"]) * 0.55 + vol_spike_score * 0.45
 
         m_bias = compute_ticker_macro_bias(code, genre, macro)
@@ -6575,7 +6938,7 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
 
         macro_10y_serializable = {k: v for k, v in macro_10y.items() if k != "df_weekly_clean"}
         daily_2y_serializable = {k: v for k, v in daily_2y.items() if k not in ("df_daily_clean", "daily_rs_alpha_map")}
-        return {"full_code": code, "code": code.replace(".T", ""), "name": name, "genre": genre, "theme": theme, "combat_tier": combat_prof["tier_class"], "combat_cost_pct": round(combat_prof["cost_rate"] * 100, 2), "exec_grade": exec_grade, "exec_score": exec_score, "exec_detail": exec_detail, "earnings_days_left": earnings_days_left, "news_catalyst_adj": round(news_catalyst_adj, 1), "news_catalyst_label": news_catalyst_label, "news_bayes_weight": round(float(1.0 - bayes_w), 4), "rel_news_title": rel_news_title, "prev_trend_weak": prev_trend_weak, "base_expect_no_news": round(float(np.clip(expect_pct - eff_news_delta_for_base, 5.0, 98.5)), 1), "base_buzz_hits": base_buzz_hits, "rs_alpha": rs_alpha, "intraday_rs_30m": intraday_rs_30m, "or15_low": or15_low_today, "or15_high": or15_high_today, "pdh": pdh_val, "pdl": pdl_val, "ob_support_px": ob_support_px, "ob_high_px": ob_high_px, "limit_up_px": limit_up_px, "limit_down_px": limit_down_px, "limit_up_tight": limit_up_tight, "vwap_p1": vwap_p1, "vwap_p2": vwap_p2, "vwap_m1": vwap_m1, "vwap_m2": vwap_m2, "vwap_over_2sigma": vwap_over_2sigma, "vwap_slope_up": vwap_slope_up, "last_bar_vol_spike": last_bar_vol_spike, "ev_r": ev_r, "calibrated_expect_pct": calibrated_expect_pct, "style_fit_bonus": round(style_fit_bonus, 1), "macro_10y": macro_10y_serializable, "daily_2y": daily_2y_serializable, "price": fmt_px(cv, is_jp, code), "raw_close": cv, "raw_tp": tpv, "raw_sl": slv, "raw_vwap": vwap_rounded, "tp_price": fmt_px(tpv, is_jp, code), "tp_pct": tp_pct_disp, "sl_price": fmt_px(slv, is_jp, code), "sl_pct": sl_pct_disp, "vwap_price": fmt_px(vwap_rounded, is_jp, code), "inst_score": int(np.clip(round((ms["ms_score"] + inst_flow_score) * 0.5), 10, 99)), "vpin": q_adv["vpin"], "ofi_z": round(ofi_z, 2), "yz_vol": q_adv["yz_vol"], "cvar95": q_adv["cvar95"], "eff_pct": q_adv["eff_pct"], "kelly_pct": kelly_pct, "bb_exp_ratio": q_adv["bb_exp_ratio"], "vol_spike_bull_pct": q_adv["vol_spike_bull_pct"], "upper_wick_pressure": u_wick_now, "lower_wick_support": l_wick_now, "bull_edge": bull_edge, "bear_edge": bear_edge, "q_score": qm["q_score"], "q_tunnel": qm["q_tunnel"], "q_coherence": qm["q_coherence"], "q_entropy": qm["q_entropy"], "q_state": qm["q_state"], "ms_score": ms["ms_score"], "hurst": ms["hurst"], "kyle_lambda": ms["kyle_lambda"], "kyle_stealth": ms["kyle_stealth"], "ms_regime": ms["ms_regime"], "expect_pct": round(expect_pct, 1), "surge_attention_score": q_adv["surge_attention_score"], "rvol": q_adv["rvol"], "news_hits": news_hits, "pts_est_price": fmt_px(pest, is_jp, code), "pts_gap_pct": pgap, "pts_label_title": pts_label_title, "diff": round(day_ret, 2), "prob": gu_prob_pct, "intraday_win_rate": intraday_bull_pct, "total_win_rate": round(tot_win, 1), "rsi": q_adv["rsi"], "payoff": q_adv["payoff"], "edge": edge, "ai_score": int(np.clip(round(expect_pct * 0.92 + 4), 10, 99)), "tier_num": t_num, "tier_label": t_lbl, "tier_color": t_col, "tier_bg": t_bg, "lot_info": lot_info, "strat": strat, "forward_test": forward_test}
+        return {"full_code": code, "code": code.replace(".T", ""), "name": name, "genre": genre, "theme": theme, "combat_tier": combat_prof["tier_class"], "combat_cost_pct": round(combat_prof["cost_rate"] * 100, 2), "exec_grade": exec_grade, "exec_score": exec_score, "exec_detail": exec_detail, "earnings_days_left": earnings_days_left, "news_catalyst_adj": round(news_catalyst_adj, 1), "news_catalyst_label": news_catalyst_label, "news_bayes_weight": round(float(1.0 - bayes_w), 4), "rel_news_title": rel_news_title, "prev_trend_weak": prev_trend_weak, "base_expect_no_news": round(float(np.clip(expect_pct - eff_news_delta_for_base, 5.0, 98.5)), 1), "base_buzz_hits": base_buzz_hits, "rs_alpha": rs_alpha, "intraday_rs_30m": intraday_rs_30m, "or15_low": or15_low_today, "or15_high": or15_high_today, "pdh": pdh_val, "pdl": pdl_val, "ob_support_px": ob_support_px, "ob_high_px": ob_high_px, "limit_up_px": limit_up_px, "limit_down_px": limit_down_px, "limit_up_tight": limit_up_tight, "vwap_p1": vwap_p1, "vwap_p2": vwap_p2, "vwap_m1": vwap_m1, "vwap_m2": vwap_m2, "vwap_over_2sigma": vwap_over_2sigma, "vwap_slope_up": vwap_slope_up, "last_bar_vol_spike": last_bar_vol_spike, "ev_r": ev_r, "calibrated_expect_pct": calibrated_expect_pct, "style_fit_bonus": round(style_fit_bonus, 1), "macro_10y": macro_10y_serializable, "daily_2y": daily_2y_serializable, "price": fmt_px(cv, is_jp, code), "raw_close": cv, "raw_tp": tpv, "raw_sl": slv, "raw_vwap": vwap_rounded, "tp_price": fmt_px(tpv, is_jp, code), "tp_pct": tp_pct_disp, "sl_price": fmt_px(slv, is_jp, code), "sl_pct": sl_pct_disp, "vwap_price": fmt_px(vwap_rounded, is_jp, code), "inst_score": int(np.clip(round((ms["ms_score"] + inst_flow_score) * 0.5), 10, 99)), "vpin": q_adv["vpin"], "ofi_z": round(ofi_z, 2), "yz_vol": q_adv["yz_vol"], "cvar95": q_adv["cvar95"], "eff_pct": q_adv["eff_pct"], "kelly_pct": kelly_pct, "bb_exp_ratio": q_adv["bb_exp_ratio"], "vol_spike_bull_pct": q_adv["vol_spike_bull_pct"], "upper_wick_pressure": u_wick_now, "lower_wick_support": l_wick_now, "bull_edge": bull_edge, "bear_edge": bear_edge, "q_score": qm["q_score"], "q_tunnel": qm["q_tunnel"], "q_coherence": qm["q_coherence"], "q_entropy": qm["q_entropy"], "q_state": qm["q_state"], "ms_score": ms["ms_score"], "hurst": ms["hurst"], "kyle_lambda": ms["kyle_lambda"], "kyle_stealth": ms["kyle_stealth"], "ms_regime": ms["ms_regime"], "expect_pct": round(expect_pct, 1), "surge_attention_score": q_adv["surge_attention_score"], "rvol": q_adv["rvol"], "news_hits": news_hits, "pts_est_price": fmt_px(pest, is_jp, code), "pts_gap_pct": pgap, "pts_label_title": pts_label_title, "diff": round(day_ret, 2), "prob": gu_prob_pct, "intraday_win_rate": intraday_bull_pct, "total_win_rate": round(tot_win, 1), "rsi": q_adv["rsi"], "payoff": q_adv["payoff"], "edge": edge, "ai_score": int(np.clip(round(expect_pct * 0.92 + 4), 10, 99)), "tier_num": t_num, "tier_label": t_lbl, "tier_color": t_col, "tier_bg": t_bg, "lot_info": lot_info, "strat": strat, "forward_test": forward_test, "moomoo_active": mm_active, "moomoo_cap_summary": mm_cap_summary, "moomoo_turnover_rate": mm_turnover_rate}
     except Exception as e: record_system_error("analyze_df", e, f"Code: {code}"); return None
 # === PART 4/5 END ===
 # === PART 5/5 START ===
@@ -6604,28 +6967,35 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
     codes = list(codes_tuple)
     buzz_map, macro_10y_map, daily_2y_map, earnings_map, raw = {}, {}, {}, {}, {}
 
-    def _fetch_mm_pool_overrides(code_list: list) -> dict:
+    def _fetch_mm_pool_overrides(code_list: list) -> tuple:
         mm_cfg = load_moomoo_cfg()
         if not mm_cfg.get("app_key") or not mm_cfg.get("private_key"):
-            return {}
+            return {}, {}
         jp_ok = bool(mm_cfg.get("jp_realtime_enabled", False))
         targets = [c for c in code_list if (not str(c).endswith(".T")) or jp_ok]
         if not targets:
-            return {}
-        ov_map = {}
+            return {}, {}
+        ov_map, extra_map = {}, {}
+        def _fetch_mm_single(cm: str):
+            df_m = fetch_moomoo_quote_klines(cm, "5m", 370)
+            cap_m = fetch_moomoo_capital_distribution(cm)
+            snap_m = fetch_moomoo_snapshot(cm)
+            return cm, df_m, cap_m, snap_m
         with ThreadPoolExecutor(max_workers=min(len(targets), 6)) as ex_m:
-            fut_m = {ex_m.submit(fetch_moomoo_quote_klines, c, "5m", 370): c for c in targets}
+            fut_m = [ex_m.submit(_fetch_mm_single, c) for c in targets]
             for fm in as_completed(fut_m):
-                cm = fut_m[fm]
                 try:
-                    df_m = fm.result()
-                    if df_m is not None and not df_m.empty:
+                    cm, df_m, cap_m, snap_m = fm.result()
+                    has_k = bool(df_m is not None and not df_m.empty)
+                    if has_k:
                         ov_map[cm] = df_m
+                    if has_k or cap_m or snap_m:
+                        extra_map[cm] = {"kline_active": has_k, "cap_dist": cap_m, "snapshot": snap_m}
                 except Exception:
                     pass
-        return ov_map
+        return ov_map, extra_map
 
-    mm_overrides = {}
+    mm_overrides, mm_extra_map = {}, {}
     with ThreadPoolExecutor(max_workers=6) as ex_io:
         f_buzz = ex_io.submit(fetch_real_market_buzz, universe_tuple)
         f_10y = ex_io.submit(fetch_10y_macro_metrics, codes_tuple)
@@ -6643,8 +7013,8 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
         except Exception as e: record_system_error("_collect_raw_market_snapshot:earn", e)
         try: raw = f_5m.result()
         except Exception as e: record_system_error("_collect_raw_market_snapshot:5m", e)
-        try: mm_overrides = f_mm.result()
-        except Exception: mm_overrides = {}
+        try: mm_overrides, mm_extra_map = f_mm.result()
+        except Exception: mm_overrides, mm_extra_map = {}, {}
     return {
         "buzz_map": buzz_map,
         "macro_10y_map": macro_10y_map,
@@ -6652,6 +7022,7 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
         "earnings_map": earnings_map,
         "raw_5m": raw,
         "mm_5m_overrides": mm_overrides,
+        "mm_extra_map": mm_extra_map,
         "total_codes": len(codes),
         "fetched_ts": time.time(),
     }
@@ -6811,6 +7182,7 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
     earnings_map = bundle.get("earnings_map", {})
     raw = bundle.get("raw_5m", {})
     mm_overrides = bundle.get("mm_5m_overrides") or {}
+    mm_extra_map = bundle.get("mm_extra_map") or {}
     news_snap = get_bg_news_snapshot(force_sync_if_empty=False)
     news_by_code = _build_news_by_code_map(news_snap.get("items", []))
 
@@ -6831,7 +7203,7 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
     def _w(c, n, g, t):
         df_yf_w = _extract_ticker_df(raw, c, len(codes))
         df = merge_5m_with_moomoo(df_yf_w, mm_overrides.get(c), c)
-        r = analyze_df(df, c, n, t, g, macro, buzz_map, style, core_vol=core_vol, core_inst=core_inst, core_mom=core_mom, total_capital=1000000, risk_tolerance_pct=2.0, shared_ledger=shared_ledger, save_db=False, macro_10y_map=macro_10y_map, daily_2y_map=daily_2y_map, bench_30m_ret=market_median_30m_ret, earnings_days_left=earnings_map.get(c), news_by_code=news_by_code)
+        r = analyze_df(df, c, n, t, g, macro, buzz_map, style, core_vol=core_vol, core_inst=core_inst, core_mom=core_mom, total_capital=1000000, risk_tolerance_pct=2.0, shared_ledger=shared_ledger, save_db=False, macro_10y_map=macro_10y_map, daily_2y_map=daily_2y_map, bench_30m_ret=market_median_30m_ret, earnings_days_left=earnings_map.get(c), news_by_code=news_by_code, moomoo_extra=mm_extra_map.get(c))
         if r:
             r["is_new_challenger"] = (c in challenger_codes_set)
             r["origin_source"] = challenger_origin_map.get(c, "")
@@ -7010,7 +7382,7 @@ def fetch_one_with_df(code, macro, style, core_vol=True, core_inst=True, core_mo
 
         def _t_news():
             hits = search_single_query(f"{inf['name']} 株" if is_jp_q else f'"{inf["name"]}" OR "{code}" stock', 5, trusted_only=False, lang="ja" if is_jp_q else "en")
-            mm_hits = fetch_moomoo_search_news(code.replace(".T", ""), max_items=4, fallback_kw=inf["name"])
+            mm_hits = fetch_moomoo_search_news(code.replace(".T", ""), max_items=4, fallback_kw=inf["name"], diag_key=f"news_{code.replace('.T','')}")
             return {code: {"news_hits": len(hits) + len(mm_hits)}}
 
         def _t_5m():
@@ -7022,15 +7394,22 @@ def fetch_one_with_df(code, macro, style, core_vol=True, core_inst=True, core_mo
                     df_yf_base = hdf
                     break
             df_mm = fetch_moomoo_quote_klines(code, interval="5m", count=370)
-            return merge_5m_with_moomoo(df_yf_base, df_mm, code)
+            has_k = bool(df_mm is not None and not df_mm.empty)
+            return merge_5m_with_moomoo(df_yf_base, df_mm, code), has_k
 
-        local_buzz, macro_10y_map, daily_2y_map, e_days, hist_df = {}, {}, {}, None, None
-        with ThreadPoolExecutor(max_workers=5) as ex_one:
+        def _t_mm_ex():
+            cap_m = fetch_moomoo_capital_distribution(code)
+            snap_m = fetch_moomoo_snapshot(code)
+            return {"cap_dist": cap_m, "snapshot": snap_m}
+
+        local_buzz, macro_10y_map, daily_2y_map, e_days, hist_df, has_mm_k, mm_ex = {}, {}, {}, None, None, False, {}
+        with ThreadPoolExecutor(max_workers=6) as ex_one:
             f_n = ex_one.submit(_t_news)
             f_10 = ex_one.submit(fetch_10y_macro_metrics, (code,))
             f_2 = ex_one.submit(fetch_2y_daily_metrics, (code,))
             f_e = ex_one.submit(fetch_earnings_days_left, code)
             f_5 = ex_one.submit(_t_5m)
+            f_mx = ex_one.submit(_t_mm_ex)
             try: local_buzz = f_n.result()
             except Exception: local_buzz = {code: {"news_hits": 0}}
             try: macro_10y_map = f_10.result()
@@ -7039,12 +7418,17 @@ def fetch_one_with_df(code, macro, style, core_vol=True, core_inst=True, core_mo
             except Exception: daily_2y_map = {}
             try: e_days = f_e.result()
             except Exception: e_days = None
-            try: hist_df = f_5.result()
-            except Exception: hist_df = None
+            try: hist_df, has_mm_k = f_5.result()
+            except Exception: hist_df, has_mm_k = None, False
+            try: mm_ex = f_mx.result()
+            except Exception: mm_ex = {}
+
+        if isinstance(mm_ex, dict):
+            mm_ex["kline_active"] = has_mm_k
 
         norm_df = normalize_ohlcv_df(hist_df, min_rows=25)
         news_by_code = _build_news_by_code_map(get_bg_news_snapshot(force_sync_if_empty=False).get("items", []))
-        res = analyze_df(hist_df, code, inf["name"], inf["theme"], inf["genre"], macro, local_buzz, style, core_vol=core_vol, core_inst=core_inst, core_mom=core_mom, total_capital=total_cap, risk_tolerance_pct=risk_pct, macro_10y_map=macro_10y_map, daily_2y_map=daily_2y_map, bench_30m_ret=None, earnings_days_left=e_days, news_by_code=news_by_code)
+        res = analyze_df(hist_df, code, inf["name"], inf["theme"], inf["genre"], macro, local_buzz, style, core_vol=core_vol, core_inst=core_inst, core_mom=core_mom, total_capital=total_cap, risk_tolerance_pct=risk_pct, macro_10y_map=macro_10y_map, daily_2y_map=daily_2y_map, bench_30m_ret=None, earnings_days_left=e_days, news_by_code=news_by_code, moomoo_extra=mm_ex)
         if res:
             res = _merge_dd_intel_into_lab_item(res)
         return res, norm_df
@@ -7144,11 +7528,33 @@ def _render_news_cards_only(news_items: list, key_prefix: str = "nl"):
     if not news_items:
         st.info("現在、直近18〜24時間以内の新規重大ヘッドラインは検出されていません（バックグラウンドで自動監視中です）。")
         return
-    for n in news_items:
+    src_opts = ["🌐 全て", "🐂 moomoo速報のみ", "🇯🇵 株探・TDnet"]
+    cur_f = st.session_state.get(f"news_src_filter_{key_prefix}", "🌐 全て")
+    if cur_f not in src_opts:
+        cur_f = "🌐 全て"
+    if hasattr(st, "pills"):
+        sel_f = st.pills("ニュースソース絞り込み", src_opts, default=cur_f, selection_mode="single", label_visibility="collapsed", key=f"news_pills_{key_prefix}")
+        cur_f = sel_f if sel_f in src_opts else "🌐 全て"
+    else:
+        cur_f = st.radio("ニュースソース絞り込み", src_opts, index=src_opts.index(cur_f), horizontal=True, label_visibility="collapsed", key=f"news_radio_{key_prefix}")
+    st.session_state[f"news_src_filter_{key_prefix}"] = cur_f
+
+    filtered_items = news_items
+    if cur_f == "🐂 moomoo速報のみ":
+        filtered_items = [x for x in news_items if x.get("stream_tag") == "moomoo"]
+    elif cur_f == "🇯🇵 株探・TDnet":
+        filtered_items = [x for x in news_items if x.get("stream_tag") in ("kabutan", "tdnet")]
+
+    if not filtered_items:
+        st.info(f"「{cur_f}」に該当する速報ニュースは現在ありません。")
+        return
+
+    for n in filtered_items:
         age_lbl = n.get("age_label") or _format_news_age_label(float(n.get("age_hours", 1.0)))
         breaking_tag = '<span class="pill-badge" style="background:#f59e0b;color:#0f172a;border-color:#fde047;font-weight:900;">⚡超速報</span> ' if n.get("is_breaking") else ""
+        mm_tag = '<span class="pill-badge" style="background:rgba(245,158,11,0.22);border-color:#f59e0b;color:#fde047;font-weight:800;">🐂 moomoo</span> ' if n.get("stream_tag") == "moomoo" else ""
         cross_tag = '<span class="pill-badge" style="background:rgba(16,185,129,0.2);border-color:#10b981;color:#6ee7b7;font-weight:800;">✅ クロス検証済</span>' if n.get("cross_verified") else ""
-        st.markdown(f'<div class="rank-card" style="border-left-color:#ef4444;"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;"><div>{breaking_tag}<span style="font-size:11px;color:#f87171;font-weight:800;">🚨 {html.escape(n["cat"])}</span> {cross_tag}</div><div><span style="font-size:10.5px;color:#94a3b8;margin-right:6px;">{html.escape(n.get("source",""))} ({html.escape(age_lbl)})</span><span class="pill-badge" style="color:#fde047;border-color:#fde047;">実測重要度: {n.get("impact_score", 70)}点</span></div></div><div style="font-size:14.5px;font-weight:800;color:#f8fafc;margin-top:4px;margin-bottom:4px;">{html.escape(n["title"])}</div></div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="rank-card" style="border-left-color:#ef4444;"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px;"><div>{breaking_tag}{mm_tag}<span style="font-size:11px;color:#f87171;font-weight:800;">🚨 {html.escape(n["cat"])}</span> {cross_tag}</div><div><span style="font-size:10.5px;color:#94a3b8;margin-right:6px;">{html.escape(n.get("source",""))} ({html.escape(age_lbl)})</span><span class="pill-badge" style="color:#fde047;border-color:#fde047;">実測重要度: {n.get("impact_score", 70)}点</span></div></div><div style="font-size:14.5px;font-weight:800;color:#f8fafc;margin-top:4px;margin-bottom:4px;">{html.escape(n["title"])}</div></div>', unsafe_allow_html=True)
         if st.button("🔥 詳細レポートを見る", key=f"{key_prefix}_{n['id']}", use_container_width=True):
             _navigate_to_news_detail(n)
 
@@ -7418,13 +7824,19 @@ def _load_practice_manual_pdf_b64() -> str:
     return base64.b64encode(bytes(pdf_buf)).decode("ascii")
 
 macro_info = fetch_macro()
+mm_mkt_state = fetch_moomoo_market_state()
+mm_state_chip = ""
+if mm_mkt_state:
+    us_st_s = mm_mkt_state.get("US", "-")
+    jp_st_s = mm_mkt_state.get("JP", "-")
+    mm_state_chip = f'<div class="lab-ribbon-chip" style="border-color:rgba(245,158,11,0.42);color:#fde047;"><span>🐂</span><span>US:{html.escape(us_st_s)} / JP:{html.escape(jp_st_s)}</span></div>'
 ribbon_chips = "".join([
     f'<div class="lab-ribbon-chip">'
     f'<span style="color:#94a3b8;">{html.escape(str(m["label"]))}</span>'
     f'<span style="color:{"#10b981" if m["diff"]>=0 else "#ef4444"};font-weight:800;">{m["diff"]:+.2f}%</span>'
     f'</div>'
     for m in macro_info.values()
-])
+]) + mm_state_chip
 manual_pdf_b64 = _load_practice_manual_pdf_b64()
 manual_dl_fname = html.escape("YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf")
 manual_pill_html = (
@@ -7566,6 +7978,7 @@ if isinstance(surv_logs_top, list) and surv_logs_top:
             st.markdown(
                 f'<div style="background:rgba(56,189,248,0.14);border:1px solid rgba(56,189,248,0.38);border-radius:6px;padding:6px 10px;margin-bottom:6px;font-size:11px;color:#e0f2fe;font-family:\'JetBrains Mono\',monospace;">'
                 f'📡 <b>直近全市場スキャン実測 ({html.escape(str(disc_audit_top.get("time","-")))}):</b> '
+                f'moomooスクリーナー <b style="color:#fde047;">{int(disc_audit_top.get("mm_screener_cnt",0))}件</b> / '
                 f'東証ランキング <b style="color:#6ee7b7;">{int(disc_audit_top.get("jp_rank_cnt",0))}件</b> / '
                 f'米国スクリーナー <b style="color:#7dd3fc;">{int(disc_audit_top.get("us_screener_cnt",0))}件</b> / '
                 f'日米ニュース <b style="color:#fde047;">{int(disc_audit_top.get("rss_cnt",0))}件</b> / '
