@@ -987,7 +987,12 @@ def moomoo_rest_get(path: str, query_str: str = "", app_key: str = "", private_k
             _mm_cb_trip(path, 600.0)
         elif he.code == 429:
             _mm_cb_trip(path, 60.0)
-        record_moomoo_diag(d_key, False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
+        if he.code == 404:
+            record_moomoo_diag(d_key, False, "v1対象外 (OpenD専用ルート / HTTP 404)")
+        elif he.code in (401, 403) and "-12006" in (he.body or ""):
+            record_moomoo_diag(d_key, False, "権限対象外 (v1ライセンス外 code=-12006)")
+        else:
+            record_moomoo_diag(d_key, False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
         raise
     data = json.loads(raw_b.decode("utf-8", errors="ignore"))
     if isinstance(data, dict):
@@ -1027,7 +1032,12 @@ def moomoo_rest_post(path: str, payload: dict, app_key: str = "", private_key: s
                 _mm_cb_trip(path, 600.0)
             elif he.code == 429:
                 _mm_cb_trip(path, 60.0)
-            record_moomoo_diag(d_key, False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
+            if he.code == 404:
+                record_moomoo_diag(d_key, False, "v1対象外 (OpenD専用ルート / HTTP 404)")
+            elif he.code in (401, 403) and "-12006" in (he.body or ""):
+                record_moomoo_diag(d_key, False, "権限対象外 (v1ライセンス外 code=-12006)")
+            else:
+                record_moomoo_diag(d_key, False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
             raise
         except Exception:
             used_sess = False
@@ -1044,7 +1054,12 @@ def moomoo_rest_post(path: str, payload: dict, app_key: str = "", private_key: s
                 _mm_cb_trip(path, 600.0)
             elif he.code == 429:
                 _mm_cb_trip(path, 60.0)
-            record_moomoo_diag(d_key, False, f"HTTP {he.code}: {eb[:120] or str(he.reason)}")
+            if he.code == 404:
+                record_moomoo_diag(d_key, False, "v1対象外 (OpenD専用ルート / HTTP 404)")
+            elif he.code in (401, 403) and "-12006" in eb:
+                record_moomoo_diag(d_key, False, "権限対象外 (v1ライセンス外 code=-12006)")
+            else:
+                record_moomoo_diag(d_key, False, f"HTTP {he.code}: {eb[:120] or str(he.reason)}")
             raise HttpResponseError(he.code, str(he.reason), eb)
     if isinstance(data, dict):
         ret_t = data.get("retType")
@@ -1058,8 +1073,8 @@ def test_moomoo_readonly_api(app_key: str, private_key: str, base_url: str = "ht
     pk = str(private_key or "").replace("\\n", "\n").strip()
     if not ak or not pk:
         return False, "AppKey ID と Private Key（PEM全文）の両方を入力してください。"
-    if "BEGIN PRIVATE KEY" not in pk:
-        return False, "Private Key は -----BEGIN PRIVATE KEY----- から -----END PRIVATE KEY----- まで全文を貼り付けてください。"
+    if "PRIVATE KEY" not in pk:
+        return False, "Private Key は -----BEGIN ... PRIVATE KEY----- から -----END ... PRIVATE KEY----- まで全文を貼り付けてください。"
     _mm_cb_clear()
     today_d = now_jst().date()
     start_s = (today_d - timedelta(days=7)).strftime("%Y-%m-%d")
@@ -1559,6 +1574,10 @@ def probe_moomoo_v1_capabilities(app_key: str = "", private_key: str = "", base_
                 return {"name": p_name, "endpoint": p_path, "ok": True, "status": "🟢 200 OK", "detail": f"応答キー: {', '.join(str(k) for k in d_keys)}"}
             return {"name": p_name, "endpoint": p_path, "ok": False, "status": f"🟡 code={c_val}", "detail": str(res)[:100]}
         except HttpResponseError as he:
+            if he.code == 404:
+                return {"name": p_name, "endpoint": p_path, "ok": False, "status": "⚪ v1対象外 (OpenD専用)", "detail": "WebAPI v1未開放ルート（正常動作・代替ソース自動使用）"}
+            if he.code in (401, 403) and "-12006" in (he.body or ""):
+                return {"name": p_name, "endpoint": p_path, "ok": False, "status": "🟡 権限対象外 (-12006)", "detail": "v1ライセンス対象外（正常動作・RSS/株探/TDnetを使用）"}
             return {"name": p_name, "endpoint": p_path, "ok": False, "status": f"🔴 HTTP {he.code}", "detail": (he.body[:100] or he.reason)}
         except Exception as e:
             return {"name": p_name, "endpoint": p_path, "ok": False, "status": f"🔴 {type(e).__name__}", "detail": str(e)[:100]}
@@ -2602,8 +2621,8 @@ def render_admin_control_center():
         if mm_diag_snap:
             diag_lines = "".join([
                 f'<div style="font-family:\'JetBrains Mono\',monospace;font-size:11px;padding:3px 0;border-bottom:1px solid rgba(148,163,184,0.12);">'
-                f'{"🟢" if v.get("ok") else "🔴"} <b>{html.escape(k)}</b> <span style="color:#94a3b8;">[{html.escape(v.get("time",""))}]</span>: '
-                f'<span style="color:{"#6ee7b7" if v.get("ok") else "#fca5a5"};">{html.escape(v.get("detail",""))}</span></div>'
+                f'{"🟢" if v.get("ok") else ("⚪" if "v1対象外" in v.get("detail","") else ("🟡" if "権限対象外" in v.get("detail","") else "🔴"))} <b>{html.escape(k)}</b> <span style="color:#94a3b8;">[{html.escape(v.get("time",""))}]</span>: '
+                f'<span style="color:{"#6ee7b7" if v.get("ok") else ("#cbd5e1" if "v1対象外" in v.get("detail","") else ("#fde047" if "権限対象外" in v.get("detail","") else "#fca5a5"))};">{html.escape(v.get("detail",""))}</span></div>'
                 for k, v in mm_diag_snap.items()
             ])
         else:
@@ -3322,7 +3341,7 @@ def _compute_news_impact_score(title: str, desc: str, source: str = "", age_hour
         fresh_adj = -15
     return int(np.clip(62 + kw_hits * 4 + trust_bonus + fresh_adj, 40, 99))
 
-def fetch_single_news_rss(cat: str, q: str, stream_tag: str = "broad", max_age_hours: float = 18.0) -> list:
+def _fetch_raw_single_news_rss(cat: str, q: str, stream_tag: str = "broad", max_age_hours: float = 18.0) -> list:
     out = []
     try:
         if stream_tag == "us_semi":
@@ -3348,6 +3367,10 @@ def fetch_single_news_rss(cat: str, q: str, stream_tag: str = "broad", max_age_h
                 if len(out) >= 10: break
     except Exception as e: record_system_error(f"fetch_single_news_rss:{stream_tag}", e, f"Query: {q}")
     return out
+
+@st.cache_data(ttl=60)
+def fetch_single_news_rss(cat: str, q: str, stream_tag: str = "broad", max_age_hours: float = 18.0) -> list:
+    return _fetch_raw_single_news_rss(cat, q, stream_tag, max_age_hours)
 
 def _fetch_moomoo_impact_news(max_age_hours: float = 18.0) -> list:
     out, seen_titles = [], set()
@@ -3500,7 +3523,7 @@ def _collect_impact_news_with_horizon(max_age_hours: float) -> list:
         ("Yahoo!ファイナンス経済速報", "", "yahoo_jp")
     ]
     with ThreadPoolExecutor(max_workers=9) as ex:
-        futs = [ex.submit(fetch_single_news_rss, cat, q, stg, max_age_hours) for cat, q, stg in tasks]
+        futs = [ex.submit(_fetch_raw_single_news_rss, cat, q, stg, max_age_hours) for cat, q, stg in tasks]
         futs.append(ex.submit(_fetch_kabutan_realtime_news, max_age_hours))
         futs.append(ex.submit(_fetch_tdnet_realtime_disclosures, max_age_hours))
         futs.append(ex.submit(_fetch_moomoo_impact_news, max_age_hours))
@@ -6643,7 +6666,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
     latest_result = traded_rows[0] if traded_rows else (all_verified[0] if all_verified else {"date": today_str, "entry_hm": "-", "plan_short": f"{tactic_type}({entry_mode[:10]})", "entry_str": fmt_px(plan_entry_price, is_jp, full_code), "exit_str": "-", "outcome": "⏳ 保有中・確定決済待機", "result_category": "NOTRADE", "is_win": None, "return_pct": 0.0, "r_mult": 0.0, "profit_val": 0.0, "hold_days": 1})
     return {"win_count": win_count, "lose_count": lose_count, "scratch_count": scratch_count, "total_days": total_days, "notrade_count": notrade_count, "verified_span_days": len(all_verified), "actual_win_rate": actual_win_rate, "profit_factor": profit_factor, "sqn": sqn, "avg_r": avg_r, "avg_win_r": avg_win_r, "avg_lose_r": avg_lose_r, "max_dd_pct": max_dd_pct, "total_profit_yen": total_profit_yen, "latest_result": latest_result, "history_rows": all_verified}
 
-def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vol=True, core_inst=True, core_mom=True, total_capital=1000000, risk_tolerance_pct=2.0, shared_ledger=None, save_db=True, macro_10y_map=None, daily_2y_map=None, bench_30m_ret=None, earnings_days_left=None, news_by_code: dict = None, moomoo_extra: dict = None):
+def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vol=True, core_inst=True, core_mom=True, total_cap=1000000, risk_tolerance_pct=2.0, shared_ledger=None, save_db=True, macro_10y_map=None, daily_2y_map=None, bench_30m_ret=None, earnings_days_left=None, news_by_code: dict = None, moomoo_extra: dict = None):
     try:
         df = normalize_ohlcv_df(df_raw, min_rows=25)
         if df is None: return None
@@ -6954,8 +6977,9 @@ def _download_5m_pool(codes: list):
 
 def _fetch_all_earnings_parallel(codes: list) -> dict:
     earnings_map = {}
+    fn_earn = getattr(fetch_earnings_days_left, "__wrapped__", fetch_earnings_days_left)
     with ThreadPoolExecutor(max_workers=8) as ex_e:
-        fut_e = {ex_e.submit(fetch_earnings_days_left, c): c for c in codes}
+        fut_e = {ex_e.submit(fn_earn, c): c for c in codes}
         for f_e in as_completed(fut_e):
             c_e = fut_e[f_e]
             try: earnings_map[c_e] = f_e.result()
@@ -6966,6 +6990,12 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
     codes_tuple = tuple(c for c, _, _, _ in universe_tuple)
     codes = list(codes_tuple)
     buzz_map, macro_10y_map, daily_2y_map, earnings_map, raw = {}, {}, {}, {}, {}
+
+    fn_buzz = getattr(fetch_real_market_buzz, "__wrapped__", fetch_real_market_buzz)
+    fn_10y = getattr(fetch_10y_macro_metrics, "__wrapped__", fetch_10y_macro_metrics)
+    fn_2y = getattr(fetch_2y_daily_metrics, "__wrapped__", fetch_2y_daily_metrics)
+    fn_cap = getattr(fetch_moomoo_capital_distribution, "__wrapped__", fetch_moomoo_capital_distribution)
+    fn_snap = getattr(fetch_moomoo_snapshot, "__wrapped__", fetch_moomoo_snapshot)
 
     def _fetch_mm_pool_overrides(code_list: list) -> tuple:
         mm_cfg = load_moomoo_cfg()
@@ -6978,8 +7008,8 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
         ov_map, extra_map = {}, {}
         def _fetch_mm_single(cm: str):
             df_m = fetch_moomoo_quote_klines(cm, "5m", 370)
-            cap_m = fetch_moomoo_capital_distribution(cm)
-            snap_m = fetch_moomoo_snapshot(cm)
+            cap_m = fn_cap(cm)
+            snap_m = fn_snap(cm)
             return cm, df_m, cap_m, snap_m
         with ThreadPoolExecutor(max_workers=min(len(targets), 6)) as ex_m:
             fut_m = [ex_m.submit(_fetch_mm_single, c) for c in targets]
@@ -6997,9 +7027,9 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
 
     mm_overrides, mm_extra_map = {}, {}
     with ThreadPoolExecutor(max_workers=6) as ex_io:
-        f_buzz = ex_io.submit(fetch_real_market_buzz, universe_tuple)
-        f_10y = ex_io.submit(fetch_10y_macro_metrics, codes_tuple)
-        f_2y = ex_io.submit(fetch_2y_daily_metrics, codes_tuple)
+        f_buzz = ex_io.submit(fn_buzz, universe_tuple)
+        f_10y = ex_io.submit(fn_10y, codes_tuple)
+        f_2y = ex_io.submit(fn_2y, codes_tuple)
         f_earn = ex_io.submit(_fetch_all_earnings_parallel, codes)
         f_5m = ex_io.submit(_download_5m_pool, codes)
         f_mm = ex_io.submit(_fetch_mm_pool_overrides, codes)
