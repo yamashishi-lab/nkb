@@ -30,6 +30,16 @@ JST = timezone(timedelta(hours=9))
 def now_jst() -> datetime:
     return datetime.now(JST)
 
+def now_market(is_jp: bool) -> datetime:
+    if is_jp:
+        return now_jst()
+    if ZoneInfo is not None:
+        try:
+            return datetime.now(ZoneInfo("America/New_York"))
+        except Exception:
+            pass
+    return datetime.now(timezone(timedelta(hours=-5)))
+
 _ERROR_LOCK, _IN_ERROR_LOGGING, _FALLBACK_ERROR_LOGS, MAX_ERROR_LOGS = threading.RLock(), threading.local(), [], 300
 
 def record_system_error(mod: str, err: Exception, ctx: str = ""):
@@ -573,10 +583,16 @@ def compute_ticker_macro_bias(full_code: str, genre: str, macro: dict) -> float:
     return float(np.clip(bias, -4.0, 4.0))
 
 def normalize_ohlcv_df(df_raw: pd.DataFrame, min_rows: int = 5):
-    if df_raw is None or df_raw.empty: return None
+    if df_raw is None or not isinstance(df_raw, pd.DataFrame) or df_raw.empty: return None
+    req_cols = [c for c in ("Close", "Open", "High", "Low", "Volume") if c in df_raw.columns]
+    if len(req_cols) < 5: return None
     df = df_raw.dropna(subset=["Close", "Open", "High", "Low", "Volume"]).copy()
     if len(df) < min_rows: return None
-    idx = df.index if isinstance(df.index, pd.DatetimeIndex) else pd.to_datetime(df.index)
+    idx = df.index if isinstance(df.index, pd.DatetimeIndex) else pd.to_datetime(df.index, errors="coerce")
+    valid_mask = ~pd.isna(idx)
+    df = df.loc[valid_mask]
+    idx = idx[valid_mask]
+    if len(df) < min_rows: return None
     df["_trade_date"] = idx.strftime("%Y-%m-%d"); df["_bar_hm"] = idx.strftime("%H:%M")
     return df
 
@@ -855,8 +871,14 @@ _MM_DIAG_LOG = {}
 _MM_CB_LOCK = threading.RLock()
 _MM_CB_UNTIL = {}
 
+def _normalize_mm_cb_key(path: str) -> str:
+    p_raw = str(path or "").strip()
+    if not p_raw:
+        return ""
+    return re.sub(r"/api/v1\.0/quote/(?:US|JP|HK)\.[^/]+/", "/api/v1.0/quote/{sym}/", p_raw)
+
 def _mm_cb_is_open(path: str) -> bool:
-    p_key = str(path or "").strip()
+    p_key = _normalize_mm_cb_key(path)
     if not p_key:
         return False
     now_t = time.time()
@@ -869,7 +891,7 @@ def _mm_cb_is_open(path: str) -> bool:
     return False
 
 def _mm_cb_trip(path: str, seconds: float):
-    p_key = str(path or "").strip()
+    p_key = _normalize_mm_cb_key(path)
     if not p_key:
         return
     with _MM_CB_LOCK:
@@ -922,6 +944,16 @@ def save_moomoo_encrypted(app_key: str, private_key: str, jp_realtime_enabled: b
         "auto_trade_reserved": True,
     })
     _mm_cb_clear()
+    try:
+        import sys
+        if "deep_dive" in sys.modules:
+            dd_mod = sys.modules["deep_dive"]
+            if hasattr(dd_mod, "_DD_MEM_CACHE"):
+                dd_mod._DD_MEM_CACHE.pop("moomoo_cfg", None)
+            if hasattr(dd_mod, "_dd_cb_clear"):
+                dd_mod._dd_cb_clear()
+    except Exception:
+        pass
 
 def to_moomoo_symbol(full_code: str) -> str:
     fc = str(full_code or "").strip().upper()
@@ -976,17 +1008,41 @@ def build_moomoo_signed_headers(app_key: str, private_key_pem: str, method: str,
         "User-Agent": "YamashishiLab/3.0",
     }
 
+def _check_moomoo_payload_error(data: dict) -> tuple:
+    if not isinstance(data, dict):
+        return False, ""
+    d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+    ret_t = data.get("retType")
+    c_val = data.get("code")
+    rc_top = data.get("ret_code", data.get("retCode"))
+    rc_sub = d_obj.get("ret_code", d_obj.get("retCode"))
+    err_top = data.get("error")
+    err_sub = d_obj.get("error")
+    msg_str = str(d_obj.get("ret_msg") or d_obj.get("retMsg") or data.get("ret_msg") or data.get("retMsg") or data.get("message") or err_sub or err_top or "").strip()
+
+    if ret_t is not None and str(ret_t) not in ("0",):
+        return True, f"retType={ret_t}: {msg_str or str(data)[:120]}"
+    if c_val not in (0, "0", 200, "200", None):
+        return True, f"code={c_val}: {msg_str or str(data)[:120]}"
+    if rc_top not in (0, "0", None):
+        return True, f"ret_code={rc_top}: {msg_str or str(data)[:120]}"
+    if rc_sub not in (0, "0", None):
+        return True, f"ret_code={rc_sub}: {msg_str or str(d_obj)[:120]}"
+    if (err_top not in (None, "", 0, False)) or (err_sub not in (None, "", 0, False)):
+        return True, f"error: {msg_str or str(err_sub or err_top)[:120]}"
+    return False, ""
+
 def moomoo_rest_get(path: str, query_str: str = "", app_key: str = "", private_key: str = "", base_url: str = "", timeout: float = 5.0, diag_key: str = "") -> dict:
     d_key = diag_key or path
     if _mm_cb_is_open(path):
-        return {}
+        return {"_mm_error": True, "detail": "サーキットブレーカー一時遮断中"}
     cfg = load_moomoo_cfg()
     ak = (app_key or cfg.get("app_key", "")).strip()
     pk = (private_key or cfg.get("private_key", "")).strip()
     bu = (base_url or cfg.get("base_url", "https://webapi.moomoo.com")).rstrip("/")
     if not ak or not pk:
         record_moomoo_diag(d_key, False, "APIキー未設定")
-        return {}
+        return {"_mm_error": True, "detail": "APIキー未設定"}
     norm_q = _normalize_moomoo_query(query_str)
     hdrs = build_moomoo_signed_headers(ak, pk, "GET", path, query_str=norm_q)
     full_url = f"{bu}{path}?{norm_q}" if norm_q else f"{bu}{path}"
@@ -1000,24 +1056,26 @@ def moomoo_rest_get(path: str, query_str: str = "", app_key: str = "", private_k
         record_moomoo_diag(d_key, False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
         raise
     data = json.loads(raw_b.decode("utf-8", errors="ignore"))
-    if isinstance(data, dict):
-        ret_t = data.get("retType")
-        c_val = data.get("code")
-        if (ret_t is not None and ret_t != 0) or (c_val not in (0, "0", 200, None)):
-            record_moomoo_diag(d_key, False, f"APIエラー応答: {str(data)[:150]}")
-    return data
+    is_err, err_det = _check_moomoo_payload_error(data)
+    if is_err:
+        record_moomoo_diag(d_key, False, f"APIエラー応答: {err_det[:150]}")
+        out_err = dict(data) if isinstance(data, dict) else {}
+        out_err["_mm_error"] = True
+        out_err["detail"] = err_det
+        return out_err
+    return data if isinstance(data, dict) else {}
 
 def moomoo_rest_post(path: str, payload: dict, app_key: str = "", private_key: str = "", base_url: str = "", timeout: float = 5.0, diag_key: str = "") -> dict:
     d_key = diag_key or path
     if _mm_cb_is_open(path):
-        return {}
+        return {"_mm_error": True, "detail": "サーキットブレーカー一時遮断中"}
     cfg = load_moomoo_cfg()
     ak = (app_key or cfg.get("app_key", "")).strip()
     pk = (private_key or cfg.get("private_key", "")).strip()
     bu = (base_url or cfg.get("base_url", "https://webapi.moomoo.com")).rstrip("/")
     if not ak or not pk:
         record_moomoo_diag(d_key, False, "APIキー未設定")
-        return {}
+        return {"_mm_error": True, "detail": "APIキー未設定"}
     body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     hdrs = build_moomoo_signed_headers(ak, pk, "POST", path, query_str="", body_bytes=body_bytes)
     hdrs["Content-Type"] = "application/json"
@@ -1056,12 +1114,14 @@ def moomoo_rest_post(path: str, payload: dict, app_key: str = "", private_key: s
                 _mm_cb_trip(path, 60.0)
             record_moomoo_diag(d_key, False, f"HTTP {he.code}: {eb[:120] or str(he.reason)}")
             raise HttpResponseError(he.code, str(he.reason), eb)
-    if isinstance(data, dict):
-        ret_t = data.get("retType")
-        c_val = data.get("code")
-        if (ret_t is not None and ret_t != 0) or (c_val not in (0, "0", 200, None)):
-            record_moomoo_diag(d_key, False, f"APIエラー応答: {str(data)[:150]}")
-    return data
+    is_err, err_det = _check_moomoo_payload_error(data)
+    if is_err:
+        record_moomoo_diag(d_key, False, f"APIエラー応答: {err_det[:150]}")
+        out_err = dict(data) if isinstance(data, dict) else {}
+        out_err["_mm_error"] = True
+        out_err["detail"] = err_det
+        return out_err
+    return data if isinstance(data, dict) else {}
 
 def test_moomoo_readonly_api(app_key: str, private_key: str, base_url: str = "https://webapi.moomoo.com") -> tuple:
     ak = str(app_key or "").strip()
@@ -1071,7 +1131,7 @@ def test_moomoo_readonly_api(app_key: str, private_key: str, base_url: str = "ht
     if "BEGIN PRIVATE KEY" not in pk:
         return False, "Private Key は -----BEGIN PRIVATE KEY----- から -----END PRIVATE KEY----- まで全文を貼り付けてください。"
     _mm_cb_clear()
-    today_d = now_jst().date()
+    today_d = now_market(False).date()
     start_s = (today_d - timedelta(days=7)).strftime("%Y-%m-%d")
     end_s = today_d.strftime("%Y-%m-%d")
     try:
@@ -1084,6 +1144,8 @@ def test_moomoo_readonly_api(app_key: str, private_key: str, base_url: str = "ht
             timeout=6.0,
             diag_key="trading_days",
         )
+        if isinstance(data, dict) and data.get("_mm_error"):
+            return False, f"API応答エラー: {data.get('detail', '')[:160]}"
         code_val = data.get("code", data.get("retType", 0))
         if int(code_val or 0) in (0, 200) and ("data" in data or "trading_days" in str(data)):
             return True, "moomoo WebAPI (Ed25519署名認証) 接続成功（V1 米国株チャート・情報系利用可能 / 自動売買は保留中）"
@@ -1122,7 +1184,7 @@ def _parse_moomoo_ts_to_market_tz(ts_raw, is_jp: bool):
         return dt_obj.tz_localize(tz_t)
     return dt_obj.tz_convert(tz_t)
 
-def merge_5m_with_moomoo(df_yf, df_mm, full_code: str):
+def merge_5m_with_moomoo(df_yf, df_mm, full_code: str, snap_last_price: float = 0.0):
     is_jp = str(full_code or "").strip().upper().endswith(".T")
     tz_t = JST if is_jp else (ZoneInfo("America/New_York") if ZoneInfo is not None else timezone(timedelta(hours=-5)))
 
@@ -1146,7 +1208,12 @@ def merge_5m_with_moomoo(df_yf, df_mm, full_code: str):
         else:
             idx_naive = idx.tz_convert(tz_t).tz_localize(None)
         if is_mm_source:
-            idx_naive = (idx_naive - pd.Timedelta(minutes=5)).floor("5min")
+            idx_floored = idx_naive.floor("5min")
+            # moomooが終了時刻ラベル（:05, :10...）で返す場合のみ開始時刻へアライン
+            if len(idx_floored) >= 2 and (idx_floored == idx_naive).all():
+                idx_naive = idx_floored - pd.Timedelta(minutes=5)
+            else:
+                idx_naive = idx_floored
         else:
             idx_naive = idx_naive.floor("5min")
         d_sub.index = idx_naive
@@ -1155,11 +1222,21 @@ def merge_5m_with_moomoo(df_yf, df_mm, full_code: str):
     df_yf_norm = _to_naive_market_df(df_yf, is_mm_source=False)
     df_mm_norm = _to_naive_market_df(df_mm, is_mm_source=True)
     if df_yf_norm is None:
-        return df_mm_norm
-    if df_mm_norm is None:
-        return df_yf_norm
-    merged = pd.concat([df_yf_norm, df_mm_norm])
-    return merged[~merged.index.duplicated(keep="last")].sort_index()
+        merged = df_mm_norm
+    elif df_mm_norm is None:
+        merged = df_yf_norm
+    else:
+        merged = pd.concat([df_yf_norm, df_mm_norm])
+        merged = merged[~merged.index.duplicated(keep="last")].sort_index()
+
+    if merged is not None and not merged.empty and snap_last_price and float(snap_last_price) > 0:
+        sp = float(snap_last_price)
+        if math.isfinite(sp):
+            merged = merged.copy()
+            merged.iloc[-1, merged.columns.get_loc("Close")] = sp
+            merged.iloc[-1, merged.columns.get_loc("High")] = max(float(merged.iloc[-1]["High"]), sp)
+            merged.iloc[-1, merged.columns.get_loc("Low")] = min(float(merged.iloc[-1]["Low"]), sp)
+    return merged
 
 def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int = 120):
     cfg = load_moomoo_cfg()
@@ -1173,23 +1250,25 @@ def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int =
     sym = to_moomoo_symbol(full_code)
     ktype = 1 if interval == "1m" else (2 if interval == "1d" else 6)
     num_clamped = min(max(int(count), 10), 370)
-    end_s = (now_jst() + timedelta(days=1)).strftime("%Y-%m-%d")
+    end_s = (now_market(is_jp) + timedelta(days=1)).strftime("%Y-%m-%d")
     path = f"/api/v1.0/quote/{sym}/history-kline"
     q_str = f"end={end_s}&ktype={ktype}&num={num_clamped}"
     try:
         data = moomoo_rest_get(path, query_str=q_str, timeout=4.5, diag_key=f"kline_{interval}")
+        if not isinstance(data, dict) or data.get("_mm_error"):
+            return None
         d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
-        klist = d_obj.get("kline_list") or data.get("kline_list") or []
+        klist = d_obj.get("kline_list") or d_obj.get("klineList") or d_obj.get("list") or data.get("kline_list") or data.get("klineList") or []
         if not isinstance(klist, list) or len(klist) < 5:
             record_moomoo_diag(f"kline_{interval}", False, f"データ不足 ({sym}: {len(klist) if isinstance(klist, list) else 0}本)")
             return None
-        vol_prec = int(d_obj.get("volume_precision") or 0)
+        vol_prec = int(d_obj.get("volume_precision") or d_obj.get("volumePrecision") or 0)
         vol_div = float(10 ** vol_prec) if vol_prec > 0 else 1.0
         rows, idx_list = [], []
         for item in klist:
             if not isinstance(item, dict):
                 continue
-            ts_raw = item.get("time") if item.get("time") is not None else (item.get("time_key") if item.get("time_key") is not None else item.get("timestamp"))
+            ts_raw = item.get("time") if item.get("time") is not None else (item.get("time_key") if item.get("time_key") is not None else (item.get("timeKey") if item.get("timeKey") is not None else item.get("timestamp")))
             dt_obj = _parse_moomoo_ts_to_market_tz(ts_raw, is_jp)
             if dt_obj is None or pd.isna(dt_obj):
                 continue
@@ -1246,13 +1325,15 @@ def _parse_moomoo_news_pub_jst(pub_raw) -> str:
         pass
     return ""
 
-def _query_moomoo_news_once(kw_str: str, max_items: int, diag_key: str = "news") -> list:
+def _query_moomoo_news_once(kw_str: str, max_items: int, diag_key: str = "news") -> tuple:
     q_str = f"keyword={urllib.parse.quote(str(kw_str))}&limit={int(max_items)}"
     data = moomoo_rest_get("/api/v1.0/news/search", query_str=q_str, timeout=3.8, diag_key=diag_key)
+    if not isinstance(data, dict) or data.get("_mm_error"):
+        return [], True
     d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
-    raw_l = d_obj.get("list") or d_obj.get("items") or d_obj.get("news_list") or data.get("list") or data.get("items") or []
+    raw_l = d_obj.get("items") or d_obj.get("list") or d_obj.get("news_list") or d_obj.get("newsList") or data.get("items") or data.get("list") or []
     if not isinstance(raw_l, list):
-        return []
+        return [], False
     out = []
     for it in raw_l[:int(max_items)]:
         if not isinstance(it, dict):
@@ -1270,7 +1351,7 @@ def _query_moomoo_news_once(kw_str: str, max_items: int, diag_key: str = "news")
         lnk_s = str(it.get("url") or it.get("link") or "https://www.moomoo.com/").strip()
         sum_s = str(it.get("summary") or it.get("abstract") or it.get("content") or title).strip()
         out.append({"title": title, "summary": sum_s, "source": src_s, "link": lnk_s, "pub_date": pub_s})
-    return out
+    return out, False
 
 def fetch_moomoo_search_news(keyword: str, max_items: int = 8, fallback_kw: str = "", diag_key: str = "news") -> list:
     cfg = load_moomoo_cfg()
@@ -1283,10 +1364,14 @@ def fetch_moomoo_search_news(keyword: str, max_items: int = 8, fallback_kw: str 
         return []
     try:
         used_kw = kw1 or kw2
-        out = _query_moomoo_news_once(used_kw, max_items, diag_key=diag_key)
+        out, had_err = _query_moomoo_news_once(used_kw, max_items, diag_key=diag_key)
+        if had_err:
+            return []
         if not out and kw1 and kw2 and kw2 != kw1:
             used_kw = kw2
-            out = _query_moomoo_news_once(used_kw, max_items, diag_key=diag_key)
+            out, had_err2 = _query_moomoo_news_once(used_kw, max_items, diag_key=diag_key)
+            if had_err2:
+                return []
         record_moomoo_diag(diag_key, True, f"{len(out)}件取得 (kw={used_kw[:24]})")
         return out
     except HttpResponseError as he:
@@ -1303,14 +1388,16 @@ def fetch_moomoo_market_earnings_map(market: str) -> dict:
     if not cfg.get("app_key") or not cfg.get("private_key"):
         return {}
     mkt = str(market or "US").strip().upper()
-    today_d = now_jst().date()
+    today_d = now_market(mkt == "JP").date()
     start_s = today_d.strftime("%Y-%m-%d")
     end_s = (today_d + timedelta(days=7)).strftime("%Y-%m-%d")
     q_str = f"market={mkt}&start={start_s}&end={end_s}"
     try:
         data = moomoo_rest_get("/api/v1.0/quote/earnings-calendar", query_str=q_str, timeout=4.2, diag_key=f"earnings_{mkt}")
+        if not isinstance(data, dict) or data.get("_mm_error"):
+            return {}
         d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
-        ev_list = d_obj.get("list") or d_obj.get("items") or d_obj.get("earnings_list") or data.get("list") or []
+        ev_list = d_obj.get("items") or d_obj.get("list") or d_obj.get("earnings_list") or d_obj.get("earningsList") or data.get("items") or data.get("list") or []
         if not isinstance(ev_list, list):
             record_moomoo_diag(f"earnings_{mkt}", False, f"応答形式不正 ({mkt})")
             return {}
@@ -1369,7 +1456,9 @@ def _parse_single_snapshot_item(s0: dict, fallback_sym: str = "") -> dict:
         return None
     out = {
         "symbol": sym,
-        "last_price": _f(["last_price", "cur_price", "price", "close"]),
+        "last_price": _f(["last_price", "lastPrice", "cur_price", "curPrice", "price", "close"]),
+        "prev_close": _f(["prev_close_price", "prevClosePrice", "last_close", "lastClose", "prev_close"]),
+        "change_rate": _f(["change_rate", "changeRate", "chg_rate"]),
         "volume": _f(["volume", "vol"]),
         "turnover": _f(["turnover", "amount"]),
         "turnover_rate": _f(["turnover_rate", "turnoverRate"]),
@@ -1377,11 +1466,11 @@ def _parse_single_snapshot_item(s0: dict, fallback_sym: str = "") -> dict:
         "pre_volume": _f(["pre_volume", "preMarketVolume", "pre_market_volume"]),
         "after_price": _f(["after_price", "afterMarketPrice", "after_market_price"]),
         "after_volume": _f(["after_volume", "afterMarketVolume", "after_market_volume"]),
-        "pe_ratio": _f(["pe_ratio", "pe_ttm", "trailingPE"]),
-        "pb_ratio": _f(["pb_ratio", "pb", "priceToBook"]),
+        "pe_ratio": _f(["pe_ratio", "peRatio", "pe_ttm", "trailingPE"]),
+        "pb_ratio": _f(["pb_ratio", "pbRatio", "pb", "priceToBook"]),
         "roe": _f(["roe", "returnOnEquity"]),
-        "market_cap": _f(["market_cap", "total_market_val", "marketCap"]),
-        "short_ratio": _f(["short_ratio", "shortPercentOfFloat"]),
+        "market_cap": _f(["market_cap", "marketCap", "total_market_val"]),
+        "short_ratio": _f(["short_ratio", "shortRatio", "shortPercentOfFloat"]),
     }
     return {k: v for k, v in out.items() if v is not None}
 
@@ -1403,12 +1492,16 @@ def fetch_moomoo_snapshots_batch(codes_tuple: tuple) -> dict:
         return {}
     syms = list(sym_to_fc.keys())
     out_map = {}
+    had_err = False
     for i in range(0, len(syms), 50):
         chunk = syms[i:i + 50]
         try:
             data = moomoo_rest_post("/api/v1.0/quote/snapshot", {"code_list": chunk}, timeout=4.2, diag_key="snapshot_batch")
+            if not isinstance(data, dict) or data.get("_mm_error"):
+                had_err = True
+                continue
             d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
-            s_list = d_obj.get("snapshot_list") or d_obj.get("list") or data.get("snapshot_list") or data.get("list") or []
+            s_list = d_obj.get("snapshot_list") or d_obj.get("snapshotList") or d_obj.get("list") or data.get("snapshot_list") or data.get("snapshotList") or data.get("list") or []
             if isinstance(s_list, list):
                 for item in s_list:
                     parsed = _parse_single_snapshot_item(item)
@@ -1417,11 +1510,15 @@ def fetch_moomoo_snapshots_batch(codes_tuple: tuple) -> dict:
                     if fc_k and parsed:
                         out_map[fc_k] = parsed
         except HttpResponseError as he:
+            had_err = True
             record_moomoo_diag("snapshot_batch", False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
         except Exception as e:
+            had_err = True
             record_moomoo_diag("snapshot_batch", False, f"{type(e).__name__}: {str(e)[:120]}")
     if out_map:
         record_moomoo_diag("snapshot_batch", True, f"一括取得成功 ({len(out_map)}/{len(syms)}銘柄)")
+    elif not had_err:
+        record_moomoo_diag("snapshot_batch", False, f"スナップショット空応答 (0/{len(syms)}銘柄)")
     return out_map
 
 @st.cache_data(ttl=25)
@@ -1448,25 +1545,27 @@ def fetch_moomoo_capital_distribution(full_code: str) -> dict:
     path = f"/api/v1.0/quote/{sym}/capital-distribution"
     try:
         data = moomoo_rest_get(path, query_str="", timeout=3.8, diag_key="capital_flow")
+        if not isinstance(data, dict) or data.get("_mm_error"):
+            return {}
         d_obj = data.get("data") if isinstance(data.get("data"), dict) else data
         if not isinstance(d_obj, dict):
             return {}
         def _fv(keys):
             for k in keys:
-                if d_obj.get(k) is not None:
+                if d_obj.get(k) is not None and str(d_obj.get(k)).strip() != "":
                     try:
                         return float(d_obj[k])
                     except Exception:
                         pass
             return 0.0
-        sup_in = _fv(["capital_in_super", "super_in", "superIn"])
-        sup_out = _fv(["capital_out_super", "super_out", "superOut"])
-        big_in = _fv(["capital_in_big", "big_in", "bigIn"])
-        big_out = _fv(["capital_out_big", "big_out", "bigOut"])
-        mid_in = _fv(["capital_in_mid", "mid_in", "midIn"])
-        mid_out = _fv(["capital_out_mid", "mid_out", "midOut"])
-        sml_in = _fv(["capital_in_small", "small_in", "smallIn"])
-        sml_out = _fv(["capital_out_small", "small_out", "smallOut"])
+        sup_in = _fv(["capital_in_super", "capitalInSuper", "super_in", "superIn"])
+        sup_out = _fv(["capital_out_super", "capitalOutSuper", "super_out", "superOut"])
+        big_in = _fv(["capital_in_big", "capitalInBig", "big_in", "bigIn"])
+        big_out = _fv(["capital_out_big", "capitalOutBig", "big_out", "bigOut"])
+        mid_in = _fv(["capital_in_mid", "capitalInMid", "mid_in", "midIn"])
+        mid_out = _fv(["capital_out_mid", "capitalOutMid", "mid_out", "midOut"])
+        sml_in = _fv(["capital_in_small", "capitalInSmall", "small_in", "smallIn"])
+        sml_out = _fv(["capital_out_small", "capitalOutSmall", "small_out", "smallOut"])
         tot_in = sup_in + big_in + mid_in + sml_in
         tot_out = sup_out + big_out + mid_out + sml_out
         tot_vol = tot_in + tot_out
@@ -1504,18 +1603,20 @@ def fetch_moomoo_market_state() -> dict:
             timeout=3.5,
             diag_key="market_state",
         )
+        if not isinstance(data, dict) or data.get("_mm_error"):
+            return {}
         d_obj = data.get("data") if isinstance(data.get("data"), dict) else data
         if not isinstance(d_obj, dict):
             return {}
         us_st = str(d_obj.get("market_us") or d_obj.get("US") or d_obj.get("us_state") or "").strip()
         jp_st = str(d_obj.get("market_jp") or d_obj.get("JP") or d_obj.get("jp_state") or "").strip()
         if not us_st and not jp_st:
-            st_list = d_obj.get("market_state_list") or d_obj.get("state_list") or d_obj.get("list") or []
+            st_list = d_obj.get("market_state_list") or d_obj.get("marketStateList") or d_obj.get("state_list") or d_obj.get("list") or []
             if isinstance(st_list, list):
                 for item in st_list:
                     if not isinstance(item, dict): continue
                     mkt_k = str(item.get("code") or item.get("symbol") or item.get("market") or "").upper()
-                    st_v = str(item.get("market_state") or item.get("state") or "").strip()
+                    st_v = str(item.get("market_state") or item.get("marketState") or item.get("state") or "").strip()
                     if mkt_k.startswith("US.") or "US" in mkt_k: us_st = st_v
                     elif mkt_k.startswith("JP.") or "JP" in mkt_k: jp_st = st_v
         if us_st or jp_st:
@@ -1536,6 +1637,7 @@ def fetch_moomoo_screener_movers() -> list:
         return []
     out, seen = [], set()
     markets = ["US", "JP"] if cfg.get("jp_realtime_enabled", False) else ["US"]
+    us_screener_failed = False
     for mkt in markets:
         try:
             payload = {
@@ -1550,10 +1652,17 @@ def fetch_moomoo_screener_movers() -> list:
                 ],
             }
             data = moomoo_rest_post("/api/v1.0/quote/stock-screen", payload, timeout=4.2, diag_key=f"stock_screen_{mkt}")
-            d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
-            s_list = d_obj.get("list") or d_obj.get("items") or d_obj.get("stock_list") or data.get("list") or []
-            if not isinstance(s_list, list):
+            if not isinstance(data, dict) or data.get("_mm_error"):
+                if mkt == "US":
+                    us_screener_failed = True
                 continue
+            d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+            s_list = d_obj.get("list") or d_obj.get("items") or d_obj.get("stock_list") or d_obj.get("stockList") or data.get("list") or []
+            if not isinstance(s_list, list) or not s_list:
+                if mkt == "US":
+                    us_screener_failed = True
+                continue
+            added_mkt = 0
             for it in s_list[:10]:
                 if not isinstance(it, dict):
                     continue
@@ -1572,11 +1681,51 @@ def fetch_moomoo_screener_movers() -> list:
                 nm = str(it.get("name") or "").strip() or fc
                 genre = "半導体・前工程・検査" if any(k in nm.upper() for k in ("NVDA", "AMD", "AVGO", "TSM", "SEMI", "CHIP")) else "AI・防衛・国策"
                 out.append((fc, nm, genre, "moomooスクリーナー急動意発掘", "🐂 moomooスクリーナー"))
-            record_moomoo_diag(f"stock_screen_{mkt}", True, f"{len(out)}件抽出")
+                added_mkt += 1
+            if added_mkt > 0:
+                record_moomoo_diag(f"stock_screen_{mkt}", True, f"{added_mkt}件抽出")
+            elif mkt == "US":
+                us_screener_failed = True
         except HttpResponseError as he:
+            if mkt == "US":
+                us_screener_failed = True
             record_moomoo_diag(f"stock_screen_{mkt}", False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
         except Exception as e:
+            if mkt == "US":
+                us_screener_failed = True
             record_moomoo_diag(f"stock_screen_{mkt}", False, f"{type(e).__name__}: {str(e)[:120]}")
+
+    # TASK 6-3: stock-screen が ret_code != 0 / 制限時は snapshots_batch で全米株シードを代替スクリーニング
+    if us_screener_failed or not any(not x[0].endswith(".T") for x in out):
+        us_seed_items = [it for it in EXTENDED_SEED_LIST if not str(it[0]).endswith(".T") and it[0] not in DELISTED_OR_INVALID_CODES]
+        us_seed_codes = tuple(it[0] for it in us_seed_items)
+        snap_map = fetch_moomoo_snapshots_batch(us_seed_codes)
+        if snap_map:
+            scored_snaps = []
+            for c_u, n_u, g_u, t_u in us_seed_items:
+                sp = snap_map.get(c_u)
+                if not isinstance(sp, dict):
+                    continue
+                px_v = float(sp.get("last_price") or 0.0)
+                if px_v <= 0:
+                    continue
+                tr_v = float(sp.get("turnover_rate") or 0.0)
+                vol_v = float(sp.get("volume") or 0.0)
+                chg_v = float(sp.get("change_rate") or 0.0)
+                if chg_v == 0.0 and float(sp.get("prev_close") or 0.0) > 0:
+                    pc_v = float(sp["prev_close"])
+                    chg_v = ((px_v - pc_v) / pc_v) * 100.0
+                rank_sc = tr_v * 12.0 + abs(chg_v) * 4.0 + math.log10(max(vol_v, 1.0)) * 1.5
+                scored_snaps.append((rank_sc, (c_u, n_u, g_u, t_u, "🐂 moomooスナップショット選抜")))
+            scored_snaps.sort(key=lambda x: x[0], reverse=True)
+            fb_added = 0
+            for _, tup_item in scored_snaps[:8]:
+                if tup_item[0] not in seen:
+                    seen.add(tup_item[0])
+                    out.append(tup_item)
+                    fb_added += 1
+            if fb_added > 0:
+                record_moomoo_diag("stock_screen_US", True, f"代替スナップショット選抜 {fb_added}件抽出")
     return out[:12]
 
 def probe_moomoo_v1_capabilities(app_key: str = "", private_key: str = "", base_url: str = "") -> list:
@@ -1587,7 +1736,7 @@ def probe_moomoo_v1_capabilities(app_key: str = "", private_key: str = "", base_
     bu = (base_url or cfg.get("base_url", "https://webapi.moomoo.com")).rstrip("/")
     if not ak or not pk:
         return [{"name": "認証チェック", "endpoint": "-", "ok": False, "status": "未設定", "detail": "AppKey / Private Key が未入力です"}]
-    today_d = now_jst().date()
+    today_d = now_market(False).date()
     start_s = (today_d - timedelta(days=7)).strftime("%Y-%m-%d")
     end_s = today_d.strftime("%Y-%m-%d")
     end_kline_s = (today_d + timedelta(days=1)).strftime("%Y-%m-%d")
@@ -1611,6 +1760,8 @@ def probe_moomoo_v1_capabilities(app_key: str = "", private_key: str = "", base_
                 res = moomoo_rest_get(p_path, query_str=p_q, app_key=ak, private_key=pk, base_url=bu, timeout=4.5, diag_key=f"probe_{p_name}")
             else:
                 res = moomoo_rest_post(p_path, p_body or {}, app_key=ak, private_key=pk, base_url=bu, timeout=4.5, diag_key=f"probe_{p_name}")
+            if isinstance(res, dict) and res.get("_mm_error"):
+                return {"name": p_name, "endpoint": p_path, "ok": False, "status": "🟡 APIエラー", "detail": str(res.get("detail", ""))[:100]}
             c_val = res.get("code", res.get("retType", 0)) if isinstance(res, dict) else -1
             if isinstance(res, dict) and res and int(c_val or 0) in (0, 200):
                 d_keys = list((res.get("data") or res).keys())[:4] if isinstance((res.get("data") or res), dict) else ["list"]
@@ -1784,13 +1935,39 @@ def sync_dd_intel_from_session(fc: str):
 
 def load_active_market_roster() -> list:
     roster = db_get("active_market_roster", None)
+    changed = False
     if not isinstance(roster, list) or len(roster) < 15:
-        roster = [[c, n, g, t] for c, n, g, t in GLOBAL_MARKET_TICKERS if c not in DELISTED_OR_INVALID_CODES]; db_set("active_market_roster", roster)
+        roster = [[c, n, g, t] for c, n, g, t in GLOBAL_MARKET_TICKERS if c not in DELISTED_OR_INVALID_CODES]
+        changed = True
     else:
         filtered, seen_r = [], set()
         for it in roster:
-            if len(it) >= 4 and it[0] not in DELISTED_OR_INVALID_CODES and it[0] not in seen_r: seen_r.add(it[0]); filtered.append(it)
-        if len(filtered) != len(roster): roster = filtered; db_set("active_market_roster", roster)
+            if len(it) >= 4 and it[0] not in DELISTED_OR_INVALID_CODES and it[0] not in seen_r:
+                seen_r.add(it[0])
+                filtered.append(it)
+        if len(filtered) != len(roster):
+            roster = filtered
+            changed = True
+
+    # TASK 1-1: 米国株最低保証枠（起動時自動修復: 8銘柄未満なら主要米株シードから最低10銘柄まで補完）
+    seen_codes = {str(it[0]).strip().upper() for it in roster if len(it) >= 4}
+    us_count = sum(1 for c in seen_codes if not c.endswith(".T"))
+    if us_count < 8:
+        us_priority_pool = [
+            it for it in (GLOBAL_MARKET_TICKERS + EXTENDED_SEED_LIST)
+            if not str(it[0]).endswith(".T") and it[0] not in DELISTED_OR_INVALID_CODES
+        ]
+        for c_u, n_u, g_u, t_u in us_priority_pool:
+            if c_u not in seen_codes:
+                roster.append([c_u, n_u, g_u, t_u])
+                seen_codes.add(c_u)
+                us_count += 1
+                changed = True
+                if us_count >= 10:
+                    break
+
+    if changed:
+        db_set("active_market_roster", roster)
     for item in roster:
         if len(item) >= 4: STOCK_METADATA_CACHE[item[0]] = {"name": item[1], "genre": item[2], "theme": item[3]}
     return roster
@@ -2621,10 +2798,12 @@ def render_admin_control_center():
                 bg_m = _get_bg_market_refresher()
                 with bg_m["lock"]:
                     bg_m["snapshot"] = None
+                for k_pool in [k for k in list(st.session_state.keys()) if str(k).startswith("pool_v28_full_")]:
+                    del st.session_state[k_pool]
                 st.cache_data.clear()
             except Exception:
                 pass
-            st.success("✅ moomoo AppKey / 秘密鍵を暗号化保存し、全キャッシュを即時リセットしました。")
+            st.success("✅ moomoo AppKey / 秘密鍵を暗号化保存し、LAB・DEEP DIVE両方の全キャッシュを即時リセットしました。")
         if mb2.button("⚡ moomoo API 接続テスト実行", use_container_width=True):
             with st.spinner("moomoo WebAPI (Ed25519署名) 接続テスト中..."):
                 ok_m, msg_m = test_moomoo_readonly_api(in_mm_ak, in_mm_pk, in_mm_url)
@@ -2685,7 +2864,7 @@ def render_admin_control_center():
         st.markdown("<hr style='margin:14px 0; border-color:rgba(56,189,248,0.25);'><h4>⚔️ 市場サバイバル入れ替え戦ログ</h4>", unsafe_allow_html=True)
         disc_aud_adm = db_get("last_discovery_audit", {})
         if isinstance(disc_aud_adm, dict) and disc_aud_adm:
-            st.caption(f"📡 直近全市場スキャン実測 ({disc_aud_adm.get('time','-')}): 東証ランキング {disc_aud_adm.get('jp_rank_cnt',0)}件 / 米国スクリーナー {disc_aud_adm.get('us_screener_cnt',0)}件 / 日米ニュース {disc_aud_adm.get('rss_cnt',0)}件 / シード補完 {disc_aud_adm.get('seed_cnt',0)}件")
+            st.caption(f"📡 直近全市場スキャン実測 ({disc_aud_adm.get('time','-')}): moomoo {disc_aud_adm.get('mm_screener_cnt',0)}件 / 東証ランキング {disc_aud_adm.get('jp_rank_cnt',0)}件 / 米国スクリーナー {disc_aud_adm.get('us_screener_cnt',0)}件 / 日米ニュース {disc_aud_adm.get('rss_cnt',0)}件 / シード補完 {disc_aud_adm.get('seed_cnt',0)}件")
         surv_logs = db_get("market_survival_logs", [])
         if surv_logs:
             for sl in surv_logs[:20]: st.markdown(f'<div style="background:rgba(15,23,42,0.85);border-left:3px solid #f59e0b;padding:6px 10px;margin-bottom:6px;border-radius:4px;font-size:11.5px;"><span style="color:#94a3b8;font-size:10px;">{html.escape(sl.get("time",""))}</span><br><span style="color:#f8fafc;">{html.escape(sl.get("msg",""))}</span></div>', unsafe_allow_html=True)
@@ -3059,6 +3238,22 @@ def fetch_jp_market_movers() -> list:
             movers.append(resolved_map[fc])
     return movers
 
+def _extract_ticker_df(raw_df, code: str, total_codes: int = 1):
+    if raw_df is None:
+        return None
+    if isinstance(raw_df, dict):
+        df_sub = raw_df.get(code)
+        if df_sub is None or not isinstance(df_sub, pd.DataFrame) or df_sub.empty:
+            return None
+        return df_sub
+    if not isinstance(raw_df, pd.DataFrame) or raw_df.empty:
+        return None
+    if isinstance(raw_df.columns, pd.MultiIndex):
+        if code in raw_df.columns.get_level_values(0): return raw_df[code]
+        if code in raw_df.columns.get_level_values(1): return raw_df.xs(code, axis=1, level=1)
+        return None
+    return raw_df if total_codes == 1 else (raw_df[code] if code in raw_df else None)
+
 @st.cache_data(ttl=240)
 def fetch_us_market_movers() -> list:
     movers, seen_syms = [], set()
@@ -3102,11 +3297,40 @@ def fetch_us_market_movers() -> list:
                         movers.append(it)
             except Exception as e_f:
                 record_system_error("fetch_us_market_movers:future", e_f)
+
+    # TASK 1-3: Yahoo スクリーナーが401/403等で不足した場合、EXTENDED_SEED_LISTの米株5日日足からRVOL・騰落率上位を自動抽出
+    if len(movers) < 6:
+        us_seed_pool = [(c, n, g, t) for c, n, g, t in EXTENDED_SEED_LIST if not str(c).endswith(".T") and c not in seen_syms and c not in DELISTED_OR_INVALID_CODES]
+        if us_seed_pool:
+            us_codes = [c for c, _, _, _ in us_seed_pool]
+            try:
+                raw_us_5d = yf.download(us_codes, period="5d", interval="1d", group_by="ticker", threads=True, progress=False, timeout=8.0)
+                scored_us = []
+                for c, n, g, t in us_seed_pool:
+                    try:
+                        df_u = _extract_ticker_df(raw_us_5d, c, len(us_codes))
+                        if df_u is None: continue
+                        df_u = df_u.dropna(subset=["Close", "Volume"])
+                        if len(df_u) >= 2:
+                            cl = df_u["Close"].values.astype(float)
+                            vo = df_u["Volume"].values.astype(float)
+                            rvol = float(vo[-1]) / max(float(np.mean(vo[:-1])) if len(vo) > 1 else float(vo[-1]), 1.0)
+                            abs_chg = abs((float(cl[-1]) - float(cl[-2])) / max(float(cl[-2]), 1e-4)) * 100.0
+                            scored_us.append((rvol * 10.0 + abs_chg * 3.0, (c, n, g, t, "米国シード5日急動意選抜")))
+                    except Exception:
+                        continue
+                scored_us.sort(key=lambda x: x[0], reverse=True)
+                for _, item_u in scored_us[:max(0, 10 - len(movers))]:
+                    if item_u[0] not in seen_syms:
+                        seen_syms.add(item_u[0])
+                        movers.append(item_u)
+            except Exception as e_u5d:
+                record_system_error("fetch_us_market_movers:yf_5d_fb", e_u5d)
     return movers[:15]
 
 @st.cache_data(ttl=240)
 def discover_challenger_tickers(existing_codes_tuple: tuple) -> list:
-    challengers = []
+    # TASK 1-3: 日本株と米国株で補充枠を完全分離し、日本株だけで埋まって米株補充がスキップされるバグを解消
     seen = set(existing_codes_tuple) | DELISTED_OR_INVALID_CODES
     mm_movers, jp_movers, us_movers, rss_snippets = [], [], [], []
 
@@ -3133,71 +3357,129 @@ def discover_challenger_tickers(existing_codes_tuple: tuple) -> list:
             try: rss_snippets.extend(f_r.result())
             except Exception as e_r: record_system_error("discover_challenger_tickers:rss", e_r)
 
+    jp_challengers, us_challengers = [], []
     mm_added, jp_added, us_added, rss_added, seed_added = 0, 0, 0, 0, 0
 
     for item in mm_movers:
         fc = item[0]
-        if fc not in seen:
-            seen.add(fc)
-            meta = resolve_ticker_metadata(fc)
-            nm_use = item[1] if item[1] != fc else meta["name"]
-            genre_use = _infer_genre_from_text(nm_use) if item[2] == "AI・防衛・国策" else item[2]
-            challengers.append((fc, nm_use, genre_use, item[3], item[4] if len(item) >= 5 else "🐂 moomooスクリーナー"))
-            mm_added += 1
-            if mm_added >= 5: break
+        if fc in seen:
+            continue
+        seen.add(fc)
+        meta = resolve_ticker_metadata(fc)
+        nm_use = item[1] if item[1] != fc else meta["name"]
+        genre_use = _infer_genre_from_text(nm_use) if item[2] == "AI・防衛・国策" else item[2]
+        tup_m = (fc, nm_use, genre_use, item[3], item[4] if len(item) >= 5 else "🐂 moomooスクリーナー")
+        if str(fc).endswith(".T"):
+            if len(jp_challengers) < 4:
+                jp_challengers.append(tup_m)
+                mm_added += 1
+        else:
+            if len(us_challengers) < 6:
+                us_challengers.append(tup_m)
+                mm_added += 1
 
     for item in jp_movers:
         fc = item[0]
-        if fc not in seen:
+        if fc not in seen and len(jp_challengers) < 9:
             seen.add(fc)
-            challengers.append((fc, item[1], item[2], item[3], "東証全市場ランキング"))
+            jp_challengers.append((fc, item[1], item[2], item[3], "東証全市場ランキング"))
             jp_added += 1
-            if jp_added >= 8: break
 
     for item in us_movers:
         sym = item[0]
-        if sym not in seen:
+        if sym not in seen and len(us_challengers) < 7:
             seen.add(sym)
-            challengers.append((sym, item[1], item[2], item[3], "米国全市場スクリーナー"))
+            us_challengers.append((sym, item[1], item[2], item[3], item[4] if len(item) >= 5 else "米国全市場スクリーナー"))
             us_added += 1
-            if us_added >= 5: break
 
     for snip in rss_snippets:
         for item in _extract_tickers_from_text(snip):
-            if item[0] not in seen:
-                seen.add(item[0])
-                meta = resolve_ticker_metadata(item[0])
-                challengers.append((item[0], meta["name"], meta["genre"], meta["theme"], "日米速報ニュース"))
-                rss_added += 1
-                if rss_added >= 5: break
-        if rss_added >= 5: break
+            fc = item[0]
+            if fc in seen:
+                continue
+            meta = resolve_ticker_metadata(fc)
+            tup_r = (fc, meta["name"], meta["genre"], meta["theme"], "日米速報ニュース")
+            if str(fc).endswith(".T"):
+                if len(jp_challengers) < 11:
+                    seen.add(fc)
+                    jp_challengers.append(tup_r)
+                    rss_added += 1
+            else:
+                if len(us_challengers) < 8:
+                    seen.add(fc)
+                    us_challengers.append(tup_r)
+                    rss_added += 1
 
-    if len(challengers) < 10:
-        needed = 14 - len(challengers)
-        pool_candidates = [(c, n, g, t) for c, n, g, t in EXTENDED_SEED_LIST if c not in seen]
-        if pool_candidates:
-            cand_codes = [c for c, _, _, _ in pool_candidates]
+    # 米国株チャレンジャーが4銘柄未満の場合、日本株件数に関係なく EXTENDED_SEED_LIST の未登録米国株から必ず最低4銘柄を補充
+    if len(us_challengers) < 4:
+        needed_us = 5 - len(us_challengers)
+        us_seed_cands = [(c, n, g, t) for c, n, g, t in EXTENDED_SEED_LIST if not str(c).endswith(".T") and c not in seen]
+        if us_seed_cands:
+            cand_us_codes = [c for c, _, _, _ in us_seed_cands]
+            scored_us_cands = []
             try:
-                raw_5d = yf.download(cand_codes, period="5d", interval="1d", group_by="ticker", threads=True, progress=False, timeout=5.0)
-                scored_cands = []
-                for c, n, g, t in pool_candidates:
+                raw_us5 = yf.download(cand_us_codes, period="5d", interval="1d", group_by="ticker", threads=True, progress=False, timeout=6.0)
+                for c, n, g, t in us_seed_cands:
                     try:
-                        df_raw_c = _extract_ticker_df(raw_5d, c, len(cand_codes))
+                        df_raw_c = _extract_ticker_df(raw_us5, c, len(cand_us_codes))
                         if df_raw_c is None: continue
                         df_c = df_raw_c.dropna(subset=["Close", "Volume"])
                         if len(df_c) >= 2:
                             cl, vo = df_c["Close"].values.astype(float), df_c["Volume"].values.astype(float)
                             rvol = float(vo[-1]) / max(float(np.mean(vo[:-1])) if len(vo) > 1 else float(vo[-1]), 1.0)
                             abs_chg = abs((float(cl[-1]) - float(cl[-2])) / max(float(cl[-2]), 1e-4)) * 100.0
-                            scored_cands.append((rvol * 10.0 + abs_chg * 3.0, (c, n, g, t)))
-                    except Exception: continue
-                scored_cands.sort(key=lambda x: x[0], reverse=True)
-                for _, item in scored_cands[:needed]:
+                            scored_us_cands.append((rvol * 10.0 + abs_chg * 3.0, (c, n, g, t)))
+                    except Exception:
+                        continue
+            except Exception as e_us5:
+                record_system_error("discover_challenger_tickers:us_seed_5d", e_us5)
+            scored_us_cands.sort(key=lambda x: x[0], reverse=True)
+            picked_us = [it for _, it in scored_us_cands[:needed_us]]
+            if len(picked_us) < needed_us:
+                picked_set = {x[0] for x in picked_us}
+                for it in us_seed_cands:
+                    if it[0] not in picked_set:
+                        picked_us.append(it)
+                        picked_set.add(it[0])
+                        if len(picked_us) >= needed_us:
+                            break
+            for item in picked_us[:needed_us]:
+                if item[0] not in seen:
                     seen.add(item[0])
-                    challengers.append((item[0], item[1], item[2], item[3], "シード緊急補完"))
+                    us_challengers.append((item[0], item[1], item[2], item[3], "米国シード保証補完"))
                     seed_added += 1
-            except Exception as e: record_system_error("discover_challenger_tickers:yf_5d", e)
 
+    # 日本株チャレンジャーが8銘柄未満の場合のシード補完
+    if len(jp_challengers) < 8:
+        needed_jp = 10 - len(jp_challengers)
+        jp_seed_cands = [(c, n, g, t) for c, n, g, t in EXTENDED_SEED_LIST if str(c).endswith(".T") and c not in seen]
+        if jp_seed_cands:
+            cand_jp_codes = [c for c, _, _, _ in jp_seed_cands]
+            try:
+                raw_jp5 = yf.download(cand_jp_codes, period="5d", interval="1d", group_by="ticker", threads=True, progress=False, timeout=6.0)
+                scored_jp_cands = []
+                for c, n, g, t in jp_seed_cands:
+                    try:
+                        df_raw_c = _extract_ticker_df(raw_jp5, c, len(cand_jp_codes))
+                        if df_raw_c is None: continue
+                        df_c = df_raw_c.dropna(subset=["Close", "Volume"])
+                        if len(df_c) >= 2:
+                            cl, vo = df_c["Close"].values.astype(float), df_c["Volume"].values.astype(float)
+                            rvol = float(vo[-1]) / max(float(np.mean(vo[:-1])) if len(vo) > 1 else float(vo[-1]), 1.0)
+                            abs_chg = abs((float(cl[-1]) - float(cl[-2])) / max(float(cl[-2]), 1e-4)) * 100.0
+                            scored_jp_cands.append((rvol * 10.0 + abs_chg * 3.0, (c, n, g, t)))
+                    except Exception:
+                        continue
+                scored_jp_cands.sort(key=lambda x: x[0], reverse=True)
+                for _, item in scored_jp_cands[:needed_jp]:
+                    if item[0] not in seen:
+                        seen.add(item[0])
+                        jp_challengers.append((item[0], item[1], item[2], item[3], "日本シード緊急補完"))
+                        seed_added += 1
+            except Exception as e_jp5:
+                record_system_error("discover_challenger_tickers:jp_seed_5d", e_jp5)
+
+    challengers = us_challengers[:8] + jp_challengers[:10]
     for item in challengers:
         STOCK_METADATA_CACHE[item[0]] = {"name": item[1], "genre": item[2], "theme": item[3]}
 
@@ -3207,6 +3489,8 @@ def discover_challenger_tickers(existing_codes_tuple: tuple) -> list:
             "mm_screener_cnt": mm_added,
             "jp_rank_cnt": jp_added,
             "us_screener_cnt": us_added,
+            "us_total_challengers": len(us_challengers),
+            "jp_total_challengers": len(jp_challengers),
             "rss_cnt": rss_added,
             "seed_cnt": seed_added,
             "total_challengers": len(challengers),
@@ -4075,14 +4359,6 @@ def _resolve_dynamic_ipo_listing_info(full_code: str) -> dict:
     if yf_first_open is not None:
         return {"listing_date": yf_first_dt or now_jst().strftime("%Y-%m-%d"), "offer_price": None, "initial_price": round(yf_first_open, 2), "lead_underwriter": "取引所新規上場（実測履歴特定）", "absorption_scale": "市場データ自動検出", "note": "※公開価格は非公表/未登録のため初日始値を初値（実測）として表示"}
     return {"listing_date": now_jst().strftime("%Y-%m-%d"), "offer_price": None, "initial_price": None, "lead_underwriter": "東証グロース/新規発掘", "absorption_scale": "市場データ自動検出", "note": ""}
-
-def _extract_ticker_df(raw_df, code: str, total_codes: int):
-    if raw_df is None or raw_df.empty: return None
-    if isinstance(raw_df.columns, pd.MultiIndex):
-        if code in raw_df.columns.get_level_values(0): return raw_df[code]
-        if code in raw_df.columns.get_level_values(1): return raw_df.xs(code, axis=1, level=1)
-        return None
-    return raw_df if total_codes == 1 else (raw_df[code] if code in raw_df else None)
 
 @st.cache_data(ttl=300)
 def fetch_real_ipo_growth_analysis() -> dict:
@@ -5924,23 +6200,26 @@ def compute_style_tp_sl_deltas(ref_px: float, atrv: float, is_short: bool, style
     tp_d = float(np.clip(sl_d * float(spec["rr_mult"]) * tp_mult, sl_d * 1.5, ref_px * spec["tp_max_pct"]))
     return sl_d, tp_d
 
-def compute_japanese_lot_sizing(cv: float, slv: float, total_capital: float, risk_tolerance_pct: float, is_jp: bool, style_mul: float = 1.0, lot_cap_mult: float = 1.0, earnings_days_left=None) -> dict:
+def compute_japanese_lot_sizing(cv: float, slv: float, total_capital: float, risk_tolerance_pct: float, is_jp: bool, style_mul: float = 1.0, lot_cap_mult: float = 1.0, earnings_days_left=None, usdjpy: float = 150.0) -> dict:
+    # TASK 5: 米株（is_jp=False）の場合は円建て総資金をドル円レートでドル換算してからロット算出する
     earnings_mult = 0.5 if (earnings_days_left is not None and 0 <= int(earnings_days_left) <= 3) else 1.0
     eff_cap_mult = float(lot_cap_mult) * earnings_mult
-    rm = float(total_capital) * (float(risk_tolerance_pct) / 100.0) * earnings_mult
+    fx_rate = max(float(usdjpy or 150.0), 50.0)
+    cap_eff = float(total_capital) if is_jp else (float(total_capital) / fx_rate)
+    rm = cap_eff * (float(risk_tolerance_pct) / 100.0) * earnings_mult
     risk_per_share = max(abs(cv - slv), cv * 0.005)
     raw_shares = int((rm / risk_per_share) * style_mul)
-    max_affordable = int((float(total_capital) * eff_cap_mult) // max(cv, 1e-4))
-    if max_affordable < 1: max_affordable = int((float(total_capital) * earnings_mult) // max(cv, 1e-4))
-    if max_affordable < 1: max_affordable = int(float(total_capital) // max(cv, 1e-4))
+    max_affordable = int((cap_eff * eff_cap_mult) // max(cv, 1e-4))
+    if max_affordable < 1: max_affordable = int((cap_eff * earnings_mult) // max(cv, 1e-4))
+    if max_affordable < 1: max_affordable = int(cap_eff // max(cv, 1e-4))
     capped_shares = max(1, min(raw_shares, max_affordable)); is_odd_lot = False
     if is_jp:
         if max_affordable >= 100:
             final_shares = max(100, (capped_shares // 100) * 100) if (capped_shares // 100) * 100 > 0 else 100
-            if final_shares * cv > float(total_capital): final_shares, is_odd_lot = max(1, capped_shares), True
+            if final_shares * cv > cap_eff: final_shares, is_odd_lot = max(1, capped_shares), True
         else: final_shares, is_odd_lot = max(1, capped_shares), True
     else: final_shares = max(1, capped_shares)
-    return {"shares": final_shares, "position_value": final_shares * cv, "risk_amount": rm, "is_odd_lot": is_odd_lot}
+    return {"shares": final_shares, "position_value": final_shares * cv, "risk_amount": rm, "is_odd_lot": is_odd_lot, "usdjpy_used": round(fx_rate, 2)}
 
 def compute_directional_edges(ofi_z: float, rsi: float, prev_trend_weak: bool, hurst: float, upper_wick_pressure: float, lower_wick_support: float, rel_news_title: str = "", rs_alpha: float = 0.0, below_vwap: bool = False, daily_ctx: dict = None, macro_10y: dict = None, cv: float = 0.0) -> tuple:
     bull_edge = ofi_z * 18.0 + (lower_wick_support - upper_wick_pressure) * 0.4 + (hurst - 0.5) * 40.0 * (1.0 if not prev_trend_weak else -0.5)
@@ -6960,7 +7239,8 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
                 tk_u = get_tse_tick_step(limit_up_px, code)
                 tpv = round_to_tse_tick(max(limit_up_px - tk_u, cv + sl_delta_cur * 1.1), code, "floor")
 
-        lot_info = compute_japanese_lot_sizing(cv, slv, total_capital, risk_tolerance_pct, is_jp, spec["lot_mul"], lot_cap_mult=combat_prof["lot_cap_mult"], earnings_days_left=earnings_days_left)
+        usdjpy_now = float((macro or {}).get("usdjpy", {}).get("price") or 150.0)
+        lot_info = compute_japanese_lot_sizing(cv, slv, total_capital, risk_tolerance_pct, is_jp, spec["lot_mul"], lot_cap_mult=combat_prof["lot_cap_mult"], earnings_days_left=earnings_days_left, usdjpy=usdjpy_now)
         tp_pct_disp, sl_pct_disp = round((tpv - cv) / max(cv, 1e-4) * 100, 1), round((slv - cv) / max(cv, 1e-4) * 100, 1)
         tp_sign, sl_sign = ("+" if tp_pct_disp > 0 else ""), ("+" if sl_pct_disp > 0 else "")
 
@@ -7017,15 +7297,55 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
     except Exception as e: record_system_error("analyze_df", e, f"Code: {code}"); return None
 # === PART 4/5 END ===
 # === PART 5/5 START ===
-def _download_5m_pool(codes: list):
-    for p_str in ("60d", "1mo", "15d"):
+def _download_5m_pool(codes: list) -> dict:
+    # TASK 2: 日本株（.T / JST）と米国株（EST/EDT）を完全分離し、別スレッドで並列取得して {code: df} 辞書を返す
+    jp_codes = [str(c) for c in codes if str(c).endswith(".T")]
+    us_codes = [str(c) for c in codes if not str(c).endswith(".T")]
+
+    def _fetch_group(grp_codes: list, tag: str) -> dict:
+        out_g = {}
+        if not grp_codes:
+            return out_g
+        for p_str in ("60d", "1mo", "15d"):
+            try:
+                raw_g = yf.download(
+                    grp_codes,
+                    period=p_str,
+                    interval="5m",
+                    group_by="ticker",
+                    threads=True,
+                    progress=False,
+                    timeout=12.0,
+                )
+                if raw_g is None or raw_g.empty:
+                    continue
+                for c_item in grp_codes:
+                    if c_item in out_g:
+                        continue
+                    sub_df = _extract_ticker_df(raw_g, c_item, len(grp_codes))
+                    if sub_df is not None and not sub_df.empty:
+                        clean_sub = sub_df.dropna(subset=["Close"])
+                        if len(clean_sub) >= 25:
+                            out_g[c_item] = clean_sub.copy()
+                if len(out_g) >= len(grp_codes):
+                    break
+            except Exception as e_g:
+                record_system_error(f"_download_5m_pool:{tag}:{p_str}", e_g)
+        return out_g
+
+    merged_map = {}
+    with ThreadPoolExecutor(max_workers=2) as ex_grp:
+        f_jp = ex_grp.submit(_fetch_group, jp_codes, "JP")
+        f_us = ex_grp.submit(_fetch_group, us_codes, "US")
         try:
-            raw = yf.download(codes, period=p_str, interval="5m", group_by="ticker", threads=True, progress=False, timeout=10.0)
-            if raw is not None and not raw.empty:
-                return raw
-        except Exception as e:
-            record_system_error(f"_download_5m_pool:{p_str}", e)
-    return {}
+            merged_map.update(f_jp.result())
+        except Exception as e_fj:
+            record_system_error("_download_5m_pool:future_JP", e_fj)
+        try:
+            merged_map.update(f_us.result())
+        except Exception as e_fu:
+            record_system_error("_download_5m_pool:future_US", e_fu)
+    return merged_map
 
 def _fetch_all_earnings_parallel(codes: list) -> dict:
     earnings_map = {}
@@ -7109,6 +7429,37 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
         except Exception as e: record_system_error("_collect_raw_market_snapshot:5m", e)
         try: mm_overrides, mm_extra_map = f_mm.result()
         except Exception: mm_overrides, mm_extra_map = {}, {}
+
+    if not isinstance(raw, dict):
+        raw = {}
+
+    # TASK 2-2: バッチ欠損銘柄（特に米国株）で moomoo 5m も無い場合、個別履歴取得で並列レスキュー
+    missing_us_codes = []
+    for c_chk in codes:
+        if str(c_chk).endswith(".T"):
+            continue
+        df_b = _extract_ticker_df(raw, c_chk, len(codes))
+        has_yf_ok = bool(df_b is not None and not df_b.empty and len(df_b.dropna(subset=["Close"])) >= 25)
+        df_mm_c = mm_overrides.get(c_chk)
+        has_mm_ok = bool(df_mm_c is not None and not df_mm_c.empty and len(df_mm_c) >= 25)
+        if not has_yf_ok and not has_mm_ok:
+            missing_us_codes.append(c_chk)
+
+    if missing_us_codes:
+        def _rescue_one_5m(c_res: str):
+            try:
+                hdf = yf.Ticker(c_res).history(period="1mo", interval="5m")
+                if hdf is not None and not hdf.empty and len(hdf.dropna(subset=["Close"])) >= 25:
+                    return c_res, hdf.dropna(subset=["Close"]).copy()
+            except Exception as e_res:
+                record_system_error(f"_collect_raw_market_snapshot:rescue:{c_res}", e_res)
+            return c_res, None
+        with ThreadPoolExecutor(max_workers=min(len(missing_us_codes), 6)) as ex_res:
+            for f_r in as_completed([ex_res.submit(_rescue_one_5m, cr) for cr in missing_us_codes]):
+                ck, rdf = f_r.result()
+                if rdf is not None:
+                    raw[ck] = rdf
+
     return {
         "buzz_map": buzz_map,
         "macro_10y_map": macro_10y_map,
@@ -7283,7 +7634,9 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
     ret_30m_list = []
     for c in codes:
         df_yf_tmp = _extract_ticker_df(raw, c, len(codes))
-        df_tmp = merge_5m_with_moomoo(df_yf_tmp, mm_overrides.get(c), c)
+        mm_ex_tmp = mm_extra_map.get(c) or {}
+        snap_px_tmp = float((mm_ex_tmp.get("snapshot") or {}).get("last_price") or 0.0)
+        df_tmp = merge_5m_with_moomoo(df_yf_tmp, mm_overrides.get(c), c, snap_last_price=snap_px_tmp)
         if df_tmp is not None and not df_tmp.empty:
             c_arr = df_tmp["Close"].dropna().values.astype(float)
             if len(c_arr) >= 7 and c_arr[-7] > 0:
@@ -7296,8 +7649,10 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
     evaluated_all = []
     def _w(c, n, g, t):
         df_yf_w = _extract_ticker_df(raw, c, len(codes))
-        df = merge_5m_with_moomoo(df_yf_w, mm_overrides.get(c), c)
-        r = analyze_df(df, c, n, t, g, macro, buzz_map, style, core_vol=core_vol, core_inst=core_inst, core_mom=core_mom, total_capital=1000000, risk_tolerance_pct=2.0, shared_ledger=shared_ledger, save_db=False, macro_10y_map=macro_10y_map, daily_2y_map=daily_2y_map, bench_30m_ret=market_median_30m_ret, earnings_days_left=earnings_map.get(c), news_by_code=news_by_code, moomoo_extra=mm_extra_map.get(c))
+        mm_ex_w = mm_extra_map.get(c) or {}
+        snap_px_w = float((mm_ex_w.get("snapshot") or {}).get("last_price") or 0.0)
+        df = merge_5m_with_moomoo(df_yf_w, mm_overrides.get(c), c, snap_last_price=snap_px_w)
+        r = analyze_df(df, c, n, t, g, macro, buzz_map, style, core_vol=core_vol, core_inst=core_inst, core_mom=core_mom, total_capital=1000000, risk_tolerance_pct=2.0, shared_ledger=shared_ledger, save_db=False, macro_10y_map=macro_10y_map, daily_2y_map=daily_2y_map, bench_30m_ret=market_median_30m_ret, earnings_days_left=earnings_map.get(c), news_by_code=news_by_code, moomoo_extra=mm_ex_w)
         if r:
             r["is_new_challenger"] = (c in challenger_codes_set)
             r["origin_source"] = challenger_origin_map.get(c, "")
@@ -7345,9 +7700,19 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
     else:
         evaluated_all.sort(key=lambda x: (_is_combat_eligible(x), x["expect_pct"] * 0.74 + x["surge_attention_score"] * 0.18 + x.get("daily_2y", {}).get("daily_trend_score", 50) * 0.08), reverse=True)
 
+    # TASK 1-2: サバイバル選抜に市場別最低保証枠（米国株最低8銘柄 / 日本株最低16銘柄）を実装
     survivors, survivor_codes = [], set()
+    us_evals = [x for x in evaluated_all if not str(x["full_code"]).endswith(".T")]
+    jp_evals = [x for x in evaluated_all if str(x["full_code"]).endswith(".T")]
+    for item in us_evals[:8]:
+        if item["full_code"] not in survivor_codes:
+            survivors.append(item); survivor_codes.add(item["full_code"])
+    for item in jp_evals[:16]:
+        if item["full_code"] not in survivor_codes:
+            survivors.append(item); survivor_codes.add(item["full_code"])
     for g in DYNAMIC_GENRES:
         for item in [x for x in evaluated_all if x["genre"] == g and float(x.get("expect_pct", 0.0)) >= 60.0][:2]:
+            if len(survivors) >= 32: break
             if item["full_code"] not in survivor_codes: survivors.append(item); survivor_codes.add(item["full_code"])
     for item in evaluated_all:
         if len(survivors) >= 32: break
@@ -7355,8 +7720,19 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
 
     if len(survivors) >= 15:
         prev_codes_set = {it[0] for it in base_roster}
-        promoted, purged = [x for x in survivors if x["full_code"] not in prev_codes_set], [it for it in base_roster if it[0] not in survivor_codes]
-        db_set("active_market_roster", [[x["full_code"], x["name"], x["genre"], x["theme"]] for x in survivors])
+        new_roster_rows = [[x["full_code"], x["name"], x["genre"], x["theme"]] for x in survivors]
+        # 保護ガード: 評価成功した米株が3銘柄未満の異常時は、既存ロスターの米株を上書き追放しない
+        if len(us_evals) < 3:
+            existing_us_rows = [it for it in base_roster if len(it) >= 4 and not str(it[0]).endswith(".T")]
+            nr_codes = {r_it[0] for r_it in new_roster_rows}
+            for e_us in existing_us_rows:
+                if e_us[0] not in nr_codes:
+                    new_roster_rows.append(e_us)
+                    nr_codes.add(e_us[0])
+        new_roster_codes_set = {r_it[0] for r_it in new_roster_rows}
+        promoted = [x for x in survivors if x["full_code"] not in prev_codes_set]
+        purged = [it for it in base_roster if it[0] not in new_roster_codes_set]
+        db_set("active_market_roster", new_roster_rows)
         if promoted or purged:
             now_s = now_jst().strftime("%Y-%m-%d %H:%M"); s_logs = db_get("market_survival_logs", [], deepcopy_result=True)
             if not isinstance(s_logs, list): s_logs = []
@@ -7374,7 +7750,7 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
     for g in gmap: gmap[g] = sorted(gmap[g], key=lambda x: (_is_combat_eligible(x), x["expect_pct"]), reverse=True)
     return gmap, sorted(survivors, key=lambda x: (_is_combat_eligible(x), x["expect_pct"]), reverse=True)
 
-def _scale_stock_item_for_user(item: dict, style: str, total_cap: float, risk_pct: float) -> dict:
+def _scale_stock_item_for_user(item: dict, style: str, total_cap: float, risk_pct: float, usdjpy: float = 150.0) -> dict:
     r = dict(item)
     code = str(r.get("full_code", ""))
     is_jp = ".T" in code
@@ -7382,14 +7758,14 @@ def _scale_stock_item_for_user(item: dict, style: str, total_cap: float, risk_pc
     slv = float(r.get("raw_sl", cv * 0.99))
     spec = get_style_spec(style)
     combat_prof = get_ticker_combat_profile(code, r.get("genre", ""), rvol=float(r.get("rvol", 1.0)), yz_vol=float(r.get("yz_vol", 0.3)))
-    new_lot = compute_japanese_lot_sizing(cv, slv, total_cap, risk_pct, is_jp, spec["lot_mul"], lot_cap_mult=combat_prof["lot_cap_mult"], earnings_days_left=r.get("earnings_days_left"))
+    new_lot = compute_japanese_lot_sizing(cv, slv, total_cap, risk_pct, is_jp, spec["lot_mul"], lot_cap_mult=combat_prof["lot_cap_mult"], earnings_days_left=r.get("earnings_days_left"), usdjpy=usdjpy)
     r["lot_info"] = new_lot
 
     old_strat = r.get("strat")
     if isinstance(old_strat, dict):
         old_sh = int(old_strat.get("adj_shares", 100))
         new_sh = int(new_lot.get("shares", 100))
-        if old_sh != new_sh or float(total_cap) != 1000000.0 or float(risk_pct) != 2.0:
+        if old_sh != new_sh or float(total_cap) != 1000000.0 or float(risk_pct) != 2.0 or (not is_jp):
             tp_sign = "+" if float(r.get("tp_pct", 0.0)) > 0 else ""
             sl_sign = "+" if float(r.get("sl_pct", 0.0)) > 0 else ""
             r["strat"] = select_dynamic_strategy(
@@ -7432,6 +7808,7 @@ def _scale_stock_item_for_user(item: dict, style: str, total_cap: float, risk_pc
 
 def fetch_pool_batch(macro, style, core_vol=True, core_inst=True, core_mom=True, total_cap=1000000, risk_pct=2.0, snap_ver: int = 0, news_sig: str = "init"):
     macro_sig = tuple(sorted((k, round(float(v.get("price", 0.0)), 4), round(float(v.get("diff", 0.0)), 2), str(v.get("label", ""))) for k, v in (macro or {}).items()))
+    usdjpy_now = float((macro or {}).get("usdjpy", {}).get("price") or 150.0)
     core_gmap, core_all = _fetch_pool_batch_core(macro_sig, style, bool(core_vol), bool(core_inst), bool(core_mom), snap_ver=int(snap_ver))
     intel_hub = load_shared_ticker_intel()
     news_by_code = _build_news_by_code_map(get_cached_impact_news())
@@ -7443,7 +7820,7 @@ def fetch_pool_batch(macro, style, core_vol=True, core_inst=True, core_mom=True,
     scaled_map = {}
     scaled_all = []
     for item in overlaid_all:
-        sc_item = _merge_dd_intel_into_lab_item(_scale_stock_item_for_user(item, style, float(total_cap), float(risk_pct)), intel_map_override=intel_hub)
+        sc_item = _merge_dd_intel_into_lab_item(_scale_stock_item_for_user(item, style, float(total_cap), float(risk_pct), usdjpy=usdjpy_now), intel_map_override=intel_hub)
         scaled_map[sc_item["full_code"]] = sc_item
         scaled_all.append(sc_item)
         if need_persist_sync:
@@ -7489,14 +7866,14 @@ def fetch_one_with_df(code, macro, style, core_vol=True, core_inst=True, core_mo
                     break
             df_mm = fetch_moomoo_quote_klines(code, interval="5m", count=370)
             has_k = bool(df_mm is not None and not df_mm.empty)
-            return merge_5m_with_moomoo(df_yf_base, df_mm, code), has_k
+            return df_yf_base, df_mm, has_k
 
         def _t_mm_ex():
             cap_m = fetch_moomoo_capital_distribution(code)
             snap_m = fetch_moomoo_snapshot(code)
             return {"cap_dist": cap_m, "snapshot": snap_m}
 
-        local_buzz, macro_10y_map, daily_2y_map, e_days, hist_df, has_mm_k, mm_ex = {}, {}, {}, None, None, False, {}
+        local_buzz, macro_10y_map, daily_2y_map, e_days, df_yf_raw, df_mm_raw, has_mm_k, mm_ex = {}, {}, {}, None, None, None, False, {}
         with ThreadPoolExecutor(max_workers=6) as ex_one:
             f_n = ex_one.submit(_t_news)
             f_10 = ex_one.submit(fetch_10y_macro_metrics, (code,))
@@ -7512,13 +7889,15 @@ def fetch_one_with_df(code, macro, style, core_vol=True, core_inst=True, core_mo
             except Exception: daily_2y_map = {}
             try: e_days = f_e.result()
             except Exception: e_days = None
-            try: hist_df, has_mm_k = f_5.result()
-            except Exception: hist_df, has_mm_k = None, False
+            try: df_yf_raw, df_mm_raw, has_mm_k = f_5.result()
+            except Exception: df_yf_raw, df_mm_raw, has_mm_k = None, None, False
             try: mm_ex = f_mx.result()
             except Exception: mm_ex = {}
 
         if isinstance(mm_ex, dict):
             mm_ex["kline_active"] = has_mm_k
+        snap_px_one = float(((mm_ex or {}).get("snapshot") or {}).get("last_price") or 0.0)
+        hist_df = merge_5m_with_moomoo(df_yf_raw, df_mm_raw, code, snap_last_price=snap_px_one)
 
         norm_df = normalize_ohlcv_df(hist_df, min_rows=25)
         news_by_code = _build_news_by_code_map(get_bg_news_snapshot(force_sync_if_empty=False).get("items", []))
@@ -7990,6 +8369,23 @@ else:
         g_res, all_res = new_gmap, new_all
         st.session_state[_cache_pool_key] = (g_res, all_res)
 
+# TASK 4-1: トップリボンへ市場プール内訳（JP/US）と moomoo RT 反映銘柄数を表示
+_pool_jp_cnt = sum(1 for x in all_res if str(x.get("full_code", "")).endswith(".T"))
+_pool_us_cnt = sum(1 for x in all_res if not str(x.get("full_code", "")).endswith(".T"))
+_pool_mm_cnt = sum(1 for x in all_res if bool(x.get("moomoo_active", False)))
+_mm_status_chip = (
+    f'<span class="lab-ribbon-chip" style="border-color:rgba(16,185,129,0.45);color:#6ee7b7;font-weight:800;">🐂 moomoo RT反映: {_pool_mm_cnt}銘柄</span>'
+    if _pool_mm_cnt > 0
+    else '<span class="lab-ribbon-chip" style="border-color:rgba(239,68,68,0.45);color:#fca5a5;font-weight:800;">🔴 moomoo未反映（管理画面で診断確認）</span>'
+)
+st.markdown(
+    f'<div class="lab-thin-ribbon">'
+    f'<span class="lab-ribbon-chip" style="border-color:rgba(56,189,248,0.4);color:#e0f2fe;font-weight:800;">🌐 プール: 🇯🇵 {_pool_jp_cnt}銘柄 / 🇺🇸 {_pool_us_cnt}銘柄</span>'
+    f'{_mm_status_chip}'
+    f'</div>',
+    unsafe_allow_html=True,
+)
+
 if st.session_state.get("last_synced_style") != investment_style:
     st.session_state["last_synced_style"] = investment_style
     res_by_fc = {it["full_code"]: it for it in all_res}
@@ -8023,12 +8419,14 @@ if focused_item:
         snap_f = bg_mkt_main.get("snapshot")
     if isinstance(snap_f, dict):
         mm_ov_f = snap_f.get("mm_5m_overrides") or {}
+        mm_ex_f = (snap_f.get("mm_extra_map") or {}).get(foc_fc) or {}
+        snap_px_f = float((mm_ex_f.get("snapshot") or {}).get("last_price") or 0.0)
         df_yf_f = None
         if isinstance(snap_f.get("raw_5m"), (pd.DataFrame, dict)):
             raw_5m_snap = snap_f["raw_5m"]
             tot_codes_snap = int(snap_f.get("total_codes") or (len(snap_f.get("universe") or ()) or 50))
             df_yf_f = _extract_ticker_df(raw_5m_snap, foc_fc, tot_codes_snap)
-        merged_f = merge_5m_with_moomoo(df_yf_f, mm_ov_f.get(foc_fc), foc_fc)
+        merged_f = merge_5m_with_moomoo(df_yf_f, mm_ov_f.get(foc_fc), foc_fc, snap_last_price=snap_px_f)
         if merged_f is not None and not merged_f.empty:
             foc_df = normalize_ohlcv_df(merged_f, min_rows=25)
     if foc_df is None:
@@ -8072,7 +8470,7 @@ if isinstance(surv_logs_top, list) and surv_logs_top:
             st.markdown(
                 f'<div style="background:rgba(56,189,248,0.14);border:1px solid rgba(56,189,248,0.38);border-radius:6px;padding:6px 10px;margin-bottom:6px;font-size:11px;color:#e0f2fe;font-family:\'JetBrains Mono\',monospace;">'
                 f'📡 <b>直近全市場スキャン実測 ({html.escape(str(disc_audit_top.get("time","-")))}):</b> '
-                f'moomooスクリーナー <b style="color:#fde047;">{int(disc_audit_top.get("mm_screener_cnt",0))}件</b> / '
+                f'moomoo <b style="color:#fde047;">{int(disc_audit_top.get("mm_screener_cnt",0))}件</b> / '
                 f'東証ランキング <b style="color:#6ee7b7;">{int(disc_audit_top.get("jp_rank_cnt",0))}件</b> / '
                 f'米国スクリーナー <b style="color:#7dd3fc;">{int(disc_audit_top.get("us_screener_cnt",0))}件</b> / '
                 f'日米ニュース <b style="color:#fde047;">{int(disc_audit_top.get("rss_cnt",0))}件</b> / '
