@@ -4,7 +4,7 @@ import streamlit.components.v1 as components
 import yfinance as yf
 import pandas as pd
 import numpy as np
-import math, os, re, ssl, html, json, time, copy, base64, hashlib, secrets, threading, sqlite3, datetime, email.utils, urllib.request, urllib.parse
+import math, os, re, ssl, html, json, time, copy, base64, hashlib, secrets, threading, sqlite3, datetime, email.utils, urllib.request, urllib.parse, urllib.error
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
@@ -2747,6 +2747,18 @@ CATALYST_NEG_JP = ["下方修正", "無配", "増資", "希薄化", "ストッ�
 CATALYST_POS_EN = ["GUIDANCE RAISE", "RAISES GUIDANCE", "FDA", "APPROVAL", "BUYBACK", "CONTRACT", "SHORT SQUEEZE", "PRICE TARGET RAISED", "BEAT"]
 CATALYST_NEG_EN = ["OFFERING", "DILUTION", "GUIDANCE CUT", "SEC PROBE"]
 
+_DD_MM_DIAG_LOCK = threading.RLock()
+_DD_MOOMOO_DIAG = {}
+
+
+def _dd_record_mm_diag(key: str, ok: bool, detail: str):
+    with _DD_MM_DIAG_LOCK:
+        _DD_MOOMOO_DIAG[str(key)] = {
+            "ok": bool(ok),
+            "detail": str(detail or "")[:180],
+            "time": _get_market_now(True).strftime("%H:%M:%S"),
+        }
+
 
 def _dd_decrypt_generic(c: str) -> str:
     if not c or not (c.startswith("enc:") or c.startswith("xor:")):
@@ -2829,14 +2841,30 @@ def _dd_moomoo_get(path: str, query_str: str = "", timeout: float = 4.0) -> dict
     cfg = _dd_load_moomoo_cfg()
     ak, pk = cfg.get("app_key", ""), cfg.get("private_key", "")
     if not ak or not pk:
+        _dd_record_mm_diag(path, False, "APIキー未設定")
         return {}
     try:
         hdrs = _dd_build_moomoo_headers(ak, pk, "GET", path, query_str=query_str)
         full_url = f"{cfg['base_url']}{path}?{query_str}" if query_str else f"{cfg['base_url']}{path}"
         req = urllib.request.Request(full_url, headers=hdrs, method="GET")
         with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8", errors="ignore"))
-    except Exception:
+            data = json.loads(r.read().decode("utf-8", errors="ignore"))
+        if isinstance(data, dict):
+            ret_t = data.get("retType")
+            c_val = data.get("code")
+            if (ret_t is not None and ret_t != 0) or (c_val not in (0, "0", 200, None)):
+                _dd_record_mm_diag(path, False, f"APIエラー応答: {str(data)[:150]}")
+        return data
+    except urllib.error.HTTPError as he:
+        eb = ""
+        try:
+            eb = he.read().decode("utf-8", errors="ignore")[:150]
+        except Exception:
+            pass
+        _dd_record_mm_diag(path, False, f"HTTP {he.code}: {eb or he.reason}")
+        return {}
+    except Exception as e:
+        _dd_record_mm_diag(path, False, f"{type(e).__name__}: {str(e)[:150]}")
         return {}
 
 
@@ -2844,6 +2872,7 @@ def _dd_moomoo_post(path: str, payload: dict, timeout: float = 4.0) -> dict:
     cfg = _dd_load_moomoo_cfg()
     ak, pk = cfg.get("app_key", ""), cfg.get("private_key", "")
     if not ak or not pk:
+        _dd_record_mm_diag(path, False, "APIキー未設定")
         return {}
     try:
         body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -2851,17 +2880,64 @@ def _dd_moomoo_post(path: str, payload: dict, timeout: float = 4.0) -> dict:
         hdrs["Content-Type"] = "application/json"
         req = urllib.request.Request(f"{cfg['base_url']}{path}", data=body_bytes, headers=hdrs, method="POST")
         with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8", errors="ignore"))
-    except Exception:
+            data = json.loads(r.read().decode("utf-8", errors="ignore"))
+        if isinstance(data, dict):
+            ret_t = data.get("retType")
+            c_val = data.get("code")
+            if (ret_t is not None and ret_t != 0) or (c_val not in (0, "0", 200, None)):
+                _dd_record_mm_diag(path, False, f"APIエラー応答: {str(data)[:150]}")
+        return data
+    except urllib.error.HTTPError as he:
+        eb = ""
+        try:
+            eb = he.read().decode("utf-8", errors="ignore")[:150]
+        except Exception:
+            pass
+        _dd_record_mm_diag(path, False, f"HTTP {he.code}: {eb or he.reason}")
         return {}
+    except Exception as e:
+        _dd_record_mm_diag(path, False, f"{type(e).__name__}: {str(e)[:150]}")
+        return {}
+
+
+def _dd_parse_moomoo_ts(ts_raw, is_jp: bool):
+    if ts_raw is None or ts_raw == "":
+        return None
+    tz_t = ZoneInfo("Asia/Tokyo" if is_jp else "America/New_York") if ZoneInfo is not None else datetime.timezone(datetime.timedelta(hours=9 if is_jp else -5))
+    dt_obj = None
+    if isinstance(ts_raw, (int, float)):
+        nv = float(ts_raw)
+        if nv <= 0:
+            return None
+        unit_s = "ms" if nv > 1e12 else "s"
+        dt_obj = pd.to_datetime(int(nv), unit=unit_s, utc=True, errors="coerce")
+    else:
+        s_val = str(ts_raw).strip()
+        if not s_val:
+            return None
+        if re.fullmatch(r"\d+(\.\d+)?", s_val):
+            nv = float(s_val)
+            if nv <= 0:
+                return None
+            unit_s = "ms" if nv > 1e12 else "s"
+            dt_obj = pd.to_datetime(int(nv), unit=unit_s, utc=True, errors="coerce")
+        else:
+            dt_obj = pd.to_datetime(s_val, errors="coerce")
+    if dt_obj is None or pd.isna(dt_obj):
+        return None
+    if getattr(dt_obj, "tzinfo", None) is None:
+        return dt_obj.tz_localize(tz_t)
+    return dt_obj.tz_convert(tz_t)
 
 
 def _dd_fetch_moomoo_klines(code: str, interval: str = "5m", count: int = 370) -> pd.DataFrame:
     cfg = _dd_load_moomoo_cfg()
     if not cfg.get("app_key") or not cfg.get("private_key"):
+        _dd_record_mm_diag(f"kline_{interval}", False, "APIキー未設定")
         return pd.DataFrame()
     is_jp = code.endswith(".T")
     if is_jp and not cfg.get("jp_realtime_enabled", False):
+        _dd_record_mm_diag(f"kline_{interval}", False, "日本株RT設定OFFのためスキップ")
         return pd.DataFrame()
     sym = f"JP.{code.replace('.T', '')}" if is_jp else f"US.{code}"
     ktype = 1 if interval == "1m" else (2 if interval == "1d" else 6)
@@ -2871,21 +2947,18 @@ def _dd_fetch_moomoo_klines(code: str, interval: str = "5m", count: int = 370) -
     d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
     klist = d_obj.get("kline_list") or data.get("kline_list") or []
     if not isinstance(klist, list) or len(klist) < 5:
+        _dd_record_mm_diag(f"kline_{interval}", False, f"データ不足 ({sym}: {len(klist) if isinstance(klist, list) else 0}本)")
         return pd.DataFrame()
     vol_prec = int(d_obj.get("volume_precision") or 0)
     vol_div = float(10 ** vol_prec) if vol_prec > 0 else 1.0
     rows, idx_list = [], []
-    tz_t = ZoneInfo("Asia/Tokyo" if is_jp else "America/New_York") if ZoneInfo is not None else datetime.timezone(datetime.timedelta(hours=9 if is_jp else -5))
     for item in klist:
         if not isinstance(item, dict):
             continue
-        ts_ms = item.get("time_key") or item.get("timestamp")
-        if not ts_ms:
-            continue
-        dt_obj = pd.to_datetime(int(ts_ms), unit="ms", utc=True, errors="coerce")
+        ts_raw = item.get("time_key") if item.get("time_key") is not None else item.get("timestamp")
+        dt_obj = _dd_parse_moomoo_ts(ts_raw, is_jp)
         if dt_obj is None or pd.isna(dt_obj):
             continue
-        dt_obj = dt_obj.tz_convert(tz_t)
         c_v = float(item.get("close") or 0.0)
         if c_v <= 0:
             continue
@@ -2896,44 +2969,72 @@ def _dd_fetch_moomoo_klines(code: str, interval: str = "5m", count: int = 370) -
         idx_list.append(dt_obj)
         rows.append({"Open": o_v, "High": h_v, "Low": l_v, "Close": c_v, "Volume": v_v})
     if len(rows) < 5:
+        _dd_record_mm_diag(f"kline_{interval}", False, f"有効足不足 ({sym}: {len(rows)}本)")
         return pd.DataFrame()
     df_mm = pd.DataFrame(rows, index=pd.DatetimeIndex(idx_list))
-    return df_mm[~df_mm.index.duplicated(keep="last")].sort_index()
+    df_mm = df_mm[~df_mm.index.duplicated(keep="last")].sort_index()
+    _dd_record_mm_diag(f"kline_{interval}", True, f"{len(df_mm)}本取得 ({sym})")
+    return df_mm
 
 
-def _dd_fetch_moomoo_news_items(keyword: str, max_items: int = 8) -> list:
-    cfg = _dd_load_moomoo_cfg()
-    if not cfg.get("app_key") or not cfg.get("private_key") or not keyword:
-        return []
-    q_str = f"keyword={urllib.parse.quote(str(keyword))}&limit={int(max_items)}"
+def _dd_parse_moomoo_news_pub(pub_s) -> tuple:
+    if pub_s is None or pub_s == "":
+        return "", ""
+    try:
+        dp = None
+        if isinstance(pub_s, (int, float)):
+            nv = float(pub_s)
+            if nv > 1e9:
+                unit_s = "ms" if nv > 1e12 else "s"
+                dp = pd.to_datetime(int(nv), unit=unit_s, utc=True, errors="coerce")
+        else:
+            s_val = str(pub_s).strip()
+            if re.fullmatch(r"\d+(\.\d+)?", s_val):
+                nv = float(s_val)
+                if nv > 1e9:
+                    unit_s = "ms" if nv > 1e12 else "s"
+                    dp = pd.to_datetime(int(nv), unit=unit_s, utc=True, errors="coerce")
+            else:
+                dp = pd.to_datetime(s_val, errors="coerce")
+        if dp is not None and not pd.isna(dp):
+            dp_utc = dp.tz_localize(datetime.timezone.utc) if getattr(dp, "tzinfo", None) is None else dp.tz_convert(datetime.timezone.utc)
+            return email.utils.format_datetime(dp_utc.to_pydatetime()), dp_utc.strftime("%m/%d %H:%M")
+    except Exception:
+        pass
+    return "", str(pub_s)[:16]
+
+
+def _dd_query_moomoo_news_once(kw_str: str, max_items: int) -> list:
+    q_str = f"keyword={urllib.parse.quote(str(kw_str))}&limit={int(max_items)}"
     data = _dd_moomoo_get("/api/v1.0/news/search", query_str=q_str, timeout=3.8)
     d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
     raw_l = d_obj.get("list") or d_obj.get("items") or d_obj.get("news_list") or data.get("list") or []
     if not isinstance(raw_l, list):
         return []
     out = []
+    now_utc_fallback = datetime.datetime.now(datetime.timezone.utc)
     for it in raw_l[:int(max_items)]:
         if not isinstance(it, dict):
             continue
         title = str(it.get("title") or it.get("headline") or "").strip()
         if not title:
             continue
-        pub_s = it.get("pub_time") or it.get("pubTime") or it.get("timestamp") or it.get("time") or ""
-        pub_raw, pub_disp = "", ""
-        if isinstance(pub_s, (int, float)) and pub_s > 1e9:
-            unit_s = "ms" if pub_s > 1e12 else "s"
-            dp = pd.to_datetime(int(pub_s), unit=unit_s, utc=True, errors="coerce")
-            if dp is not None and not pd.isna(dp):
-                pub_raw = email.utils.format_datetime(dp.to_pydatetime())
-                pub_disp = dp.strftime("%m/%d %H:%M")
-        elif pub_s:
-            dp = pd.to_datetime(str(pub_s), errors="coerce")
-            if dp is not None and not pd.isna(dp):
-                dp_utc = dp.tz_localize(datetime.timezone.utc) if dp.tzinfo is None else dp.tz_convert(datetime.timezone.utc)
-                pub_raw = email.utils.format_datetime(dp_utc.to_pydatetime())
-                pub_disp = dp_utc.strftime("%m/%d %H:%M")
-            else:
-                pub_disp = str(pub_s)[:16]
+        pub_s = (
+            it.get("pub_time")
+            if it.get("pub_time") is not None
+            else (
+                it.get("pubTime")
+                if it.get("pubTime") is not None
+                else (
+                    it.get("timestamp")
+                    if it.get("timestamp") is not None
+                    else (it.get("time") if it.get("time") is not None else it.get("created_at"))
+                )
+            )
+        )
+        pub_raw, pub_disp = _dd_parse_moomoo_news_pub(pub_s)
+        if not pub_raw:
+            pub_raw = email.utils.format_datetime(now_utc_fallback)
         out.append({
             "title": title,
             "link": str(it.get("url") or it.get("link") or "https://www.moomoo.com/").strip(),
@@ -2943,6 +3044,28 @@ def _dd_fetch_moomoo_news_items(keyword: str, max_items: int = 8) -> list:
             "lang": "EN" if re.search(r"[A-Za-z]{4,}", title) else "JP",
         })
     return out
+
+
+def _dd_fetch_moomoo_news_items(short_code: str, fallback_kw: str = "", max_items: int = 8) -> list:
+    cfg = _dd_load_moomoo_cfg()
+    if not cfg.get("app_key") or not cfg.get("private_key"):
+        _dd_record_mm_diag("news", False, "APIキー未設定")
+        return []
+    kw1 = str(short_code or "").strip()
+    kw2 = str(fallback_kw or "").strip()
+    if not kw1 and not kw2:
+        return []
+    try:
+        used_kw = kw1 or kw2
+        out = _dd_query_moomoo_news_once(used_kw, max_items)
+        if not out and kw1 and kw2 and kw2 != kw1:
+            used_kw = kw2
+            out = _dd_query_moomoo_news_once(used_kw, max_items)
+        _dd_record_mm_diag("news", True, f"{len(out)}件取得 (kw={used_kw[:24]})")
+        return out
+    except Exception as e:
+        _dd_record_mm_diag("news", False, f"{type(e).__name__} (kw={kw1[:18]}): {str(e)[:120]}")
+        return []
 
 
 def _dd_enrich_static_from_moomoo(code: str, info: dict, earnings_hist: list, next_earnings_days):
@@ -2961,16 +3084,32 @@ def _dd_enrich_static_from_moomoo(code: str, info: dict, earnings_hist: list, ne
             s_list = d_obj.get("snapshot_list") or d_obj.get("list") or snap.get("snapshot_list") or []
             if isinstance(s_list, list) and s_list and isinstance(s_list[0], dict):
                 s0 = s_list[0]
-                pe_v = s0.get("pe_ratio") if s0.get("pe_ratio") is not None else s0.get("pe_ttm")
-                if info_cp.get("trailingPE") is None and pe_v is not None and float(pe_v) > 0:
-                    info_cp["trailingPE"] = float(pe_v)
-                pb_v = s0.get("pb_ratio") if s0.get("pb_ratio") is not None else s0.get("pb")
-                if info_cp.get("priceToBook") is None and pb_v is not None and float(pb_v) > 0:
-                    info_cp["priceToBook"] = float(pb_v)
-                roe_v = s0.get("roe")
-                if info_cp.get("returnOnEquity") is None and roe_v is not None:
-                    rv = float(roe_v)
-                    info_cp["returnOnEquity"] = rv / 100.0 if abs(rv) > 1.5 else rv
+                if info_cp.get("trailingPE") is None:
+                    pe_v = s0.get("pe_ratio") if s0.get("pe_ratio") is not None else s0.get("pe_ttm")
+                    if pe_v is not None and str(pe_v).strip() != "":
+                        try:
+                            pe_f = float(pe_v)
+                            if pe_f > 0:
+                                info_cp["trailingPE"] = pe_f
+                        except Exception:
+                            pass
+                if info_cp.get("priceToBook") is None:
+                    pb_v = s0.get("pb_ratio") if s0.get("pb_ratio") is not None else s0.get("pb")
+                    if pb_v is not None and str(pb_v).strip() != "":
+                        try:
+                            pb_f = float(pb_v)
+                            if pb_f > 0:
+                                info_cp["priceToBook"] = pb_f
+                        except Exception:
+                            pass
+                if info_cp.get("returnOnEquity") is None:
+                    roe_v = s0.get("roe")
+                    if roe_v is not None and str(roe_v).strip() != "":
+                        try:
+                            rv = float(roe_v)
+                            info_cp["returnOnEquity"] = rv / 100.0 if abs(rv) > 1.5 else rv
+                        except Exception:
+                            pass
     except Exception:
         pass
     try:
@@ -3177,9 +3316,9 @@ def _load_stock_static(code: str) -> dict:
                     if (pd.notna(row.get("EPS Estimate")) or pd.notna(row.get("Reported EPS"))) and len(eh) < 6:
                         eh.append({
                             "date": idx_dt.strftime("%Y-%m-%d") if hasattr(idx_dt, "strftime") else str(idx_dt)[:10],
-                            "est": float(row["EPS Estimate"]) if pd.notna(row.get("EPS Estimate")) else None,
-                            "rep": float(row["Reported EPS"]) if pd.notna(row.get("Reported EPS")) else None,
-                            "surp": float(row["Surprise(%)"]) if pd.notna(row.get("Surprise(%)")) else None,
+                            "est": float(row["EPS Estimate"]) if pd.notna(row["EPS Estimate"]) else None,
+                            "rep": float(row["Reported EPS"]) if pd.notna(row["Reported EPS"]) else None,
+                            "surp": float(row["Surprise(%)"]) if pd.notna(row["Surprise(%)"]) else None,
                         })
                 if future_days:
                     ned = min(future_days)
@@ -3235,16 +3374,38 @@ def _load_stock_static(code: str) -> dict:
 
 @st.cache_data(ttl=13)
 def _load_stock_intraday(code: str) -> pd.DataFrame:
-    df_mm = _dd_fetch_moomoo_klines(code, interval="5m", count=370)
-    if df_mm is not None and len(df_mm) >= 25:
-        return df_mm.dropna(subset=["Close"]).copy()
+    is_jp = str(code or "").strip().upper().endswith(".T")
+    df_yf = pd.DataFrame()
     try:
-        df = yf.Ticker(code).history(period="60d", interval="5m", auto_adjust=True)
-        if df is not None and not df.empty:
-            return df.dropna(subset=["Close"]).copy()
+        raw_yf = yf.Ticker(code).history(period="60d", interval="5m", auto_adjust=True)
+        if raw_yf is not None and not raw_yf.empty:
+            df_yf = raw_yf.dropna(subset=["Close"]).copy()
     except Exception:
-        pass
-    return pd.DataFrame()
+        df_yf = pd.DataFrame()
+
+    df_mm = _dd_fetch_moomoo_klines(code, interval="5m", count=370)
+    if df_mm is not None and not df_mm.empty:
+        df_mm = df_mm.dropna(subset=["Close"]).copy()
+
+    if df_yf.empty:
+        return df_mm if (df_mm is not None and not df_mm.empty) else pd.DataFrame()
+    if df_mm is None or df_mm.empty:
+        return df_yf
+
+    req_cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df_yf.columns and c in df_mm.columns]
+    if len(req_cols) < 5:
+        return df_yf
+
+    df_yf_norm = df_yf[req_cols].copy()
+    df_yf_norm.index = _convert_5m_index_to_market_tz(df_yf_norm, is_jp)
+    df_yf_norm = df_yf_norm[~df_yf_norm.index.duplicated(keep="last")].sort_index()
+
+    df_mm_norm = df_mm[req_cols].copy()
+    df_mm_norm.index = _convert_5m_index_to_market_tz(df_mm_norm, is_jp)
+    df_mm_norm = df_mm_norm[~df_mm_norm.index.duplicated(keep="last")].sort_index()
+
+    merged = pd.concat([df_yf_norm, df_mm_norm])
+    return merged[~merged.index.duplicated(keep="last")].sort_index()
 
 
 @st.cache_data(ttl=13)
@@ -3378,7 +3539,7 @@ def _fetch_global_intel(corp_name: str, short_code: str, full_code: str = "") ->
     with ThreadPoolExecutor(max_workers=4) as ex:
         f1, f2 = ex.submit(_fetch_rss, u_jp, "JP"), ex.submit(_fetch_rss, u_en, "EN")
         f3 = ex.submit(_fetch_kabutan_news_fast, short_code) if is_jp_code else ex.submit(_fetch_yf_news_fast, full_code or short_code)
-        f4 = ex.submit(_dd_fetch_moomoo_news_items, f"{short_code} {core_tok}", 6)
+        f4 = ex.submit(_dd_fetch_moomoo_news_items, short_code, core_tok, 6)
         raw_items = f4.result() + f3.result() + f1.result() + f2.result()
 
     now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -5192,18 +5353,20 @@ def _bucket_memo_price(val: float, is_jp: bool) -> str:
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def _generate_detailed_memo_cached(fc: str, corp_name: str, px_s: str, traj_open: str, traj_close: str, bull_trig: str, bull_tgt: str, bear_trig: str, bear_tgt: str, dip_t: str, peak_t: str, ovh: float, res_s: str, sup_s: str, ml: str, mc: float, mb: float, pos_pct: int, t1: int, gov_cnt: int, whale_sum: str, up: str, lab_note: str, api_key: str, lab_deep_ctx: str = "", trade_style: str = "デイトレード", memo_nonce: int = 0) -> tuple:
+def _generate_detailed_memo_cached(fc: str, corp_name: str, px_s: str, traj_open: str, traj_close: str, bull_trig: str, bull_tgt: str, bear_trig: str, bear_tgt: str, dip_t: str, peak_t: str, ovh: float, res_s: str, sup_s: str, ml: str, mc: float, mb: float, pos_pct: int, t1: int, gov_cnt: int, whale_sum: str, up: str, lab_note: str, api_key: str, lab_deep_ctx: str = "", trade_style: str = "デイトレード", memo_nonce: int = 0, news_headlines_txt: str = "") -> tuple:
     lab_block = f"\n・LAB本体統合データ: {lab_deep_ctx}" if lab_deep_ctx else ""
     lab_extra = f"\n・LAB連携情報: {lab_deep_ctx}" if lab_deep_ctx else ""
+    news_block = f"\n・直近の速報・重要ニュース上位5件:\n{news_headlines_txt}" if news_headlines_txt else "\n・直近の速報・重要ニュース上位5件: （特記ニュースなし）"
     prompt = f"""あなたはヘッジファンドのシニア・エクイティアナリストです。以下の実測データに基づき「超詳細インベストメントメモ」を日本語で作成してください。
 ・銘柄: {corp_name} ({fc}) / 現在値: {px_s} / 取引スタイル: {trade_style} / アナリスト目標乖離: {up}
 ・LAB本体判定: {lab_note}{lab_block}
 ・予測軌道: 想定始値 {traj_open} → 大引け予測 {traj_close}（押し目候補 {dip_t} / ピーク想定 {peak_t}）
 ・分岐トリガー: 強気突破 {bull_trig}→上値メド {bull_tgt} / 急落警戒 {bear_trig}→下値メド {bear_tgt}
 ・需給構造: 上値しこり玉 {ovh}% / 過去出来高壁（しこり帯） {res_s} / 過去出来高支持帯 {sup_s} / 大口異変: {whale_sum}
-・マクロ連動: {ml} (相関 {mc}, β={mb}) / 高信頼ニュース強気度 {pos_pct}% (一次報道{t1}件) / ガバナンスリスク検知 {gov_cnt}件
+・マクロ連動: {ml} (相関 {mc}, β={mb}) / 高信頼ニュース強気度 {pos_pct}% (一次報道{t1}件) / ガバナンスリスク検知 {gov_cnt}件{news_block}
 
-最初に必ず「{trade_style}」に最適化した3行プレイブックを出力し、続けて3セクション構成で具体価格・時間帯・撤退基準まで踏み込んで出力してください：
+最初に必ず「{trade_style}」に最適化した3行プレイブックを出力し、続けて3セクション構成で具体価格・時間帯・撤退基準まで踏み込んで出力してください。
+特に直近の速報材料が需給や業績予想にどう影響するか（一過性か構造変化か）を具体的に深掘りし、全セクション（If-Then / Bull / Bear / Next Catalyst）を途中で途切れさせず最後まで完結させて出力してください：
 🎯 If-Then 執行プレイブック（{trade_style}）
 ・【攻め】IF (具体的価格・VWAP・RVOL条件) → THEN (エントリー＆利確メド)
 ・【守り】IF (撤退ライン・時間切れ条件) → THEN (即損切り・見送り基準)
@@ -5216,11 +5379,20 @@ def _generate_detailed_memo_cached(fc: str, corp_name: str, px_s: str, traj_open
     if api_key:
         for mod in ("gemini-2.5-flash", "gemini-2.0-flash"):
             try:
-                body = json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 1500, "temperature": 0.6}}).encode("utf-8")
+                gen_cfg = {"maxOutputTokens": 4096, "temperature": 0.5}
+                if "2.5" in mod:
+                    gen_cfg["thinkingConfig"] = {"thinkingBudget": 1024}
+                body = json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": gen_cfg}).encode("utf-8")
                 req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent", data=body, headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST")
-                with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=12.0) as r:
-                    txt = "".join(p.get("text", "") for p in json.loads(r.read().decode("utf-8"))["candidates"][0]["content"].get("parts", []) if "text" in p).strip()
-                    if txt: return txt, f"AUTO GLOBAL AI ANALYST ({mod} / {trade_style} / 一次報道{t1}件)"
+                with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=28.0) as r:
+                    resp_obj = json.loads(r.read().decode("utf-8"))
+                    cands = resp_obj.get("candidates") or []
+                    txt = "".join(p.get("text", "") for p in cands[0]["content"].get("parts", []) if "text" in p).strip() if cands and isinstance(cands[0], dict) and "content" in cands[0] else ""
+                    if txt:
+                        fin_r = str(cands[0].get("finishReason", "")) if (cands and isinstance(cands[0], dict)) else ""
+                        if fin_r == "MAX_TOKENS":
+                            txt = txt.rstrip() + "\n\n（※文字数上限のため一部省略されました）"
+                        return txt, f"AUTO GLOBAL AI ANALYST ({mod} / {trade_style} / 一次報道{t1}件)"
             except Exception:
                 continue
 
@@ -5230,7 +5402,8 @@ def _generate_detailed_memo_cached(fc: str, corp_name: str, px_s: str, traj_open
         "バイ＆ホールド": (f"・【攻め】IF 調整局面({dip_t}前後・{sup_s}付近)や業績拡大確認 → THEN 段階的な買い増しで中長期成長を取り込む", f"・【守り】IF ガバナンス悪化({gov_cnt}件)やファンダメンタルズ毀損・{bear_trig} 大幅割れ → THEN 保有方針を再点検し一部撤退", f"・【警戒】IF {ml}(β={mb})のトレンド反転や金利・為替急変 → THEN 過熱銘柄の利確リバランスを実施"),
     }
     atk, dfn, alt = pb_map.get(trade_style, (f"・【攻め】IF {bull_trig} 突破または {dip_t} 付近でのVWAP反発 → THEN 当日トレンドに乗せて {bull_tgt} を目指す", f"・【守り】IF {bear_trig} 割れまたは大引け接近時の停滞 → THEN 翌日持ち越しを避け {bear_tgt} 警戒で即損切り・手仕舞い", f"・【警戒】IF 想定外ブレイクや {ml}({mc})急変 → THEN 逆張り停止・ブレイク追従モードへ切替"))
-    full = f"🎯 If-Then 執行プレイブック（{trade_style}）\n{atk}\n{dfn}\n{alt}\n\n🟢 Bull Case（強気シナリオ）\n・LAB本体判定: {lab_note}{lab_extra}。現在値 {px_s} に対しアナリスト目標乖離は {up}、高信頼ニュース強気度 {pos_pct}%（一次報道{t1}件）。\n・{bull_trig} を明確に上抜ければ強気突破が発動し、上値メド {bull_tgt} を目指す展開。\n・下値は過去出来高支持帯 {sup_s} をサポートとして機能しやすい構造。\n\n🔴 Bear Case（弱気・死角リスク）\n・{ml} との相関係数が {mc}（β={mb}）で、夜間先物や米市場の急変時に連れ安リスクあり。\n・上値しこり玉は {ovh}%、直上の過去出来高壁（しこり帯） {res_s} 付近では戻り売りに要注意。\n・{bear_trig} 割れで下値メド {bear_tgt} までの下振れを警戒し早期撤退。ガバナンス報道は {gov_cnt}件検知。\n\n⚡ Next Catalyst（注目トリガー）\n・大口・インサイダー動向: {whale_sum}。\n・勝負時間帯は押し目候補の {dip_t} 前後での反発確認と、ピーク想定の {peak_t} 前後での分割利確。\n・寄付直後に想定始値 {traj_open} を維持できるかが最初の分岐点。"
+    news_cit = f"\n・直近速報の需給・業績影響評価（一過性vs構造変化）: {news_headlines_txt.replace(chr(10), ' / ')[:240]}" if news_headlines_txt else ""
+    full = f"🎯 If-Then 執行プレイブック（{trade_style}）\n{atk}\n{dfn}\n{alt}\n\n🟢 Bull Case（強気シナリオ）\n・LAB本体判定: {lab_note}{lab_extra}。現在値 {px_s} に対しアナリスト目標乖離は {up}、高信頼ニュース強気度 {pos_pct}%（一次報道{t1}件）。\n・{bull_trig} を明確に上抜ければ強気突破が発動し、上値メド {bull_tgt} を目指す展開。\n・下値は過去出来高支持帯 {sup_s} をサポートとして機能しやすい構造。\n\n🔴 Bear Case（弱気・死角リスク）\n・{ml} との相関係数が {mc}（β={mb}）で、夜間先物や米市場の急変時に連れ安リスクあり。\n・上値しこり玉は {ovh}%、直上の過去出来高壁（しこり帯） {res_s} 付近では戻り売りに要注意。\n・{bear_trig} 割れで下値メド {bear_tgt} までの下振れを警戒し早期撤退。ガバナンス報道は {gov_cnt}件検知。\n\n⚡ Next Catalyst（注目トリガー）\n・大口・インサイダー動向: {whale_sum}。\n・勝負時間帯は押し目候補の {dip_t} 前後での反発確認と、ピーク想定の {peak_t} 前後での分割利確。\n・寄付直後に想定始値 {traj_open} を維持できるかが最初の分岐点。{news_cit}"
     return full, f"AUTO QUANT MEMO（{trade_style} / 一次報道{t1}件・実測詳細生成）"
 
 
@@ -5769,6 +5942,12 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         r_stat, r_col = (f"{len(gov_risks)}件検知", "#f87171") if gov_risks else ("クリーン", "#10b981")
         top_close_lbl = "大引け予測(ライブ)" if use_live_basis else "大引け予測(ロック)"
 
+        news_items_top5 = (news_res.get("items") or [])[:5]
+        news_headlines_txt = "\n".join([
+            f"- [{html.unescape(str(ni.get('pub') or ''))} / {html.unescape(str(ni.get('source') or 'Wire'))} / {html.unescape(str(ni.get('sent') or 'NEU'))}{(' / ' + html.unescape(str(ni.get('catalyst_kw')))) if ni.get('catalyst_kw') else ''}] {html.unescape(str(ni.get('title') or ''))}"
+            for ni in news_items_top5 if str(ni.get("title") or "").strip()
+        ])
+
         memo_nonce, top_m = st.session_state.get("dd_memo_nonce", 0), (macro_sens[0] if macro_sens else {"label": "市場指数", "corr": 0.0, "beta": 1.0})
         m_txt, m_src = _generate_detailed_memo_cached(
             fc, corp_name,
@@ -5783,7 +5962,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             _fmt_cur(vp["res_px"], is_jp), _fmt_cur(vp["sup_px"], is_jp),
             top_m["label"], top_m["corr"], top_m["beta"],
             news_res["pos_pct"], news_res["tier1_cnt"], len(gov_risks),
-            whale_anom["summary"], upside_str, lab_note, api_k, lab_deep_ctx, in_style, memo_nonce,
+            whale_anom["summary"], upside_str, lab_note, api_k, lab_deep_ctx, in_style, memo_nonce, news_headlines_txt,
         )
 
         st.markdown(f"""<div class="dd-hero-card" id="dd-hero-card" style="border-left-color:{aura_col};"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;"><div style="min-width:0;flex:1;"><div><span class="pill-badge">{html.escape(fc)}</span><span class="pill-badge"><span class="dd-led-dot" style="background:#38bdf8;"></span>{html.escape(in_style)}</span><span class="pill-badge"><span class="dd-led-dot" style="background:{mkt_regime['color']};"></span>{mkt_regime['label']}・{traj['weights_evolution']['active_cluster']}</span>{earn_badge}</div><div style="font-size:14.5px;font-weight:800;color:#f8fafc;margin-top:2px;word-break:break-word;">{html.escape(corp_name)}</div><div style="font-size:9.3px;color:#64748b;">{html.escape(sector)} / {html.escape(industry)}</div></div><div style="text-align:right;flex-shrink:0;"><div id="dd-live-px" style="font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;font-size:17px;font-weight:800;color:#fff;line-height:1.15;">{_fmt_cur(curr_px, is_jp)}</div><div id="dd-live-chg" style="font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;font-size:10.5px;font-weight:700;color:{chg_col};margin-bottom:2px;">{chg_pct:+.2f}%</div>{_build_spark_svg(df_1d_closed["Close"].tail(20).values)}</div></div><div style="margin-top:3px;"><div style="display:flex;justify-content:space-between;font-size:8.6px;color:#64748b;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;"><span>52W安 {_fmt_cur(lo_52, is_jp)}</span><span style="color:#94a3b8;">52W位置 {pos_52:.0f}%</span><span>52W高 {_fmt_cur(hi_52, is_jp)}</span></div><div class="dd-range-track"><div class="dd-range-dot" style="left:{pos_52:.1f}%;"></div></div></div><div class="dd-winrate-bar"><div><div class="dd-metric-lbl">{top_close_lbl}</div><div class="dd-metric-val" id="dd-live-close" style="color:{aura_col};">{_fmt_cur(active_close_px, is_jp)} ({active_close_chg:+.2f}%)</div></div><div><div class="dd-metric-lbl">アナリスト乖離</div><div class="dd-metric-val" style="color:#fde047;">{upside_str}</div></div><div><div class="dd-metric-lbl">上値しこり玉</div><div class="dd-metric-val" style="color:#cbd5e1;">{vp['overhead_pct']}%</div></div><div><div class="dd-metric-lbl">72h報道リスク</div><div class="dd-metric-val" style="color:{r_col};">{r_stat}</div></div></div></div>""", unsafe_allow_html=True)
@@ -6091,6 +6270,14 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                             if not is_jp:
                                 st.text_input("Finnhub APIキー (米国株WS用)", type="password", key="dd_finnhub_key_input", placeholder="secrets未設定時に一時入力")
                             st.caption(mode_desc_full)
+                            with _DD_MM_DIAG_LOCK:
+                                dd_mm_snap = dict(_DD_MOOMOO_DIAG)
+                            st.markdown("<hr style='margin:8px 0;border-color:rgba(148,163,184,.18);'><b>moomoo API 診断ステータス</b>", unsafe_allow_html=True)
+                            if dd_mm_snap:
+                                for mk_d, mv_d in dd_mm_snap.items():
+                                    st.caption(f"{'🟢' if mv_d.get('ok') else '🔴'} `{mk_d}` [{mv_d.get('time','')}]: {mv_d.get('detail','')}")
+                            else:
+                                st.caption("まだmoomoo API診断ログはありません。")
 
                     opt_set = set(opt_lines or [])
                     cfg_sig_str = f"{sel_preset}|{chart_mode}|{','.join(sorted(opt_set))}|{bool(active_lab)}|{bool(cur_snap['traj'].get('has_actual'))}"
@@ -6671,7 +6858,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             "vol_profile_meta": traj["vol_profile_meta"], "knn_match": {"matched_dates": traj["knn_match"]["matched_dates"], "mean_dist": traj["knn_match"]["mean_dist"]}, "invalidation_alert": inv_al,
             "weights_evolution": {"active_cluster": we_out["active_cluster"], "active_regime": we_out["active_regime"], "updates_count": we_out["updates_count"], "regime_updates_count": we_out["regime_updates_count"], "last_decomp": we_out["last_decomp"]},
             "verdict": f"{meter_lbl} (スコア{comp_score} / 想定大引け{active_close_chg:+.2f}% / {mkt_regime['label']} / 信頼度{meta_a['rank']})",
-            "summary": m_txt[:450], "dd_score": int(comp_score), "updated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "summary": m_txt[:1200], "dd_score": int(comp_score), "updated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         }
 
         st.session_state["dd_latest_result"] = dd_result
