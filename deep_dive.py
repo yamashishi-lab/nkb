@@ -7969,7 +7969,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             "dd-sc-bear-trig": {"text": _fmt_cur(snap["active_bear_trig"], is_jp)},
             "dd-sc-bear-fpt": {"text": f"{scen_p['fpt_bear_pct']:.1f}%"},
             "dd-sc-bear-px": {"text": _fmt_cur(snap["active_bear_tgt"], is_jp)},
-            "dd-sc-bear-chg": {"text": f"{sp:+.2f}%"},
+            "dd-sc-bear-chg": {"text": f"{sp_sc:+.2f}%"},
             "dd-sc-bear-bar": {"width": f"{scen_p['bear']:.1f}%"},
         }
 
