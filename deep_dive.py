@@ -1008,7 +1008,13 @@ def _run_vectorized_mc_sim(
         stds_rem = np.maximum(stds_arr[:n_rem] * float(vboost), 1e-4)
         drifts_rem = drifts_arr[:n_rem]
         rng = np.random.default_rng(seed)
-        z_t = rng.standard_t(5, size=(n_paths, n_rem)) / math.sqrt(5.0 / 3.0)
+        # Intraday Seasonality: 寄り直後・引け直前は厚尾(df=4)、それ以外はdf=7
+        z_t_tail = rng.standard_t(4, size=(n_paths, n_rem)) / math.sqrt(4.0 / 2.0)
+        z_t_mid = rng.standard_t(7, size=(n_paths, n_rem)) / math.sqrt(7.0 / 5.0)
+        z_t = z_t_mid.copy()
+        edge_bars = min(6, n_rem)
+        z_t[:, :edge_bars] = z_t_tail[:, :edge_bars]
+        z_t[:, -edge_bars:] = z_t_tail[:, -edge_bars:]
 
         paths = np.empty((n_paths, n_rem), dtype=float)
         cur_p = np.full(n_paths, float(curr_px), dtype=float)
@@ -1347,8 +1353,27 @@ def _render_echarts(
       soundEnabled = (sessionStorage.getItem(SOUND_KEY) === '1');
     }} catch (e) {{}}
     var audioCtx = null;
-    var lastAlertTs = {{}};
+    var prevAlertPx = null;
+    var prevExpDir = String((ALERT_CTX && ALERT_CTX.exp_dir) ? ALERT_CTX.exp_dir : 'NONE');
+    var prevCvdState = String((ALERT_CTX && ALERT_CTX.cvd_state) ? ALERT_CTX.cvd_state : 'NEUTRAL');
     var lastAlertNewsId = '';
+
+    function getFiredStorageKey() {{
+      var mDate = String((ALERT_CTX && ALERT_CTX.market_date) ? ALERT_CTX.market_date : 'today');
+      return 'dd_fired_' + CHART_KEY + '_' + mDate;
+    }}
+    var firedMap = {{}};
+    try {{
+      firedMap = JSON.parse(sessionStorage.getItem(getFiredStorageKey()) || '{{}}');
+    }} catch (e) {{ firedMap = {{}}; }}
+
+    function saveFired(id) {{
+      if (!id) return;
+      firedMap[id] = true;
+      try {{
+        sessionStorage.setItem(getFiredStorageKey(), JSON.stringify(firedMap));
+      }} catch (e) {{}}
+    }}
 
     function ensureAudioCtx() {{
       try {{
@@ -1384,11 +1409,15 @@ def _render_echarts(
       }} catch (e) {{}}
     }}
 
-    function speakAlert(txt) {{
+    function speakAlert(txt, isHighPriority) {{
       if (!soundEnabled || !txt) return;
       try {{
         if ('speechSynthesis' in window) {{
-          window.speechSynthesis.cancel();
+          if (isHighPriority) {{
+            window.speechSynthesis.cancel();
+          }} else if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {{
+            return;
+          }}
           var u = new SpeechSynthesisUtterance(txt);
           u.lang = 'ja-JP';
           u.rate = 1.15;
@@ -1397,36 +1426,103 @@ def _render_echarts(
       }} catch (e) {{}}
     }}
 
-    function fireCooldownedAlert(key, freq, durMs, oscType, speechText) {{
-      var now = Date.now();
-      if (lastAlertTs[key] && (now - lastAlertTs[key]) < 60000) return;
-      lastAlertTs[key] = now;
-      playBeep(freq, durMs, oscType);
-      speakAlert(speechText);
-    }}
+    function checkPriceAlerts(px, isInit) {{
+      if (!ALERT_CTX || !px || px <= 0) return;
+      var hasPos = Boolean(POS_CTX && POS_CTX.active);
+      var isLong = hasPos ? (String(POS_CTX.side || 'LONG').toUpperCase() !== 'SHORT') : (ALERT_CTX.is_long !== false);
 
-    function checkPriceAlerts(px) {{
-      if (!soundEnabled || !ALERT_CTX || !px || px <= 0) return;
-      var sym = String(ALERT_CTX.symbol || '');
-      var isLong = (ALERT_CTX.is_long !== false);
+      var hr = 0, tp = 0, sl = 0;
+      if (hasPos) {{
+        var ep = Number(POS_CTX.entry || 0);
+        sl = Number(POS_CTX.sl || 0);
+        var ru = Math.max(Math.abs(ep - sl), px * 0.002);
+        hr = (ep > 0) ? (ep + (isLong ? ru : -ru)) : 0;
+        tp = Number(ALERT_CTX.tp || 0);
+      }} else {{
+        hr = 0;
+        tp = 0;
+        sl = 0;
+      }}
+
       var elo = Number(ALERT_CTX.entry_lo || 0);
       var ehi = Number(ALERT_CTX.entry_hi || 0);
-      var hr = Number(ALERT_CTX.half_r || 0);
-      var tp = Number(ALERT_CTX.tp || 0);
-      var sl = Number(ALERT_CTX.sl || 0);
 
-      if (elo > 0 && ehi >= elo && px >= elo && px <= ehi) {{
-        fireCooldownedAlert('ENTRY', 660, 140, 'sine', sym + '、エントリーゾーン到達');
+      // 初回ロード・音声ON直後は「通過済み水準」をサイレントで記録して鳴らさない
+      if (isInit || prevAlertPx === null) {{
+        if (hasPos) {{
+          if (hr > 0 && ((isLong && px >= hr) || (!isLong && px <= hr))) saveFired('HALFR_' + hr.toFixed(2));
+          if (tp > 0 && ((isLong && px >= tp) || (!isLong && px <= tp))) saveFired('TP_' + tp.toFixed(2));
+          if (sl > 0 && ((isLong && px <= sl) || (!isLong && px >= sl))) saveFired('SL_' + sl.toFixed(2));
+        }} else if (elo > 0 && ehi >= elo && px >= elo && px <= ehi) {{
+          saveFired('ENTRY_' + elo.toFixed(2) + '_' + ehi.toFixed(2));
+        }}
+        prevAlertPx = px;
+        return;
       }}
-      if (hr > 0 && ((isLong && px >= hr) || (!isLong && px <= hr))) {{
-        fireCooldownedAlert('HALFR', 980, 150, 'triangle', 'プラス1R到達、半分利確ラインです');
+
+      if (!soundEnabled) {{
+        prevAlertPx = px;
+        return;
       }}
-      if (tp > 0 && ((isLong && px >= tp) || (!isLong && px <= tp))) {{
-        fireCooldownedAlert('TP', 1175, 200, 'sine', '利確目標到達');
+
+      if (hasPos) {{
+        var hrId = 'HALFR_' + hr.toFixed(2);
+        var crossedHr = isLong ? (prevAlertPx < hr && px >= hr) : (prevAlertPx > hr && px <= hr);
+        if (hr > 0 && crossedHr && !firedMap[hrId]) {{
+          saveFired(hrId);
+          playBeep(980, 140, 'triangle');
+          speakAlert('プラス1R到達、半分利確ラインです', false);
+        }}
+
+        var tpId = 'TP_' + tp.toFixed(2);
+        var crossedTp = isLong ? (prevAlertPx < tp && px >= tp) : (prevAlertPx > tp && px <= tp);
+        if (tp > 0 && crossedTp && !firedMap[tpId]) {{
+          saveFired(tpId);
+          playBeep(1175, 180, 'sine');
+          speakAlert('利確目標到達', false);
+        }}
+
+        var slId = 'SL_' + sl.toFixed(2);
+        var crossedSl = isLong ? (prevAlertPx > sl && px <= sl) : (prevAlertPx < sl && px >= sl);
+        if (sl > 0 && crossedSl && !firedMap[slId]) {{
+          saveFired(slId);
+          playBeep(320, 240, 'sawtooth');
+          speakAlert('損切りライン到達、撤退警戒', true);
+        }}
+      }} else {{
+        var wasIn = (elo > 0 && ehi >= elo && prevAlertPx >= elo && prevAlertPx <= ehi);
+        var isIn = (elo > 0 && ehi >= elo && px >= elo && px <= ehi);
+        var entId = 'ENTRY_' + elo.toFixed(2) + '_' + ehi.toFixed(2);
+        if (isIn && !wasIn && !firedMap[entId]) {{
+          saveFired(entId);
+          playBeep(660, 120, 'sine');
+        }}
       }}
-      if (sl > 0 && ((isLong && px <= sl * 1.0015) || (!isLong && px >= sl * 0.9985))) {{
-        fireCooldownedAlert('SL', 320, 260, 'sawtooth', '損切りライン警戒');
+
+      prevAlertPx = px;
+    }}
+
+    function checkStateTransitions(nextAlertCtx) {{
+      if (!nextAlertCtx) return;
+      var nextExp = String(nextAlertCtx.exp_dir || 'NONE');
+      var nextCvd = String(nextAlertCtx.cvd_state || 'NEUTRAL');
+
+      if (soundEnabled && prevExpDir === 'NONE' && (nextExp === 'UP' || nextExp === 'DOWN')) {{
+        var ek = 'EXP_' + nextExp;
+        if (!firedMap[ek]) {{
+          saveFired(ek);
+          playBeep(740, 140, 'triangle');
+        }}
       }}
+      if (soundEnabled && prevCvdState !== nextCvd && (nextCvd === 'DISTRIBUTION' || nextCvd === 'ABSORPTION')) {{
+        var ck = 'CVD_' + nextCvd;
+        if (!firedMap[ck]) {{
+          saveFired(ck);
+          playBeep(620, 130, 'triangle');
+        }}
+      }}
+      prevExpDir = nextExp;
+      prevCvdState = nextCvd;
     }}
 
     function applySoundBtnVisual() {{
@@ -1445,16 +1541,10 @@ def _render_echarts(
       }}
     }}
 
-    function triggerInitialAlertChecks() {{
-      if (!soundEnabled) return;
-      if (ALERT_CTX && (ALERT_CTX.exp_dir === 'UP' || ALERT_CTX.exp_dir === 'DOWN')) {{
-        fireCooldownedAlert('EXP_INIT', 740, 140, 'triangle', 'ブレイクモード稼働中');
-      }} else if (ALERT_CTX && (ALERT_CTX.cvd_state === 'DISTRIBUTION' || ALERT_CTX.cvd_state === 'ABSORPTION')) {{
-        fireCooldownedAlert('CVD_INIT', 620, 140, 'triangle', 'CVDダイバージェンス検知');
-      }}
+    function syncInitialAlertState() {{
       var initPx = (typeof latestPx !== 'undefined' && latestPx !== null) ? latestPx : Number(ALERT_CTX && ALERT_CTX.curr_px ? ALERT_CTX.curr_px : 0);
       if (initPx > 0) {{
-        checkPriceAlerts(initPx);
+        checkPriceAlerts(initPx, true);
       }}
     }}
 
@@ -1466,7 +1556,7 @@ def _render_echarts(
       applySoundBtnVisual();
       if (soundEnabled) {{
         playBeep(880, 90, 'sine');
-        triggerInitialAlertChecks();
+        syncInitialAlertState();
       }}
     }}
 
@@ -1475,9 +1565,7 @@ def _render_echarts(
         lastAlertNewsId = String(ALERT_CTX.news_id);
       }}
       applySoundBtnVisual();
-      if (soundEnabled) {{
-        triggerInitialAlertChecks();
-      }}
+      syncInitialAlertState();
     }})();
 
     function buildPosHudSnippet(pxVal) {{
@@ -1600,6 +1688,7 @@ def _render_echarts(
         var p = d.payload || {{}};
         if (p.pos_ctx) POS_CTX = p.pos_ctx;
         if (p.alert_ctx) {{
+          checkStateTransitions(p.alert_ctx);
           ALERT_CTX = p.alert_ctx;
           var nid = String(ALERT_CTX.news_id || '');
           if (nid && nid !== lastAlertNewsId) {{
@@ -1608,14 +1697,14 @@ def _render_echarts(
               var ndir = String(ALERT_CTX.news_dir || '');
               var nkw = String(ALERT_CTX.news_kw || '重要ニュース');
               playBeep(ndir === 'NEG' ? 380 : 1040, 180, 'triangle');
-              speakAlert('速報材料、' + nkw + 'を検知しました');
+              speakAlert('速報材料、' + nkw, false);
             }}
           }}
         }}
 
         var pxNow = (HAS_WS_CONN && latestPx !== null && latestPx > 0) ? Number(latestPx.toFixed(2)) : Number(p.curr_px || 0);
         if (pxNow > 0) {{
-          checkPriceAlerts(pxNow);
+          checkPriceAlerts(pxNow, false);
           var hudEl = document.getElementById('hud-line');
           if (hudEl && !isUserHovering) {{
             var pxStr = IS_JP_CHART ? (Math.round(pxNow).toLocaleString() + '円') : ('$' + pxNow.toFixed(2));
@@ -1801,7 +1890,7 @@ def _render_echarts(
         dirty = false;
 
         var pxRounded = Number(latestPx.toFixed(2));
-        checkPriceAlerts(pxRounded);
+        checkPriceAlerts(pxRounded, false);
 
         var tickCol = '#38bdf8';
         var tickArrow = '';
@@ -2739,7 +2828,7 @@ def _render_chart_footer_and_legend(
         if mode_desc_note:
             st.markdown(f'<div style="font-size:10px;color:#7dd3fc;margin-bottom:6px;padding:4px 7px;background:#111827;border-radius:5px;border:1px solid rgba(148,163,184,.09);">{html.escape(mode_desc_note)}</div>', unsafe_allow_html=True)
         st.markdown(f'<div class="dd-legend-grid" style="margin-bottom:8px;">{cards_html}</div>', unsafe_allow_html=True)
-        st.markdown('<div style="font-size:10.5px;line-height:1.6;color:#cbd5e1;">・<b>非破壊リアルタイム同期：</b> 15s自動ON時はチャートフレームを破棄せず最新データのみを注入するため、横向き大画面でも画面戻りや点滅が起きません。<br>・<b>音声＆電子音トリガー監視官：</b> チャート右上「🔇 音声OFF」をONにすると、Entry到達・+1.0R到達・TP到達・SL接近・速報重要ニュース検知を電子音と音声で即時通知します。<br>・<b>LVN真空帯（流動性真空地帯）：</b> 28分割出来高プロファイルで商いが極端に薄い価格帯。レジスタンス抜けやサポート割れ時に価格が一気に走りやすいエアポケットです。<br>・<b>二壁FPT到達確率：</b> 大引けまでに「損切りライン(SL)へ先に触れずに利確目標(TP)へ到達する」500本モンテカルロ確率モデルに基づく物理確率です。</div>', unsafe_allow_html=True)
+        st.markdown('<div style="font-size:10.5px;line-height:1.6;color:#cbd5e1;">・<b>非破壊リアルタイム同期：</b> 15s自動ON時はチャートフレームを破棄せず最新データのみを注入するため、横向き大画面でも画面戻りや点滅が起きません。<br>・<b>音声＆電子音トリガー監視官：</b> チャート右上「🔇 音声OFF」をONにすると、突破（クロス）判定＋当日1回ラッチで、保有中は実建値・SL基準の+1.0R/TP/SL到達、ノーポジ時はEntry突入・状態変化・速報重要ニュースを通知します。<br>・<b>LVN真空帯（流動性真空地帯）：</b> 28分割出来高プロファイルで商いが極端に薄い価格帯。レジスタンス抜けやサポート割れ時に価格が一気に走りやすいエアポケットです。<br>・<b>二壁FPT到達確率：</b> 大引けまでに「損切りライン(SL)へ先に触れずに利確目標(TP)へ到達する」500本モンテカルロ確率モデルに基づく物理確率です。</div>', unsafe_allow_html=True)
 
 
 # =========================================================================
@@ -5130,12 +5219,17 @@ def _compute_lab_dd_fusion(active_lab: dict, traj: dict, short_3way: dict, scen_
     supp = (active_close_chg >= -0.15) if is_long else (active_close_chg <= 0.15)
     s_st, s_col = ("完全同期（高確度執行）", "#10b981") if (supp and f_sc >= 68.0) else (("概ね一致（押し目引きつけ）", "#38bdf8") if (supp or f_sc >= 55.0) else ("乖離警戒（時間・反転待ち）", "#f59e0b"))
 
+    # ATR連動の最小リスク幅（固定0.4%から改善）
+    we_d = traj.get("weights_evolution") if isinstance(traj, dict) else {}
+    atr_pct_f = float(we_d.get("atr_pct", 2.0) or 2.0) / 100.0
+    min_ru = max(curr_px * 0.002, curr_px * atr_pct_f * 0.20)
+
     if is_long:
         ec = [p for p in (l_vwap, l_ob, active_dip_px) if 0 < p <= curr_px * 1.005]
         fe = round(float(np.mean(ec)), 2) if ec else round(min(curr_px, active_dip_px), 2)
         sc = [p for p in (l_sl, active_bear_trig) if 0 < p < fe * 0.998]
         fsl = round(max(sc), 2) if sc else round(fe * 0.985, 2)
-        ru = max(fe - fsl, curr_px * 0.004); fhr = round(fe + ru, 2)
+        ru = max(fe - fsl, min_ru); fhr = round(fe + ru, 2)
         tc = [p for p in (l_tp, active_bull_tgt) if p > fhr]
         ftp, thint = (round(min(tc), 2) if tc else round(fe + ru * 2.0, 2)), f"{active_dip_time}前後 押目"
     else:
@@ -5143,7 +5237,7 @@ def _compute_lab_dd_fusion(active_lab: dict, traj: dict, short_3way: dict, scen_
         fe = round(float(np.mean(ec)), 2) if ec else round(max(curr_px, active_peak_px), 2)
         sc = [p for p in (l_sl, active_bull_trig) if p > fe * 1.002]
         fsl = round(min(sc), 2) if sc else round(fe * 1.015, 2)
-        ru = max(fsl - fe, curr_px * 0.004); fhr = round(max(fe - ru, curr_px * 0.5), 2)
+        ru = max(fsl - fe, min_ru); fhr = round(max(fe - ru, curr_px * 0.5), 2)
         tc = [p for p in (l_tp, active_bear_tgt) if 0 < p < fhr]
         ftp, thint = (round(max(tc), 2) if tc else round(max(fe - ru * 2.0, curr_px * 0.5), 2)), f"{active_peak_time}前後 戻り"
     bh = max(curr_px * 0.0022, ru * 0.28)
@@ -6074,7 +6168,7 @@ def _format_lab_deep_context(lab_full: dict, lab_council: dict) -> str:
 
 
 def _render_unified_guide():
-    st.markdown('<div class="dd-guide-box"><b>v22.2 クオンツ＆プロ端末 操作ガイド</b><br>1. <b>非破壊15秒完全同期:</b> 「15s自動」ON時は重い過去計算とDB通信を完全分離・キャッシュ化し、チャートフレーム・マクロ帯・シナリオ配分・HUD・速報ティッカーを点滅ゼロで同期します。<br>2. <b>0ms クイックレイヤー即時反映:</b> チャート直上のオーバーレイチップ（予測ファン・LAB TP/SL・LVN・節目等）はブラウザ内で0ms即時合成描画されるため、通信待ちやWS再接続ゼロで瞬時に重ね合わせできます。<br>3. <b>横拡大フルスクリーン物理再生成エンジン:</b> 「⛶ 横拡大」押下時にキャンバスを明示寸法で物理再生成＆ピクセルバッファ監視ループで検証し、スマホ横持ちでも確実に画面いっぱいに描画します。<br>4. <b>音声＆電子音トリガー監視官:</b> チャート右上「🔇 音声OFF」をONにすると、Entry到達・+1.0R到達・TP到達・SL接近・速報重要ニュース検知を電子音と音声で即時通知します。<br>5. <b>1行コマンドドック（執行 / レーダー / シナリオ / 計算）:</b> チャート直下（PC表示時は右カラム）の4切替バーで執行管理と市場解析を瞬時に切り替えられます。</div>', unsafe_allow_html=True)
+    st.markdown('<div class="dd-guide-box"><b>v22.2 クオンツ＆プロ端末 操作ガイド</b><br>1. <b>非破壊15秒完全同期:</b> 「15s自動」ON時は重い過去計算とDB通信を完全分離・キャッシュ化し、チャートフレーム・マクロ帯・シナリオ配分・HUD・速報ティッカーを点滅ゼロで同期します。<br>2. <b>0ms クイックレイヤー即時反映:</b> チャート直上のオーバーレイチップ（予測ファン・LAB TP/SL・LVN・節目等）はブラウザ内で0ms即時合成描画されるため、通信待ちやWS再接続ゼロで瞬時に重ね合わせできます。<br>3. <b>横拡大フルスクリーン物理再生成エンジン:</b> 「⛶ 横拡大」押下時にキャンバスを明示寸法で物理再生成＆ピクセルバッファ監視ループで検証し、スマホ横持ちでも確実に画面いっぱいに描画します。<br>4. <b>音声＆電子音トリガー監視官:</b> チャート右上「🔇 音声OFF」をONにすると、クロス判定＋当日1回ラッチで、保有中は実建値・SL基準の+1.0R/TP/SL到達、ノーポジ時はEntry突入・状態変化・速報重要ニュース検知を通知します。<br>5. <b>1行コマンドドック（執行 / レーダー / シナリオ / 計算）:</b> チャート直下（PC表示時は右カラム）の4切替バーで執行管理と市場解析を瞬時に切り替えられます。</div>', unsafe_allow_html=True)
 
 
 # =========================================================================
@@ -6843,10 +6937,10 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
 
                 nid_init, nkw_init, ndir_init = _build_news_alert_meta(cur_news_r)
                 alert_payload = {
-                    "symbol": short_code, "curr_px": float(cur_snap["curr_px"]), "is_long": cur_snap["ev_is_long"],
+                    "symbol": short_code, "market_date": market_today_str, "curr_px": float(cur_snap["curr_px"]), "is_long": cur_snap["ev_is_long"],
                     "entry_lo": cur_snap["fusion"]["entry_zone_lo"] if cur_snap["fusion"].get("has_lab") else round(cur_snap["active_dip_px"] * 0.998, 2),
                     "entry_hi": cur_snap["fusion"]["entry_zone_hi"] if cur_snap["fusion"].get("has_lab") else round(cur_snap["active_dip_px"] * 1.002, 2),
-                    "half_r": cur_snap["fusion"]["fusion_half_r_px"] if cur_snap["fusion"].get("has_lab") else round((cur_snap["curr_px"] + cur_snap["ev_tp_ref"]) * 0.5, 2),
+                    "half_r": cur_snap["fusion"]["fusion_half_r_px"] if cur_snap["fusion"].get("has_lab") else 0.0,
                     "tp": cur_snap["ev_tp_ref"], "sl": cur_snap["ev_sl_ref"], "cvd_state": cur_snap["traj"]["cvd_div"].get("state", "NEUTRAL"), "exp_dir": cur_snap["exp_dir"],
                     "news_id": nid_init, "news_kw": nkw_init, "news_dir": ndir_init,
                 }
@@ -7692,7 +7786,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             "full_code": fc, "style": in_style, "comp_score": int(comp_score), "meter_lbl": str(meter_lbl), "mkt_regime": mkt_regime, "expansion_regime": exp_reg, "mtf_alignment": mtf_res, "pro_ref_levels": ref_levels,
             "ev_pulse": ev_pulse, "lead_lag_canary": canary_res, "lvn_zones": lvn_zones, "open_anchor_info": open_anchor_info,
             "fusion_score": float(fusion["fusion_score"]) if fusion.get("has_lab") else float(comp_score), "sync_state": str(fusion["sync_state"]) if fusion.get("has_lab") else "単体解析",
-            "fusion_entry_px": float(fusion["fusion_entry_px"]) if fusion.get("has_lab") else float(active_dip_px), "fusion_half_r_px": float(fusion["fusion_half_r_px"]) if fusion.get("has_lab") else float(curr_px),
+            "fusion_entry_px": float(fusion["fusion_entry_px"]) if fusion.get("has_lab") else float(active_dip_px), "fusion_half_r_px": float(fusion["fusion_half_r_px"]) if fusion.get("has_lab") else 0.0,
             "fusion_tp_px": float(fusion["fusion_tp_px"]) if fusion.get("has_lab") else float(active_bull_tgt), "fusion_sl_px": float(fusion["fusion_sl_px"]) if fusion.get("has_lab") else float(active_bear_trig),
             "est_open_px": float(active_open_px), "est_open_gap_pct": float(active_open_gap_pct), "est_close_px": float(active_close_px), "est_close_chg": float(active_close_chg),
             "bull_trig": float(active_bull_trig), "bull_target": float(active_bull_tgt), "bear_trig": float(active_bear_trig), "bear_target": float(active_bear_tgt),
@@ -7819,10 +7913,10 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
 
         nid_now, nkw_now, ndir_now = _build_news_alert_meta(news_r_now)
         alert_payload = {
-            "symbol": short_code, "curr_px": curr_px, "is_long": snap["ev_is_long"],
+            "symbol": short_code, "market_date": market_today_str, "curr_px": curr_px, "is_long": snap["ev_is_long"],
             "entry_lo": snap["fusion"]["entry_zone_lo"] if snap["fusion"].get("has_lab") else round(snap["active_dip_px"] * 0.998, 2),
             "entry_hi": snap["fusion"]["entry_zone_hi"] if snap["fusion"].get("has_lab") else round(snap["active_dip_px"] * 1.002, 2),
-            "half_r": snap["fusion"]["fusion_half_r_px"] if snap["fusion"].get("has_lab") else round((curr_px + snap["ev_tp_ref"]) * 0.5, 2),
+            "half_r": snap["fusion"]["fusion_half_r_px"] if snap["fusion"].get("has_lab") else 0.0,
             "tp": snap["ev_tp_ref"], "sl": snap["ev_sl_ref"], "cvd_state": traj["cvd_div"].get("state", "NEUTRAL"), "exp_dir": snap["exp_dir"],
             "news_id": nid_now, "news_kw": nkw_now, "news_dir": ndir_now,
         }
