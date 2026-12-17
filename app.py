@@ -378,7 +378,7 @@ UPCOMING_IPO_WATCHLIST = [
         "stage_label": "🟣 米国メガIPO監視候補（宇宙・衛星通信）",
         "name": "SpaceX / Starlink（スペースX・スターリンク）",
         "market": "米国NASDAQ / NYSE（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場実態検証中",
+        "listing_date_disp": "マルチソース上場検証中",
         "offer_info": "市場データ・SEC登録情報照合中",
         "bb_info": "SEC EDGAR / 市場取引ステータス照合中",
         "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス（観測）",
@@ -1750,7 +1750,6 @@ def probe_moomoo_v1_capabilities(app_key: str = "", private_key: str = "", base_
         ("板情報(Order Book)", "POST", "/api/v1.0/quote/order-book", "", {"code": "US.NVDA", "num": 5}),
         ("歩み値(Ticker/CVD)", "GET", "/api/v1.0/quote/US.NVDA/rt-ticker", "num=20", None),
         ("米国株オプションチェーン", "GET", "/api/v1.0/quote/US.NVDA/option-chain", "", None),
-        ("銘柄スクリーナー", "POST", "/api/v1.0/quote/stock-screen", "", {"market": "US", "begin": 0, "num": 3, "sort_field": "CHANGE_RATE", "ascend": False, "filter_list": []}),
     ]
     results = []
     def _run_one(p_item):
@@ -2813,7 +2812,7 @@ def render_admin_control_center():
                 else:
                     st.error(f"❌ 接続テスト失敗: {msg_m}")
         if mb3.button("🔍 v1利用可能機能を一括プローブ", use_container_width=True):
-            with st.spinner("全10エンドポイントの疎通・権限を一括診断中..."):
+            with st.spinner("全9エンドポイントの疎通・権限を一括診断中..."):
                 st.session_state["mm_probe_results"] = probe_moomoo_v1_capabilities(in_mm_ak, in_mm_pk, in_mm_url)
 
         probe_res = st.session_state.get("mm_probe_results")
@@ -3173,8 +3172,12 @@ def _extract_tickers_from_text(txt: str) -> list:
             seen_local.add(fc); found.append((fc, inf["name"], inf["genre"], inf["theme"]))
     return found
 
+_KABUTAN_CB_LOCK = threading.RLock()
+_KABUTAN_CB_UNTIL = 0.0
+
 @st.cache_data(ttl=240)
 def fetch_jp_market_movers() -> list:
+    global _KABUTAN_CB_UNTIL
     movers, seen_codes = [], set()
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"}
     urls = [
@@ -3185,6 +3188,11 @@ def fetch_jp_market_movers() -> list:
         "https://kabutan.jp/warning/?mode=4_1",
     ]
     def _scrape_jp_url(u: str) -> list:
+        global _KABUTAN_CB_UNTIL
+        if "kabutan.jp" in u:
+            with _KABUTAN_CB_LOCK:
+                if time.time() < _KABUTAN_CB_UNTIL:
+                    return []
         extracted = []
         try:
             raw_b = http_get_bytes(u, headers=headers, timeout=5.0, max_bytes=262144)
@@ -3199,6 +3207,12 @@ def fetch_jp_market_movers() -> list:
                 if fc not in DELISTED_OR_INVALID_CODES and fc not in extracted:
                     extracted.append(fc)
                     if len(extracted) >= 12: break
+        except HttpResponseError as he_u:
+            if "kabutan.jp" in u and he_u.code == 405:
+                with _KABUTAN_CB_LOCK:
+                    _KABUTAN_CB_UNTIL = time.time() + 3600.0
+                return []
+            record_system_error("fetch_jp_market_movers:url", he_u, f"URL: {u}")
         except Exception as e_u:
             record_system_error("fetch_jp_market_movers:url", e_u, f"URL: {u}")
         return extracted
@@ -3736,6 +3750,10 @@ def _fetch_moomoo_impact_news(max_age_hours: float = 18.0) -> list:
     return out
 
 def _fetch_kabutan_realtime_news(max_age_hours: float = 18.0) -> list:
+    global _KABUTAN_CB_UNTIL
+    with _KABUTAN_CB_LOCK:
+        if time.time() < _KABUTAN_CB_UNTIL:
+            return []
     out = []
     try:
         url = "https://kabutan.jp/news/marketnews/"
@@ -3773,6 +3791,12 @@ def _fetch_kabutan_realtime_news(max_age_hours: float = 18.0) -> list:
             })
             if len(out) >= 12:
                 break
+    except HttpResponseError as he:
+        if he.code == 405:
+            with _KABUTAN_CB_LOCK:
+                _KABUTAN_CB_UNTIL = time.time() + 3600.0
+            return []
+        record_system_error("_fetch_kabutan_realtime_news", he)
     except Exception as e:
         record_system_error("_fetch_kabutan_realtime_news", e)
     return out
@@ -6394,7 +6418,7 @@ def select_dynamic_strategy(code: str, style: str, ofi_z: float, vpin: float, cv
         risk_posture = f"🚀 デイトレ一括 <b>{sh:,}株</b> → +1.0Rで50%(<b>{part_sh:,}株</b>)利確＋14:30手仕舞い{odd_note}"
         core_logic = f"週足10年『{html.escape(m10_lbl)}』×日足2年『{html.escape(d2y_lbl)}』の追い風を受け、9:05〜13:30の間にOR15分安値を維持しつつ5分足VWAP（{vwap_str}）への押し目反発＋前バー高値更新陽線確定の次バー始値で買い約定します。"
         step_plan = f"① 【9:05〜13:30 OR15維持＆5分足VWAP押し目待ち】朝イチの乱高下を見送り、9:05〜13:30にOR15分安値を維持したまま5分足VWAP（<b>{vwap_str}</b>）付近への押し目確認＋前バー高値更新陽線確定の次バー始値で<b>{sh:,}株</b>{odd_note}を買い約定（逆指値<b>{sl_str}</b>）。<br>② 【+1.0R半分利確＆14:30手仕舞い】+1.0R到達で<b>{part_sh:,}株</b>を利確して建値ロック、目標<b>{tp_str}</b>を追いつつ14:30までに全決済してオーバーナイトリスクをゼロにします。"
-        q1 = f"過去1ヶ月平均（MA25: <b>{html.escape(d2y_ma25_s)}</b>）および過去10年平均帯（<b>{html.escape(m10_poc_s)}</b>）を上回る上昇の波にあり、1日の中で素直な押し目買いが機能しやすい状態です。"
+        q1 = f"過去1ヶ月平均（MA25: <b>{html.escape(d2y_ma25_s)}</b>）および過去10年売買集中帯（<b>{html.escape(m10_poc_s)}</b>）を上回る上昇の波にあり、1日の中で素直な押し目買いが機能しやすい状態です。"
         q2 = f"高値掴みを防ぐため朝一番の飛びつき買いは我慢し、9:05〜13:30の間にOR15分安値を割っていないことと今日の平均約定価格（<b>{vwap_str}</b>）付近で反発したのを確認してから<b>{sh:,}株</b>{odd_note}を注文します。"
         q3 = f"目標は<b>{tp_str}</b>ですが、途中で損切り幅と同額（+1.0R）の利益が出たらまず半分（<b>{part_sh:,}株</b>）を利確して利益を確保し、心の余裕を持って14:30の手仕舞い時間まで伸ばします。"
         q4 = f"予想に反して平均価格を割り込み<b>{sl_str}</b>まで下がった場合は、逆指値（自動損切り保険）で一度撤退し、損失を限定して次のチャンスに資金を残します。"
@@ -6992,7 +7016,7 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
         if df is None: return None
         spec = get_style_spec(style); st_p = spec["pfx"]
         daily_df_5m = df.groupby("_trade_date").agg(Open=("Open", "first"), High=("High", "max"), Low=("Low", "min"), Close=("Close", "last"), Volume=("Volume", "sum")).sort_index()
-        c, o, h, l, v = [np.asarray(df[col].values, dtype=float).reshape(-1) for col in ["Close", "Open", "High", "Low", "Volume"]]
+        c, o, h, l, v = [np.array(df[col].values, dtype=float, copy=True).reshape(-1) for col in ["Close", "Open", "High", "Low", "Volume"]]
 
         mm_ex = moomoo_extra if isinstance(moomoo_extra, dict) else {}
         mm_cap = mm_ex.get("cap_dist") if isinstance(mm_ex.get("cap_dist"), dict) else {}
