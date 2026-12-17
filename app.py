@@ -245,7 +245,7 @@ def _supabase_rest_upsert(key: str, val) -> bool:
 
 GEMINI_MODELS = ["gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite-preview", "gemini-2.5-flash", "gemini-2.5-pro"]
 GEMINI_MODEL_DISPLAY_NAMES = {"gemini-3-flash-preview": "Gemini 3 Flash Preview (推奨・最新高速マルチモーダル)", "gemini-3.1-pro-preview": "Gemini 3.1 Pro Preview (最新フラッグシップ高推論モデル)", "gemini-3.1-flash-lite-preview": "Gemini 3.1 Flash-Lite Preview (超軽量・高速モデル)", "gemini-2.5-flash": "Gemini 2.5 Flash (従来標準モデル)", "gemini-2.5-pro": "Gemini 2.5 Pro (従来高推論モデル)"}
-DYNAMIC_GENRES = ["半導体・前工程・検査", "AI・防衛・国策", "AI電力・超電導・電線", "宇宙・量子・次世代テック", "小型急騰・仕手・モメンタム"]
+DYNAMIC_GENRES = ["半導体・前工程・検査", "AI・防衛・国策", "AI電力・超電導・電線", "宇宙・量子・次世代テック", "小型急騰・仕手・モメンタム", "その他・一般主力"]
 
 STYLE_SPEC = {
     "スキャルピング": {"pfx": "スキャルピング", "tf": "5m", "max_hold_days": 1, "allow_short": True, "atr_sl_mult": 0.45, "sl_min_pct": 0.004, "sl_max_pct": 0.015, "rr_mult": 1.8, "tp_min_pct": 0.007, "tp_max_pct": 0.027, "lot_mul": 1.5, "w": (1.3, 1.2, 2.5, 0.6, 0.25), "dur": "9:05〜11:00 前場集中・次バー始値約定 → 当日大引け完結", "beg_title": "スキャルピング実戦講座"},
@@ -272,6 +272,7 @@ GLOBAL_MARKET_TICKERS = [
     ("4165.T", "プレイド", "小型急騰・仕手・モメンタム", "CXプラットフォーム・リアルタイム解析")
 ]
 
+# 要手動確認: 4483.T / 260A.T / 6594.T / 3436.T の現在の上場・取引ステータスを根拠日付付きで確認し維持または除外すること
 DELISTED_OR_INVALID_CODES = {"4483.T", "260A.T", "6594.T", "3436.T"}
 
 EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
@@ -302,6 +303,7 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
 EXTENDED_SEED_DICT = {c: {"code": c, "name": n, "genre": g, "theme": t} for c, n, g, t in EXTENDED_SEED_LIST if c not in DELISTED_OR_INVALID_CODES}
 STOCK_METADATA_CACHE = {c: {"name": n, "genre": g, "theme": t} for c, n, g, t in EXTENDED_SEED_LIST if c not in DELISTED_OR_INVALID_CODES}
 
+# 静的参考メモ: 最新の申請・上場状況・主幹事・事業規模は必ずJPX/SEC公式リンクで参照すること
 UPCOMING_IPO_WATCHLIST = [
     {
         "code": "未定",
@@ -313,10 +315,10 @@ UPCOMING_IPO_WATCHLIST = [
         "listing_date_disp": "マルチソース上場実態検証中",
         "offer_info": "市場データ・SEC登録情報照合中",
         "bb_info": "SEC EDGAR / 市場取引ステータス照合中",
-        "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス / JPモルガン（観測）",
+        "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス / JPモルガン（観測）（※静的参考メモ・最新状況は公式リンク参照）",
         "absorption_scale": "超大型メガIPO（グローバルAI機関投資家集中）",
         "theme": "次世代AIモデル『Claude』・AI安全基盤・Amazon/Google巨額出資パートナー",
-        "business_desc": "フロンティアAI『Claude』シリーズを開発する世界トップクラスのAI安全性・基盤モデル企業。Amazon（AWS）およびAlphabet（Google）から巨額の戦略出資とクラウド計算資源供給を受け、エンタープライズ向けAI実装で急成長。NVIDIA・Broadcom・データセンター電力株（VST/CEG/フジクラ等）へ強力な連想資金を波及させます。",
+        "business_desc": "フロンティアAI『Claude』シリーズを開発する世界トップクラスのAI安全性・基盤モデル企業。Amazon（AWS）およびAlphabet（Google）から巨額の戦略出資とクラウド計算資源供給を受け、エンタープライズ向けAI実装で急成長。NVIDIA・Broadcom・データセンター電力株（VST/CEG/フジクラ等）へ強力な連想資金を波及させます。（※静的参考メモ・最新状況は公式リンク参照）",
         "supply_outlook": "SEC提出書類や上場取引開始が確認され次第、既上場IPOサバイバルプールへ自動昇格し、日米のAI半導体・データセンター電力インフラ銘柄との連動需給をリアルタイム追跡します。",
         "query": '("Anthropic" OR "アンソロピック") ("IPO" OR "上場" OR "S-1" OR "NASDAQ" OR "NYSE")'
     },
@@ -330,10 +332,10 @@ UPCOMING_IPO_WATCHLIST = [
         "listing_date_disp": "マルチソース上場実態検証中",
         "offer_info": "市場データ・SEC登録情報照合中",
         "bb_info": "SEC EDGAR / 市場取引ステータス照合中",
-        "lead_underwriter": "ゴールドマン・サックス / モルガン・スタンレー（観測）",
+        "lead_underwriter": "ゴールドマン・サックス / モルガン・スタンレー（観測）（※静的参考メモ・最新状況は公式リンク参照）",
         "absorption_scale": "世界最大級メガIPO（AIインフラ・半導体セクター中核）",
         "theme": "ChatGPT・推論モデル群・Stargate超巨大AIデータセンター構想",
-        "business_desc": "生成AIブームを牽引する世界最大のAI開発企業。営利法人への組織再編と『Stargate』超大型AIデータセンター建設計画を進めており、ソフトバンクG・Microsoft・NVIDIA・Oracle等と巨大なAIエコシステムを形成しています。",
+        "business_desc": "生成AIブームを牽引する世界最大のAI開発企業。営利法人への組織再編と『Stargate』超大型AIデータセンター建設計画を進めており、ソフトバンクG・Microsoft・NVIDIA・Oracle等と巨大なAIエコシステムを形成しています。（※静的参考メモ・最新状況は公式リンク参照）",
         "supply_outlook": "上場準備・再編ニュースやSEC登録進展が出るたびにソフトバンクG（9984）や半導体前工程・検査装置株（アドバンテスト・東京エレクトロン）のボラティリティが急拡大する最重要カタリストです。",
         "query": '("OpenAI" OR "オープンAI") ("IPO" OR "上場" OR "S-1" OR "NASDAQ" OR "NYSE")'
     },
@@ -347,10 +349,10 @@ UPCOMING_IPO_WATCHLIST = [
         "listing_date_disp": "マルチソース上場実態検証中",
         "offer_info": "市場データ・SEC登録情報照合中",
         "bb_info": "SEC EDGAR / 市場取引ステータス照合中",
-        "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス（観測）",
+        "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス（観測）（※静的参考メモ・最新状況は公式リンク参照）",
         "absorption_scale": "超大型テックIPO（クラウド・AIソフトウェア中核）",
         "theme": "データレイクハウス基盤・企業向け生成AIエージェント統合プラットフォーム",
-        "business_desc": "企業の膨大なデータを統合管理し、独自の生成AIモデル構築・運用を可能にする『データレイクハウス』のパイオニア。SnowflakeやPalantirと並ぶエンタープライズAIインフラの筆頭格であり、上場時期が常にウォール街で注目されています。",
+        "business_desc": "企業の膨大なデータを統合管理し、独自の生成AIモデル構築・運用を可能にする『データレイクハウス』のパイオニア。SnowflakeやPalantirと並ぶエンタープライズAIインフラの筆頭格であり、上場時期が常にウォール街で注目されています。（※静的参考メモ・最新状況は公式リンク参照）",
         "supply_outlook": "AIソフトウェア・クラウド銘柄（Palantir・CrowdStrike・日本のDX/AI関連株）のバリュエーション再評価を促す大型IPO候補です。",
         "query": '("Databricks" OR "データブリックス") ("IPO" OR "上場" OR "S-1" OR "NASDAQ" OR "NYSE")'
     },
@@ -361,13 +363,13 @@ UPCOMING_IPO_WATCHLIST = [
         "stage_label": "🟠 上場準備・承認監視候補（大型フィンテック）",
         "name": "PayPay（ペイペイ）",
         "market": "東証プライム / 米国NASDAQ（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場検証中",
+        "listing_date_disp": "マルチソース上場実態検証中",
         "offer_info": "JPX/SEC/市場データ照合中",
         "bb_info": "JPX・Yahoo!ファイナンスIPO照合中",
-        "lead_underwriter": "野村證券 / 三菱UFJモルガン・スタンレー / ゴールドマン・サックス（観測）",
+        "lead_underwriter": "野村證券 / 三菱UFJモルガン・スタンレー / ゴールドマン・サックス（観測）（※静的参考メモ・最新状況は公式リンク参照）",
         "absorption_scale": "超大型（1,000億円超・機関投資家主導型）",
         "theme": "国内QRコード決済シェア圧倒的首位・金融スーパーアプリ基盤",
-        "business_desc": "登録ユーザー6,500万人超を抱える国内最大のキャッシュレス決済プラットフォーム。PayPay銀行・PayPay証券・PayPayカードとの金融エコシステム統合により黒字化と高収益化を実現。ソフトバンクグループ・LYグループの中核フィンテック資産として国内外の機関投資家から最注目されています。",
+        "business_desc": "登録ユーザー6,500万人超を抱える国内最大のキャッシュレス決済プラットフォーム。PayPay銀行・PayPay証券・PayPayカードとの金融エコシステム統合により黒字化と高収益化を実現。ソフトバンクグループ・LYグループの中核フィンテック資産として国内外の機関投資家から最注目されています。（※静的参考メモ・最新状況は公式リンク参照）",
         "supply_outlook": "超大型案件のため初値急騰（2倍超）よりも、公開価格近辺での落ち着いた初値形成後に海外パッシブ資金・指数組み入れ需要でじわじわ上昇する『セカンダリー順張り型』の需給構造が想定されます。",
         "query": '"PayPay" ("上場" OR "IPO" OR "新規上場")'
     },
@@ -378,13 +380,13 @@ UPCOMING_IPO_WATCHLIST = [
         "stage_label": "🟣 米国メガIPO監視候補（宇宙・衛星通信）",
         "name": "SpaceX / Starlink（スペースX・スターリンク）",
         "market": "米国NASDAQ / NYSE（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場検証中",
+        "listing_date_disp": "マルチソース上場実態検証中",
         "offer_info": "市場データ・SEC登録情報照合中",
         "bb_info": "SEC EDGAR / 市場取引ステータス照合中",
-        "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス（観測）",
+        "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス（観測）（※静的参考メモ・最新状況は公式リンク参照）",
         "absorption_scale": "世界最大級メガIPO（グローバル機関投資家集中）",
         "theme": "低軌道衛星ブロードバンド網Starlink・再使用型ロケットStarship世界独占",
-        "business_desc": "世界の軌道上打ち上げ重量の8割以上を独占する宇宙輸送インフラ企業であり、衛星通信事業『Starlink』は世界100ヶ国以上で契約数を急拡大中。日本の宇宙関連株（QPS研究所・アストロスケール・ispace）や通信株への連想買いを直接引き起こす最重要グローバルIPO候補です。",
+        "business_desc": "世界の軌道上打ち上げ重量の8割以上を独占する宇宙輸送インフラ企業であり、衛星通信事業『Starlink』は世界100ヶ国以上で契約数を急拡大中。日本の宇宙関連株（QPS研究所・アストロスケール・ispace）や通信株への連想買いを直接引き起こす最重要グローバルIPO候補です。（※静的参考メモ・最新状況は公式リンク参照）",
         "supply_outlook": "上場承認報道が出た瞬間から国内の宇宙・衛星関連セクターへ強力なテーマ資金が波及します。本体またはStarlink上場時は米国市場での流動性爆発と初動ボラティリティ拡大に要注目です。",
         "query": '("SpaceX" OR "Starlink") ("IPO" OR "上場" OR "S-1" OR "NASDAQ" OR "NYSE")'
     },
@@ -395,13 +397,13 @@ UPCOMING_IPO_WATCHLIST = [
         "stage_label": "🟠 上場準備・承認監視候補（AI・クラウド）",
         "name": "Sakana AI（サカナAI）",
         "market": "東証プライム / グロース（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場検証中",
+        "listing_date_disp": "マルチソース上場実態検証中",
         "offer_info": "JPX/市場データ照合中",
         "bb_info": "JPX・Yahoo!ファイナンスIPO照合中",
-        "lead_underwriter": "野村證券 / SMBC日興証券 / モルガン・スタンレー（観測）",
+        "lead_underwriter": "野村證券 / SMBC日興証券 / モルガン・スタンレー（観測）（※静的参考メモ・最新状況は公式リンク参照）",
         "absorption_scale": "大型グロース〜プライム（機関・海外勢参入型）",
         "theme": "進化的モデルマージ技術・日本発の次世代生成AIユニコーン",
-        "business_desc": "元Google Brainのトップ研究者らが東京で創業した日本発のAIユニコーン企業。少量の計算資源で複数のAIモデルを自動融合させる独自技術を持ち、NVIDIAや国内メガバンク・大手通信各社が出資参画。日本の国策AI・ソブリンAI開発の中核を担う存在です。",
+        "business_desc": "元Google Brainのトップ研究者らが東京で創業した日本発のAIユニコーン企業。少量の計算資源で複数のAIモデルを自動融合させる独自技術を持ち、NVIDIAや国内メガバンク・大手通信各社が出資参画。日本の国策AI・ソブリンAI開発の中核を担う存在です。（※静的参考メモ・最新状況は公式リンク参照）",
         "supply_outlook": "AI・半導体テーマとの親和性が極めて高く、上場承認が発表されれば国内AI関連株（さくらインターネット・PKSHA等）の連れ高トリガーになりやすい注目案件です。",
         "query": '"Sakana AI" ("上場" OR "IPO" OR "資金調達" OR "新規上場")'
     },
@@ -415,10 +417,10 @@ UPCOMING_IPO_WATCHLIST = [
         "listing_date_disp": "マルチソース上場検証中",
         "offer_info": "JPX/市場データ照合中",
         "bb_info": "JPX・Yahoo!ファイナンスIPO照合中",
-        "lead_underwriter": "野村證券 / 大和証券 / みずほ証券（観測）",
+        "lead_underwriter": "野村證券 / 大和証券 / みずほ証券（観測）（※静的参考メモ・最新状況は公式リンク参照）",
         "absorption_scale": "超大型プライム（半導体セクター中核）",
         "theme": "EUVフォトレジスト世界首位級・最先端半導体材料インフラ",
-        "business_desc": "最先端半導体製造に不可欠なEUV（極端紫外線）露光用フォトレジストで世界トップシェアを誇る化学材料メーカー。JICによる非公開化を経て業界再編と研究開発投資を加速させており、半導体前工程セクターのバリュエーション基準となる大型再上場候補です。",
+        "business_desc": "最先端半導体製造に不可欠なEUV（極端紫外線）露光用フォトレジストで世界トップシェアを誇る化学材料メーカー。JICによる非公開化を経て業界再編と研究開発投資を加速させており、半導体前工程セクターのバリュエーション基準となる大型再上場候補です。（※静的参考メモ・最新状況は公式リンク参照）",
         "supply_outlook": "東京エレクトロン・SCREEN・トリケミカル研究所など半導体材料・装置株と強い相関を持ち、再上場観測報道が出るたびに材料セクター全体の再評価買いを誘発します。",
         "query": '"JSR" ("再上場" OR "IPO" OR "新規上場" OR "半導体")'
     },
@@ -432,10 +434,10 @@ UPCOMING_IPO_WATCHLIST = [
         "listing_date_disp": "2024-12-18 上場済（プライム大型）",
         "offer_info": "公開価格 1,455円 ／ 初値 1,440円（公募比 -1.0%）",
         "bb_info": "BB完了・東証プライム売買代金上位常連",
-        "lead_underwriter": "三菱UFJモルガン・スタンレー / 野村 / SMBC日興",
+        "lead_underwriter": "三菱UFJモルガン・スタンレー / 野村 / SMBC日興（※静的参考メモ・最新状況は公式リンク参照）",
         "absorption_scale": "約1,200億円（超大型プライム・高流動性）",
         "theme": "AIデータセンター向け大容量エンタープライズSSD・3D NANDフラッシュ世界大手",
-        "business_desc": "旧東芝メモリを源流とする世界屈指のフラッシュメモリ専業メーカー。AIサーバーの学習・推論データ爆発に伴うエンタープライズ向け大容量SSD需要の急拡大を背景に、業績回復と設備投資サイクルの恩恵を直接受ける東証プライムの大型IPO銘柄です。",
+        "business_desc": "旧東芝メモリを源流とする世界屈指のフラッシュメモリ専業メーカー。AIサーバーの学習・推論データ爆発に伴うエンタープライズ向け大容量SSD需要の急拡大を背景に、業績回復と設備投資サイクルの恩恵を直接受ける東証プライムの大型IPO銘柄です。（※静的参考メモ・最新状況は公式リンク参照）",
         "supply_outlook": "超大型上場のため初値は公募価格近辺で落ち着いたものの、上場後の業績モメンタムとAIメモリ需要を背景に機関投資家の組み入れが進み、セカンダリー相場で強いトレンドを形成しやすい典型例です。",
         "query": '"キオクシア" 株価'
     },
@@ -449,10 +451,10 @@ UPCOMING_IPO_WATCHLIST = [
         "listing_date_disp": "2024-12-19 上場済（宇宙グロース）",
         "offer_info": "公開価格 480円 ／ 初値 603円（公募比 +25.6%）",
         "bb_info": "BB完了・防衛省/官公庁向けSAR衛星案件",
-        "lead_underwriter": "野村證券",
+        "lead_underwriter": "野村證券（※静的参考メモ・最新状況は公式リンク参照）",
         "absorption_scale": "約138億円（中型グロース・テーマ性特化）",
         "theme": "小型SAR（合成開口レーダー）衛星コンステレーション開発・安全保障ソリューション",
-        "business_desc": "天候や昼夜を問わず地表を高精細観測できる小型SAR衛星を自社開発・打ち上げ・解析まで一気通貫で提供する宇宙ベンチャー。防衛省や防災インフラ向けの長期契約が拡大しており、QPS研究所と並ぶ日本の宇宙国策グロースの双璧です。",
+        "business_desc": "天候や昼夜を問わず地表を高精細観測できる小型SAR衛星を自社開発・打ち上げ・解析まで一気通貫で提供する宇宙ベンチャー。防衛省や防災インフラ向けの長期契約が拡大しており、QPS研究所と並ぶ日本の宇宙国策グロースの双璧です。（※静的参考メモ・最新状況は公式リンク参照）",
         "supply_outlook": "公開価格480円から初値603円（+25.6%）と健全な初値形成後、宇宙・防衛予算関連の材料が出るたびに短期資金が集中しやすい高ボラティリティ銘柄です。ロックアップ解除期日とVWAP支持帯を意識した押し目狙いが有効です。",
         "query": '"Synspective" 株価'
     }
@@ -557,8 +559,22 @@ def get_tse_session_regime() -> dict:
     elif 13 * 60 + 30 <= mins <= 15 * 60 + 30: return {"label": "利益保護・手仕舞い期 (13:30-15:30)", "advice": "新規飛びつきは原則控え、既存建玉の+1.0R到達時50%分割利確・建値以上への逆指値ロックと大引け手仕舞いを優先してください。"}
     return {"label": "場外：翌営業日シナリオ準備期", "advice": "東証立会時間外のため、米市場・ドル円と当日終値・移動平均線から翌営業日の執行計画を事前セットしてください。"}
 
-def get_ticker_combat_profile(full_code: str, genre: str = "", rvol: float = 1.0, yz_vol: float = 0.3) -> dict:
+def get_ticker_combat_profile(full_code: str, genre: str = "", rvol: float = 1.0, yz_vol: float = 0.3, market_cap: float = 0.0) -> dict:
     fc = str(full_code).upper()
+    is_jp = ".T" in fc
+    mcap = float(market_cap or 0.0)
+    if mcap <= 0:
+        mcap = float((STOCK_METADATA_CACHE.get(fc) or {}).get("market_cap", 0.0) or 0.0)
+    if is_jp:
+        if mcap >= 5e11 and "小型" not in genre:
+            return {"tier_class": "Tier1: 超大型・機関コア主力", "cost_rate": 0.0008, "tp_mult": 1.00, "sl_mult": 1.00, "lot_cap_mult": 1.00, "min_rvol_req": 0.85, "max_gu_limit": 3.0}
+        if 0 < mcap < 5e10:
+            return {"tier_class": "Tier3: 小型高ボラ・モメンタム特化", "cost_rate": 0.0020, "tp_mult": 1.15, "sl_mult": 1.12, "lot_cap_mult": 0.60, "min_rvol_req": 1.15, "max_gu_limit": 2.5}
+    else:
+        if mcap >= 1e10 and fc not in SMALL_MOMENTUM_SPEC_CODES and "宇宙" not in genre and "半導体" not in genre:
+            return {"tier_class": "Tier1: 超大型・機関コア主力", "cost_rate": 0.0008, "tp_mult": 1.00, "sl_mult": 1.00, "lot_cap_mult": 1.00, "min_rvol_req": 0.85, "max_gu_limit": 3.0}
+        if 0 < mcap < 2e9:
+            return {"tier_class": "Tier3: 小型高ボラ・モメンタム特化", "cost_rate": 0.0020, "tp_mult": 1.15, "sl_mult": 1.12, "lot_cap_mult": 0.60, "min_rvol_req": 1.15, "max_gu_limit": 2.5}
     if fc in SMALL_MOMENTUM_SPEC_CODES or "小型" in genre or "宇宙" in genre or "グロース" in genre: return {"tier_class": "Tier3: 小型高ボラ・モメンタム特化", "cost_rate": 0.0020, "tp_mult": 1.15, "sl_mult": 1.12, "lot_cap_mult": 0.60, "min_rvol_req": 1.15, "max_gu_limit": 2.5}
     elif fc in HIGH_BETA_VOLATILE_CODES or "半導体" in genre: return {"tier_class": "Tier2: 値嵩ハイベータ主力", "cost_rate": 0.0010, "tp_mult": 1.08, "sl_mult": 1.05, "lot_cap_mult": 0.85, "min_rvol_req": 0.90, "max_gu_limit": 2.8}
     elif fc in DEFENSIVE_LARGE_CODES or "電力" in genre: return {"tier_class": "Tier4: 大型インフラ・バリュー主力", "cost_rate": 0.0007, "tp_mult": 0.85, "sl_mult": 0.90, "lot_cap_mult": 1.00, "min_rvol_req": 0.80, "max_gu_limit": 2.2}
@@ -1188,7 +1204,7 @@ def merge_5m_with_moomoo(df_yf, df_mm, full_code: str, snap_last_price: float = 
     is_jp = str(full_code or "").strip().upper().endswith(".T")
     tz_t = JST if is_jp else (ZoneInfo("America/New_York") if ZoneInfo is not None else timezone(timedelta(hours=-5)))
 
-    def _to_naive_market_df(df_in, is_mm_source: bool = False):
+    def _to_naive_market_df(df_in, is_mm_source: bool = False, ref_yf_df=None):
         if df_in is None or not isinstance(df_in, pd.DataFrame) or df_in.empty:
             return None
         req_cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df_in.columns]
@@ -1209,18 +1225,38 @@ def merge_5m_with_moomoo(df_yf, df_mm, full_code: str, snap_last_price: float = 
             idx_naive = idx.tz_convert(tz_t).tz_localize(None)
         if is_mm_source:
             idx_floored = idx_naive.floor("5min")
-            # moomooが終了時刻ラベル（:05, :10...）で返す場合のみ開始時刻へアライン
-            if len(idx_floored) >= 2 and (idx_floored == idx_naive).all():
-                idx_naive = idx_floored - pd.Timedelta(minutes=5)
+            hm_set = set((idx_floored.hour * 60 + idx_floored.minute).tolist())
+            if is_jp:
+                has_end = (690 in hm_set) or (930 in hm_set)
+                has_start = (540 in hm_set) or (750 in hm_set)
             else:
-                idx_naive = idx_floored
+                has_end = (960 in hm_set)
+                has_start = (570 in hm_set)
+            if has_end and not has_start:
+                shift_min = -5
+            elif has_start and not has_end:
+                shift_min = 0
+            else:
+                shift_min = 0
+                if ref_yf_df is not None and not ref_yf_df.empty and "Close" in ref_yf_df.columns:
+                    maes = {}
+                    for cand_s in (0, -5):
+                        idx_cand = idx_floored + pd.Timedelta(minutes=cand_s)
+                        s_mm_c = pd.Series(d_sub["Close"].values.astype(float), index=idx_cand)
+                        s_mm_c = s_mm_c[~s_mm_c.index.duplicated(keep="last")]
+                        common_idx = s_mm_c.index.intersection(ref_yf_df.index)
+                        if len(common_idx) >= 3:
+                            maes[cand_s] = float(np.mean(np.abs(s_mm_c.loc[common_idx].values - ref_yf_df.loc[common_idx, "Close"].values.astype(float))))
+                    if len(maes) == 2:
+                        shift_min = -5 if maes[-5] < maes[0] else 0
+            idx_naive = idx_floored + pd.Timedelta(minutes=shift_min)
         else:
             idx_naive = idx_naive.floor("5min")
         d_sub.index = idx_naive
         return d_sub[~d_sub.index.duplicated(keep="last")].sort_index()
 
     df_yf_norm = _to_naive_market_df(df_yf, is_mm_source=False)
-    df_mm_norm = _to_naive_market_df(df_mm, is_mm_source=True)
+    df_mm_norm = _to_naive_market_df(df_mm, is_mm_source=True, ref_yf_df=df_yf_norm)
     if df_yf_norm is None:
         merged = df_mm_norm
     elif df_mm_norm is None:
@@ -1230,12 +1266,13 @@ def merge_5m_with_moomoo(df_yf, df_mm, full_code: str, snap_last_price: float = 
         merged = merged[~merged.index.duplicated(keep="last")].sort_index()
 
     if merged is not None and not merged.empty and snap_last_price and float(snap_last_price) > 0:
-        sp = float(snap_last_price)
-        if math.isfinite(sp):
-            merged = merged.copy()
-            merged.iloc[-1, merged.columns.get_loc("Close")] = sp
-            merged.iloc[-1, merged.columns.get_loc("High")] = max(float(merged.iloc[-1]["High"]), sp)
-            merged.iloc[-1, merged.columns.get_loc("Low")] = min(float(merged.iloc[-1]["Low"]), sp)
+        if _is_market_open_now(is_jp) and merged.index[-1].strftime("%Y-%m-%d") == now_market(is_jp).strftime("%Y-%m-%d"):
+            sp = float(snap_last_price)
+            if math.isfinite(sp):
+                merged = merged.copy()
+                merged.iloc[-1, merged.columns.get_loc("Close")] = sp
+                merged.iloc[-1, merged.columns.get_loc("High")] = max(float(merged.iloc[-1]["High"]), sp)
+                merged.iloc[-1, merged.columns.get_loc("Low")] = min(float(merged.iloc[-1]["Low"]), sp)
     return merged
 
 def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int = 120):
@@ -1679,7 +1716,13 @@ def fetch_moomoo_screener_movers() -> list:
                     continue
                 seen.add(fc)
                 nm = str(it.get("name") or "").strip() or fc
-                genre = "半導体・前工程・検査" if any(k in nm.upper() for k in ("NVDA", "AMD", "AVGO", "TSM", "SEMI", "CHIP")) else "AI・防衛・国策"
+                mcap_raw = it.get("market_cap") or it.get("total_market_val") or 0.0
+                try:
+                    mcap_val = float(mcap_raw) if math.isfinite(float(mcap_raw)) else 0.0
+                except Exception:
+                    mcap_val = 0.0
+                STOCK_METADATA_CACHE.setdefault(fc, {"name": nm, "genre": "", "theme": "moomooスクリーナー急動意発掘"})["market_cap"] = mcap_val
+                genre = "半導体・前工程・検査" if any(k in nm.upper() for k in ("NVDA", "AMD", "AVGO", "TSM", "SEMI", "CHIP")) else ""
                 out.append((fc, nm, genre, "moomooスクリーナー急動意発掘", "🐂 moomooスクリーナー"))
                 added_mkt += 1
             if added_mkt > 0:
@@ -1789,8 +1832,13 @@ def load_mem():
 
     adm = ADMIN_EMAIL.strip().lower()
     if adm and adm not in db:
-        db[adm] = {"name": "管理者", "email": adm, "status": "approved", "passcode": gen_code(adm), "pin_hash": hash_pin("0000", adm), "applied_at": ns, "approved_at": ns, "last_seen_ts": 0, "last_seen_str": "-", "fp": "-", "bio_enabled": False, "deep_dive_status": "approved", "deep_dive_allowed": True}
+        db[adm] = {"name": "管理者", "email": adm, "status": "approved", "passcode": "", "pin_hash": "", "applied_at": ns, "approved_at": ns, "last_seen_ts": 0, "last_seen_str": "-", "fp": "-", "bio_enabled": False, "deep_dive_status": "approved", "deep_dive_allowed": True}
         changed = True
+    elif adm and adm in db:
+        if db[adm].get("pin_hash") == hash_pin("0000", adm) or bool(db[adm].get("passcode")):
+            db[adm]["pin_hash"] = ""
+            db[adm]["passcode"] = ""
+            changed = True
 
     seed_records = list(_PERSISTENT_MEMBER_SEEDS)
     raw_extra_seeds = _safe_get_env_or_secret("SEED_MEMBERS_JSON")
@@ -1987,19 +2035,25 @@ def check_and_log_ban_spoof(em: str, nm: str, cfp: str, rhfp: str, p_h: str = ""
     if ADMIN_EMAIL and em_c == ADMIN_EMAIL.strip().lower(): return False, ""
     sec, db = load_sec(), load_mem()
     bf, be, bp, urec = sec.get("banned_fps", {}), sec.get("banned_emails", {}), sec.get("banned_pins", {}), db.get(em_c, {})
+    has_client_entropy = bool(st.session_state.get("client_dfp") or st.query_params.get("dfp") or st.query_params.get("dtok"))
     rs, tgt = [], ""
     if urec.get("status") == "banned" or em_c in be: rs.append("永久BAN対象メールアドレス一致"); tgt = em_c
-    if cfp and cfp != "-" and cfp in bf: rs.append(f"永久BAN環境ハッシュ(FP:{cfp})一致"); tgt = tgt or bf[cfp].get("email", "不明")
-    if rhfp and rhfp != "-" and rhfp in bf: rs.append(f"永久BAN環境ヘッダハッシュ(HFP:{rhfp})一致"); tgt = tgt or bf[rhfp].get("email", "不明")
+    if has_client_entropy and cfp and cfp != "-" and cfp != rhfp and cfp in bf: rs.append(f"永久BAN環境ハッシュ(FP:{cfp})一致"); tgt = tgt or bf[cfp].get("email", "不明")
     if p_h and p_h in bp and em_c != bp[p_h]: rs.append(f"永久BAN会員({bp[p_h]})と同一PINハッシュ一致"); tgt = tgt or bp[p_h]
+    if rhfp and rhfp != "-" and rhfp in bf and not rs:
+        now = now_jst().strftime("%Y-%m-%d %H:%M:%S")
+        logs = sec.get("spoof_logs", [])
+        log = {"time": now, "action": f"ℹ️ 同一HTTPヘッダー参考記録({act})", "input_email": em_c or "未入力", "input_name": nm.strip() or urec.get("name", "不明"), "orig_banned_email": bf[rhfp].get("email", "不明"), "fp": cfp, "raw_hfp": rhfp, "reason": f"同一UA・言語ヘッダー(HFP:{rhfp})一致（ハードブロックなし）"}
+        if not logs or logs[0].get("input_email") != log["input_email"] or logs[0].get("action") != log["action"] or (logs[0].get("time", "")[:16] != now[:16]):
+            logs.insert(0, log); sec["spoof_logs"] = logs[:150]; db_set("sec", sec)
     if rs:
         now, r_str, is_sp = now_jst().strftime("%Y-%m-%d %H:%M:%S"), " / ".join(rs), bool(tgt and em_c and em_c != tgt)
         log = {"time": now, "action": f"🚨 なりすまし{act}検知（※HTTPヘッダー環境ハッシュ＆日次HMACトークン照合）" if is_sp else f"🚫 永久BAN遮断({act})", "input_email": em_c or "未入力", "input_name": nm.strip() or urec.get("name", "不明"), "orig_banned_email": tgt or em_c, "fp": cfp, "raw_hfp": rhfp, "reason": r_str}
         logs = sec.get("spoof_logs", [])
         if not logs or logs[0].get("input_email") != log["input_email"] or logs[0].get("action") != log["action"] or (logs[0].get("time", "")[:16] != now[:16]):
             logs.insert(0, log); sec["spoof_logs"] = logs[:150]
-        for fp_val in (cfp, rhfp):
-            if fp_val and fp_val != "-": sec.setdefault("banned_fps", {})[fp_val] = {"email": tgt or em_c, "name": log["input_name"], "banned_at": now, "reason": r_str}
+        if has_client_entropy and cfp and cfp != "-" and cfp != rhfp:
+            sec.setdefault("banned_fps", {})[cfp] = {"email": tgt or em_c, "name": log["input_name"], "banned_at": now, "reason": r_str}
         if em_c: sec.setdefault("banned_emails", {})[em_c] = {"name": log["input_name"], "banned_at": now, "orig": tgt or em_c}
         db_set("sec", sec)
         return True, r_str
@@ -2201,12 +2255,18 @@ def register_biometric_device_db(user_email: str, bio_token: str = ""):
     em_c = user_email.strip().lower()
     if not em_c: return
     db, sec, rhfp, cfp, now_ts, now_str = load_mem(), load_sec(), get_raw_header_fp(), get_client_fp(), int(time.time()), now_jst().strftime("%Y-%m-%d %H:%M")
+    dtok = str(st.query_params.get("dtok") or st.session_state.get("client_dtok") or "").strip()
+    if not dtok:
+        dtok = secrets.token_urlsafe(32)
+    dtok_hash = hashlib.sha256(dtok.encode("utf-8")).hexdigest()[:24]
+    st.session_state["client_dtok"] = dtok
+    st.query_params["dtok"] = dtok
     tok = bio_token or gen_tok(em_c, "session_keep")
-    if em_c in db: db[em_c].update({"bio_enabled": True, "fp": cfp, "raw_hfp": rhfp, "last_seen_ts": now_ts, "last_seen_str": now_str}); db_set("mem", db)
-    dev_entry = {"email": em_c, "token": tok, "fp": cfp, "raw_hfp": rhfp, "updated_ts": now_ts}
+    fp_store = cfp if (st.session_state.get("client_dfp") or st.query_params.get("dfp")) else "-"
+    if em_c in db: db[em_c].update({"bio_enabled": True, "fp": fp_store, "raw_hfp": rhfp, "last_seen_ts": now_ts, "last_seen_str": now_str}); db_set("mem", db)
+    dev_entry = {"email": em_c, "token": tok, "dtok_hash": dtok_hash, "fp": fp_store, "raw_hfp": rhfp, "updated_ts": now_ts}
     bio_map = sec.setdefault("device_bio_map", {})
-    if rhfp and rhfp != "-": bio_map[rhfp] = dev_entry
-    if cfp and cfp != "-": bio_map[cfp] = dev_entry
+    bio_map[dtok_hash] = dev_entry
     bio_map.pop("default_bio_device", None); db_set("sec", sec)
 
 def render_biometric_bridge(mode="login", user_email="", bio_token=""):
@@ -2215,17 +2275,19 @@ def render_biometric_bridge(mode="login", user_email="", bio_token=""):
         lbl = "✅ 端末環境トークン・ワンタップ登録済" if db.get(user_email, {}).get("bio_enabled") else "🔑 この端末環境をワンタップ登録"
         if st.button(lbl, key=f"bio_{user_email}", use_container_width=True): register_biometric_device_db(user_email, bio_token); st.success("✅ この端末のHTTPヘッダー環境ハッシュ＆日次HMACトークン認証を登録しました")
         return
-    bio_map = sec.get("device_bio_map", {}); mp = bio_map.get(cfp) or bio_map.get(rhfp)
+    bio_map = sec.get("device_bio_map", {})
+    dtok = str(st.query_params.get("dtok") or st.session_state.get("client_dtok") or "").strip()
+    dtok_hash = hashlib.sha256(dtok.encode("utf-8")).hexdigest()[:24] if dtok else ""
+    mp = bio_map.get(dtok_hash) if dtok_hash else None
     if st.button("🔑 登録済み端末：環境ハッシュ / ワンタップで即ログイン", use_container_width=True, type="primary"):
         if mp and mp.get("email"):
             tem = mp["email"].strip().lower(); urec = db.get(tem, {})
-            fp_matched = (mp.get("fp") == cfp or mp.get("raw_hfp") == rhfp)
+            dtok_matched = bool(dtok_hash and mp.get("dtok_hash") and hmac.compare_digest(str(mp.get("dtok_hash", "")), dtok_hash))
             tok_valid = bool(mp.get("token")) and hmac.compare_digest(str(mp.get("token")), gen_tok(tem, "session_keep"))
             is_b, _ = check_and_log_ban_spoof(tem, urec.get("name", ""), cfp, rhfp, urec.get("pin_hash", ""), "ワンタップログイン")
             if is_b or urec.get("status") == "banned": st.error("💀 このアカウントまたは端末は永久BAN（アクセス禁止）されています。")
             elif urec.get("status") == "suspended": st.error("🚫 アカウント一時停止中です。")
-            elif (cfp in sec.get("banned_fps", {}) or rhfp in sec.get("banned_fps", {})) and (not ADMIN_EMAIL or tem != ADMIN_EMAIL.strip().lower()): st.error("🚫 端末制限中です。")
-            elif not fp_matched or not tok_valid: st.warning("⚠️ 端末トークンの有効期限切れ、またはHTTPヘッダー環境ハッシュが一致しません。下のフォームから専用コードで再認証してください。")
+            elif not dtok_matched or not tok_valid: st.warning("⚠️ 端末トークンの有効期限切れ、または端末トークンが一致しません。下のフォームから専用コードで再認証してください。")
             elif (urec and urec.get("status") == "approved" and urec.get("bio_enabled")) or (ADMIN_EMAIL and tem == ADMIN_EMAIL.strip().lower()):
                 kt = gen_tok(tem, "session_keep"); register_biometric_device_db(tem, kt)
                 st.session_state["authenticated_user"] = tem; st.query_params["u"], st.query_params["t"] = tem, kt; st.rerun()
@@ -2233,7 +2295,7 @@ def render_biometric_bridge(mode="login", user_email="", bio_token=""):
         else:
             is_b, _ = check_and_log_ban_spoof("", "未認証端末", cfp, rhfp, "", "ワンタップ試行")
             if is_b: st.error("💀 この端末は永久BAN（アクセス禁止）されています。")
-            else: st.warning("⚠️ この端末は未登録です。初回は下のフォームから専用コードでログインしてください（次回から自動登録されます）。")
+            else: st.warning("⚠️ この端末は未登録です。初回は専用コードでログインしてください。")
 
 def inject_css():
     font_links = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Plus+Jakarta+Sans:wght@400;600;800&family=JetBrains+Mono:wght@500;700;800&display=swap" media="print" onload="this.media=\'all\'">'
@@ -2504,7 +2566,7 @@ def check_auth():
             if st.form_submit_button("🔓 認証してターミナルを起動", use_container_width=True):
                 cm = ie.strip().lower(); rec = db.get(cm)
                 is_admin_match = bool(adm_c and cm == adm_c and hmac.compare_digest(ic.strip(), ADMIN_PASS))
-                is_member_match = bool(rec and rec.get("status") == "approved" and hmac.compare_digest(ic.strip().upper(), gen_code(cm)))
+                is_member_match = bool(rec and rec.get("status") == "approved" and hmac.compare_digest(ic.strip().upper(), gen_code(cm)) and (not adm_c or cm != adm_c))
                 if is_admin_match or is_member_match:
                     kt = gen_tok(cm, "session_keep"); register_biometric_device_db(cm, kt); st.session_state["authenticated_user"] = cm; st.query_params["u"], st.query_params["t"] = cm, kt; st.rerun()
                 else: st.warning("⚠️ 未承認または専用アクセスコードが異なります。")
@@ -2516,30 +2578,38 @@ def check_auth():
                 if "@" not in am or len(apin.strip()) < 4 or not apin.strip().isdigit(): st.warning("⚠️ 正しいメールアドレスと数字4桁の暗証番号(PIN)を入力してください。")
                 else:
                     cm, ns = am.strip().lower(), now_jst().strftime("%Y-%m-%d %H:%M"); nm, ph = an.strip() or "未入力", hash_pin(apin, cm)
-                    is_b, _ = check_and_log_ban_spoof(cm, nm, cfp, rhfp, ph, "新規登録申請")
-                    if is_b or (db.get(cm) and db[cm].get("status") == "banned"): st.error("💀 セキュリティ監視システムにより、申請は永久ブロックされました。")
+                    if adm_c and cm == adm_c:
+                        st.error("🚫 このメールアドレスは申請できません。")
                     else:
-                        db[cm] = {"name": nm, "email": cm, "status": "pending", "passcode": gen_code(cm), "pin_hash": ph, "applied_at": ns, "approved_at": "-", "last_seen_ts": 0, "last_seen_str": "-", "fp": cfp, "raw_hfp": rhfp, "bio_enabled": False, "deep_dive_status": "none", "deep_dive_allowed": False}; db_set("mem", db)
-                        send_mail(cm, "【YAMASHISHI LAB】会員登録申請の受付完了", f"{nm} 様\n申請を受け付けました。管理者承認後、ログイン画面の『🔐 承認確認・暗号化コード照会』タブにて、暗証番号(PIN)を入力すると専用アクセスコードをご確認いただけます。")
-                        st.success("✅ 申請を受け付けました！承認完了まで今しばらくお待ちください。")
+                        is_b, _ = check_and_log_ban_spoof(cm, nm, cfp, rhfp, ph, "新規登録申請")
+                        existing_st = (db.get(cm) or {}).get("status")
+                        if is_b or existing_st == "banned": st.error("💀 セキュリティ監視システムにより、申請は永久ブロックされました。")
+                        elif existing_st == "approved": st.error("🚫 このメールアドレスは既に登録・承認済みです。")
+                        else:
+                            db[cm] = {"name": nm, "email": cm, "status": "pending", "passcode": gen_code(cm), "pin_hash": ph, "applied_at": ns, "approved_at": "-", "last_seen_ts": 0, "last_seen_str": "-", "fp": cfp, "raw_hfp": rhfp, "bio_enabled": False, "deep_dive_status": "none", "deep_dive_allowed": False}; db_set("mem", db)
+                            send_mail(cm, "【YAMASHISHI LAB】会員登録申請の受付完了", f"{nm} 様\n申請を受け付けました。管理者承認後、ログイン画面の『🔐 承認確認・暗号化コード照会』タブにて、暗証番号(PIN)を入力すると専用アクセスコードをご確認いただけます。")
+                            st.success("✅ 申請を受け付けました！承認完了まで今しばらくお待ちください。")
     with tab_vault:
         st.caption("🛡️ 第三者による盗み見を防止するため、**申請時のメールアドレス** と **秘密の4桁暗証番号(PIN)** の両方が一致した場合のみ専用アクセスコードを開示します。")
         with st.form("vault_check"):
             chk_em, chk_pin = st.text_input("📧 申請したメールアドレス").strip().lower(), st.text_input("🔢 申請時に設定した4桁の暗証番号 (PIN)", type="password", max_chars=4).strip()
             if st.form_submit_button("🔍 本人確認して承認ステータスを照会", use_container_width=True):
-                u_info = db.get(chk_em)
-                is_b, _ = check_and_log_ban_spoof(chk_em, (u_info or {}).get("name", ""), cfp, rhfp, hash_pin(chk_pin, chk_em) if chk_pin else "", "コード照会")
-                if is_b or (u_info and u_info.get("status") == "banned"): st.error("💀 このアカウントまたは端末は永久BANされています。")
-                elif not u_info: st.error("❌ 該当する申請データが見つかりません。")
-                elif not u_info.get("pin_hash"):
-                    st.error("🚫 このアカウントはPIN未設定のためコード照会できません。管理者にお問い合わせください。")
-                elif not verify_pin(u_info.get("pin_hash", ""), chk_pin, chk_em):
-                    st.error("🚫 暗証番号(PIN)が一致しません。")
-                elif u_info.get("status") == "approved":
-                    if len(u_info.get("pin_hash", "")) < 24: u_info["pin_hash"] = hash_pin(chk_pin, chk_em); db[chk_em] = u_info; db_set("mem", db)
-                    st.success(f"🎉 本人確認完了・承認済みです！専用アクセスコード: **`{u_info.get('passcode', gen_code(chk_em))}`**")
-                elif u_info.get("status") == "pending": st.info("⏳ 本人確認完了：現在、管理者の承認審査待ちです。")
-                else: st.error("🚫 現在このアカウントは一時停止中または利用できません。")
+                if adm_c and chk_em == adm_c:
+                    st.error("🚫 管理者アカウントのコード照会はできません。")
+                else:
+                    u_info = db.get(chk_em)
+                    is_b, _ = check_and_log_ban_spoof(chk_em, (u_info or {}).get("name", ""), cfp, rhfp, hash_pin(chk_pin, chk_em) if chk_pin else "", "コード照会")
+                    if is_b or (u_info and u_info.get("status") == "banned"): st.error("💀 このアカウントまたは端末は永久BANされています。")
+                    elif not u_info: st.error("❌ 該当する申請データが見つかりません。")
+                    elif not u_info.get("pin_hash"):
+                        st.error("🚫 このアカウントはPIN未設定のためコード照会できません。管理者にお問い合わせください。")
+                    elif not verify_pin(u_info.get("pin_hash", ""), chk_pin, chk_em):
+                        st.error("🚫 暗証番号(PIN)が一致しません。")
+                    elif u_info.get("status") == "approved":
+                        if len(u_info.get("pin_hash", "")) < 24: u_info["pin_hash"] = hash_pin(chk_pin, chk_em); db[chk_em] = u_info; db_set("mem", db)
+                        st.success(f"🎉 本人確認完了・承認済みです！専用アクセスコード: **`{u_info.get('passcode', gen_code(chk_em))}`**")
+                    elif u_info.get("status") == "pending": st.info("⏳ 本人確認完了：現在、管理者の承認審査待ちです。")
+                    else: st.error("🚫 現在このアカウントは一時停止中または利用できません。")
     st.stop()
 
 check_auth()
@@ -2606,7 +2676,7 @@ def _compute_real_audit_metrics() -> dict:
     gem_ok = bool(load_gemini_cfg().get("api_key"))
     ledger = db_get("daily_forward_ledger", {})
     ledger_entries = len(ledger) if isinstance(ledger, dict) else 0
-    return {"health_score": int(np.clip(100 - min(25, err_cnt * 2) - sim_pen, 55, 100)), "err_cnt": err_cnt, "sim_pen": sim_pen, "gem_ok": gem_ok, "ledger_entries": ledger_entries}
+    return {"health_score": int(np.clip(100 - err_cnt * 2 - sim_pen, 0, 100)), "err_cnt": err_cnt, "sim_pen": sim_pen, "gem_ok": gem_ok, "ledger_entries": ledger_entries}
 
 def render_user_manual_page():
     st.markdown('<div class="glass-header" style="border-left:4px solid #38bdf8;"><div style="font-size:18px;font-weight:800;color:#f8fafc;">📖 YAMASHISHI LAB 公式説明書・用語＆アルゴリズム辞典</div><div style="font-size:11.5px;color:#94a3b8;margin-top:4px;">銘柄カードに表示される独自指標・執行グレード・3階層MTF・チャート記号・リークフリー検証の意味と実戦での使い方をわかりやすく解説します。</div></div>', unsafe_allow_html=True)
@@ -2744,7 +2814,10 @@ with st.sidebar:
     if st.button("🚪 ログアウト", use_container_width=True):
         cu_l, db_l = st.session_state.get("authenticated_user"), load_mem()
         if cu_l in db_l: db_l[cu_l]["last_seen_ts"] = 0; db_set("mem", db_l)
-        st.session_state["authenticated_user"] = None; st.query_params.clear(); st.rerun()
+        saved_dtok = str(st.query_params.get("dtok") or st.session_state.get("client_dtok") or "").strip()
+        st.session_state["authenticated_user"] = None; st.query_params.clear()
+        if saved_dtok: st.query_params["dtok"] = saved_dtok
+        st.rerun()
 
 def render_admin_control_center():
     adm_c_page = ADMIN_EMAIL.strip().lower()
@@ -2891,9 +2964,9 @@ def render_admin_control_center():
             elif b1.button("▶️ 利用再開", use_container_width=True): db_m[target_em]["status"] = "approved"; db_set("mem", db_m); st.rerun()
             if b2.button("🚫 永久BAN", use_container_width=True):
                 db_m[target_em]["status"] = "banned"; now_s = now_jst().strftime("%Y-%m-%d %H:%M:%S")
-                for f_k in ("fp", "raw_hfp"):
-                    val = db_m[target_em].get(f_k)
-                    if val and val != "-": sec_m.setdefault("banned_fps", {})[val] = {"email": target_em, "banned_at": now_s, "reason": "管理者強制永久BAN（※HTTPヘッダー環境ハッシュ＆日次HMACトークン照合）"}
+                fp_v = db_m[target_em].get("fp"); rhfp_v = db_m[target_em].get("raw_hfp")
+                if fp_v and fp_v != "-" and fp_v != rhfp_v:
+                    sec_m.setdefault("banned_fps", {})[fp_v] = {"email": target_em, "banned_at": now_s, "reason": "管理者強制永久BAN（※HTTPヘッダー環境ハッシュ＆日次HMACトークン照合）"}
                 sec_m.setdefault("banned_emails", {})[target_em] = {"banned_at": now_s, "orig": target_em}; db_set("mem", db_m); db_set("sec", sec_m); st.rerun()
             if b3.button("🗑️ 完全削除", use_container_width=True): del db_m[target_em]; db_set("mem", db_m); st.rerun()
             dd_is_ok = (db_m[target_em].get("deep_dive_status") == "approved") or bool(db_m[target_em].get("deep_dive_allowed", False))
@@ -3042,13 +3115,17 @@ def search_single_query(q: str, max_r: int, trusted_only: bool = False, max_age_
     except Exception as e: record_system_error(f"search_single_query:{lang}", e, f"Query: {effective_q}")
     return res
 
-def _infer_genre_from_text(txt: str) -> str:
+def _infer_genre_from_text(txt: str, full_code: str = "", market_cap: float = 0.0) -> str:
     tu = (txt or "").upper()
     if any(k in tu for k in ["半導体", "ウエハ", "EUV", "HBM", "GPU", "チップ", "ファウンドリ", "検査装置", "NVIDIA", "NVDA", "TSMC", "AVGO", "AMD", "SEMICONDUCTOR", "CHIP", "WAFER", "FOUNDRY"]): return "半導体・前工程・検査"
     if any(k in tu for k in ["防衛", "自衛隊", "重工", "国策", "AI", "人工知能", "クラウド", "サイバー", "銀行", "商社", "DEFENSE", "CLOUD", "CYBER", "SOFTWARE", "BANK"]): return "AI・防衛・国策"
     if any(k in tu for k in ["電力", "原発", "送電", "電線", "光ファイバー", "データセンター", "液冷", "原子炉", "POWER", "UTILITY", "NUCLEAR", "GRID", "ENERGY", "DATA CENTER"]): return "AI電力・超電導・電線"
     if any(k in tu for k in ["宇宙", "衛星", "ロケット", "月面", "量子", "ドローン", "ロボット", "SPACE", "SATELLITE", "ROCKET", "QUANTUM", "ROBOT", "AEROSPACE"]): return "宇宙・量子・次世代テック"
-    return "小型急騰・仕手・モメンタム"
+    is_jp = str(full_code or "").upper().endswith(".T")
+    mcap = float(market_cap or 0.0)
+    if any(k in tu for k in ["小型", "仕手", "グロース", "創薬", "バイオ", "ミーム", "MEME", "SMALL CAP", "MICRO CAP", "BIOTECH", "PENNY"]) or (mcap > 0 and ((is_jp and mcap < 5e10) or ((not is_jp) and mcap < 2e9))):
+        return "小型急騰・仕手・モメンタム"
+    return "その他・一般主力"
 
 def _clean_corp_name(raw_name: str) -> str:
     s = html.unescape(str(raw_name or "")).strip()
@@ -3295,8 +3372,9 @@ def fetch_us_market_movers() -> list:
                 if px < 5.0 or vol < 500000: continue
                 raw_nm = _clean_corp_name(q.get("longName") or q.get("shortName") or sym)
                 sec_str = f"{raw_nm} {q.get('sector', '')} {q.get('industry', '')}"
-                genre = _infer_genre_from_text(sec_str)
-                STOCK_METADATA_CACHE[sym] = {"name": raw_nm or sym, "genre": genre, "theme": "米国全市場スクリーナー急動意発掘"}
+                mcap = float(q.get("marketCap") or 0.0)
+                genre = _infer_genre_from_text(sec_str, full_code=sym, market_cap=mcap)
+                STOCK_METADATA_CACHE[sym] = {"name": raw_nm or sym, "genre": genre, "theme": "米国全市場スクリーナー急動意発掘", "market_cap": mcap}
                 out_ep.append((sym, raw_nm or sym, genre, "米国全市場スクリーナー急動意発掘", "US_SCREENER"))
         except Exception as e_ep:
             record_system_error("fetch_us_market_movers:ep", e_ep, f"URL: {ep_url}")
@@ -3381,7 +3459,7 @@ def discover_challenger_tickers(existing_codes_tuple: tuple) -> list:
         seen.add(fc)
         meta = resolve_ticker_metadata(fc)
         nm_use = item[1] if item[1] != fc else meta["name"]
-        genre_use = _infer_genre_from_text(nm_use) if item[2] == "AI・防衛・国策" else item[2]
+        genre_use = _infer_genre_from_text(nm_use, full_code=fc, market_cap=float(meta.get("market_cap") or 0.0)) if (not item[2] or item[2] == "AI・防衛・国策") else item[2]
         tup_m = (fc, nm_use, genre_use, item[3], item[4] if len(item) >= 5 else "🐂 moomooスクリーナー")
         if str(fc).endswith(".T"):
             if len(jp_challengers) < 4:
@@ -3725,8 +3803,10 @@ def _fetch_moomoo_impact_news(max_age_hours: float = 18.0) -> list:
             seen_titles.add(nt)
             desc = str(it.get("summary") or t).strip()
             pub_raw = str(it.get("pub_date") or "").strip()
-            age_h = _parse_news_age_hours(pub_raw) if pub_raw else 1.5
-            if age_h > float(max_age_hours):
+            if not pub_raw:
+                continue
+            age_h = _parse_news_age_hours(pub_raw)
+            if age_h >= 99.0 or age_h > float(max_age_hours):
                 continue
             src_txt = f"moomoo({it.get('source') or 'Wire'})"
             extracted = [x[0] for x in _extract_tickers_from_text(f"{t} {desc}")]
@@ -4040,11 +4120,19 @@ def _verify_ipo_status_multisource(card_obj: dict) -> dict:
     is_us = bool(item.get("is_us", False)) or ("米国" in str(item.get("market", ""))) or ("🟣" in str(item.get("stage_label", "")))
     c_raw = str(item.get("code", "未定")).strip().upper()
     headers_web = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36", "Accept": "application/json,text/html,*/*"}
-    headers_sec = {"User-Agent": "YamashishiLabQuantResearch contact@yamashishi-lab.example.com", "Accept": "application/json"}
+    sec_ua = _safe_get_env_or_secret("SEC_USER_AGENT")
 
-    en_tokens = [tok.upper() for tok in re.findall(r"[A-Za-z0-9]{3,}", en_name) if tok.upper() not in {"INC", "CORP", "LTD", "HOLDINGS", "GROUP", "STARLINK"}]
+    en_tokens = [tok.upper() for tok in re.findall(r"[A-Za-z0-9]{3,}", en_name) if tok.upper() not in {"INC", "CORP", "LTD", "HOLDINGS", "GROUP", "STARLINK", "TECH", "AI", "ENERGY", "LAB", "LABS", "SPACE", "FINANCE", "CAPITAL", "SYSTEMS", "DATA", "CLOUD"}]
     if not en_tokens and en_name:
         en_tokens = [en_name.upper()]
+
+    def _matches_en_strict(target_text: str) -> bool:
+        if not target_text:
+            return False
+        t_up = target_text.upper()
+        if en_name and re.search(rf"(?<![A-Z0-9]){re.escape(en_name.upper())}(?![A-Z0-9])", t_up):
+            return True
+        return bool(en_tokens) and all(re.search(rf"(?<![A-Z0-9]){re.escape(tk)}(?![A-Z0-9])", t_up) for tk in en_tokens)
 
     def _src_a_market() -> dict:
         res_a = {"ok": False, "listed": False, "ticker": "", "exchange": "", "listing_date": "", "first_open": None, "curr_px": None, "chg_pct": 0.0, "rvol": 1.0, "period_range": "-", "from_high_pct": 0.0, "ann_vol": 0.0, "turnover_m": 0.0, "curr_vol": 0, "summary": "未確認"}
@@ -4065,7 +4153,7 @@ def _verify_ipo_status_multisource(card_obj: dict) -> dict:
                 sym = str(q.get("symbol", "")).strip().upper()
                 if not sym or sym in DELISTED_OR_INVALID_CODES: continue
                 q_names = f"{q.get('longname', '')} {q.get('shortname', '')}".upper()
-                if any(tk in q_names for tk in en_tokens):
+                if _matches_en_strict(q_names):
                     if sym not in cand_syms:
                         cand_syms.append(sym)
                     if not res_a["exchange"]:
@@ -4124,6 +4212,11 @@ def _verify_ipo_status_multisource(card_obj: dict) -> dict:
     def _src_b_regulator() -> dict:
         res_b = {"ok": False, "approved": False, "listed_doc": False, "doc_type": "", "filing_date": "", "code4": "", "summary": "未確認"}
         if is_us:
+            if not sec_ua:
+                res_b["summary"] = "SEC(SEC_USER_AGENT未設定・未確認)"
+                res_b["ok"] = False
+                return res_b
+            headers_sec = {"User-Agent": sec_ua, "Accept": "application/json"}
             try:
                 sec_url = f"https://efts.sec.gov/LATEST/search-index?q={urllib.parse.quote(en_name)}&forms=S-1,424B4,8-A12B"
                 raw_b = http_get_bytes(sec_url, headers=headers_sec, timeout=4.5)
@@ -4134,7 +4227,7 @@ def _verify_ipo_status_multisource(card_obj: dict) -> dict:
                 for h in hits[:10]:
                     src_d = h.get("_source") or {}
                     disp_names = " ".join(src_d.get("display_names") or []).upper()
-                    if any(tk in disp_names for tk in en_tokens):
+                    if _matches_en_strict(disp_names):
                         frm = str(src_d.get("form") or "").upper()
                         fdt = str(src_d.get("file_date") or "")
                         if frm: matched_forms.append(frm)
@@ -4478,7 +4571,7 @@ def fetch_real_ipo_growth_analysis() -> dict:
                 fallback_px = float(m_d.get("curr_px") or init_px or offer_px or 0.0)
                 offer_str = fmt_px(float(offer_px), is_jp, c) if (offer_px is not None and float(offer_px) > 0) else "非公表 / 市場実測"
                 init_str = f"{fmt_px(float(init_px), is_jp, c)} ({round(((float(init_px) - float(offer_px)) / float(offer_px)) * 100.0, 1):+.1f}%)" if (offer_px and init_px and float(offer_px) > 0 and float(init_px) > 0) else (f"{fmt_px(float(init_px), is_jp, c)} (初日始値実測)" if init_px else "実測中")
-                return {"code": code_disp, "full_code": c, "name": name, "market": mkt, "theme": theme, "listing_date": listing_date_str, "days_since_listing": days_since_listing, "lockup_alert": lockup_alert, "lockup_note": lockup_note, "offer_price_str": offer_str, "initial_price_str": init_str, "curr_vs_init_str": "0.0%", "lead_underwriter": p_info.get("lead_underwriter") or hist_meta.get("lead_underwriter", "-"), "absorption_scale": p_info.get("absorption_scale") or hist_meta.get("absorption_scale", "-"), "ipo_meta_note": hist_meta.get("note", ""), "verify_badge_text": v_badge, "price": fmt_px(fallback_px, is_jp, c) if fallback_px > 0 else "データ取得中", "chg_pct": float(m_d.get("chg_pct", 0.0)), "period_range": str(m_d.get("period_range", "-")), "from_high_pct": float(m_d.get("from_high_pct", 0.0)), "curr_vol": int(m_d.get("curr_vol", 0)), "rvol": float(m_d.get("rvol", 1.0)), "ann_vol": float(m_d.get("ann_vol", 0.0)), "turnover_m_yen": float(m_d.get("turnover_m", 0.0)), "turnover_unit": "百万円" if is_jp else "M$", "score": 68 if p_info else 55, "tier": "⚡ A級昇格：マルチソース上場確認・実測監視中" if p_info else "🛡️ B級残留：基準メタデータ監視モード", "latest_headline": p_info.get("latest_headline") or "直近の特段の悪材料なし・需給推移中", "kabutan_url": kabutan_u, "yahoo_url": yahoo_u, "jpx_ipo_url": jpx_u}
+                return {"code": code_disp, "full_code": c, "name": name, "market": mkt, "theme": theme, "listing_date": listing_date_str, "days_since_listing": days_since_listing, "lockup_alert": lockup_alert, "lockup_note": lockup_note, "offer_price_str": offer_str, "initial_price_str": init_str, "curr_vs_init_str": "0.0%", "lead_underwriter": p_info.get("lead_underwriter") or hist_meta.get("lead_underwriter", "-"), "absorption_scale": p_info.get("absorption_scale") or hist_meta.get("absorption_scale", "-"), "ipo_meta_note": hist_meta.get("note", ""), "verify_badge_text": v_badge, "price": fmt_px(fallback_px, is_jp, c) if fallback_px > 0 else "データ取得中", "chg_pct": float(m_d.get("chg_pct", 0.0)), "period_range": str(m_d.get("period_range", "-")), "from_high_pct": float(m_d.get("from_high_pct", 0.0)), "curr_vol": int(m_d.get("curr_vol", 0)), "rvol": float(m_d.get("rvol", 1.0)), "ann_vol": float(m_d.get("ann_vol", 0.0)), "turnover_m_yen": float(m_d.get("turnover_m", 0.0)), "turnover_unit": "百万円" if is_jp else "M$", "score": 68 if p_info else 55, "tier": "⚡ A級昇格：マルチソース上場確認・実測監視中" if p_info else "🛡️ B級残留：基準メタデータ監視モード", "latest_headline": p_info.get("latest_headline") or "直近ニュース未取得（0件または取得失敗のため悪材料なしとは断定不可）", "kabutan_url": kabutan_u, "yahoo_url": yahoo_u, "jpx_ipo_url": jpx_u}
 
             cl, hi, lo, vo = [df[col].values.astype(float) for col in ["Close", "High", "Low", "Volume"]]
             curr_px, prev_px = float(cl[-1]), float(cl[-2]) if len(cl) >= 2 else float(cl[-1])
@@ -4500,7 +4593,7 @@ def fetch_real_ipo_growth_analysis() -> dict:
                 init_str = f"{fmt_px(float(init_px), is_jp, c)} (初日始値実測)" if (init_px is not None and float(init_px) > 0) else "実測中"
             curr_vs_init_str = f"{round(((curr_px - float(init_px)) / float(init_px)) * 100.0, 1):+.1f}%" if (init_px is not None and float(init_px) > 0) else "-"
             range_str = f"{fmt_px(period_low, is_jp, c)} 〜 {fmt_px(period_high, is_jp, c)}"
-            return {"code": code_disp, "full_code": c, "name": name, "market": mkt, "theme": theme, "listing_date": listing_date_str, "days_since_listing": days_since_listing, "lockup_alert": lockup_alert, "lockup_note": lockup_note, "offer_price_str": offer_str, "initial_price_str": init_str, "curr_vs_init_str": curr_vs_init_str, "lead_underwriter": p_info.get("lead_underwriter") or hist_meta.get("lead_underwriter", "-"), "absorption_scale": p_info.get("absorption_scale") or hist_meta.get("absorption_scale", "-"), "ipo_meta_note": hist_meta.get("note", ""), "verify_badge_text": v_badge, "price": fmt_px(curr_px, is_jp, c), "chg_pct": chg_pct, "period_range": range_str, "from_high_pct": from_high_pct, "curr_vol": int(vo[-1]), "rvol": rvol, "ann_vol": ann_v, "turnover_m_yen": round((curr_px * float(vo[-1])) / 1_000_000.0, 1), "turnover_unit": "百万円" if is_jp else "M$", "score": score, "tier": tier, "latest_headline": re.sub(r"\[.*?\]", "", news_items[0]).strip() if news_items else (p_info.get("latest_headline") or "直近の特段の悪材料なし・需給推移中"), "kabutan_url": kabutan_u, "yahoo_url": yahoo_u, "jpx_ipo_url": jpx_u}
+            return {"code": code_disp, "full_code": c, "name": name, "market": mkt, "theme": theme, "listing_date": listing_date_str, "days_since_listing": days_since_listing, "lockup_alert": lockup_alert, "lockup_note": lockup_note, "offer_price_str": offer_str, "initial_price_str": init_str, "curr_vs_init_str": curr_vs_init_str, "lead_underwriter": p_info.get("lead_underwriter") or hist_meta.get("lead_underwriter", "-"), "absorption_scale": p_info.get("absorption_scale") or hist_meta.get("absorption_scale", "-"), "ipo_meta_note": hist_meta.get("note", ""), "verify_badge_text": v_badge, "price": fmt_px(curr_px, is_jp, c), "chg_pct": chg_pct, "period_range": range_str, "from_high_pct": from_high_pct, "curr_vol": int(vo[-1]), "rvol": rvol, "ann_vol": ann_v, "turnover_m_yen": round((curr_px * float(vo[-1])) / 1_000_000.0, 1), "turnover_unit": "百万円" if is_jp else "M$", "score": score, "tier": tier, "latest_headline": re.sub(r"\[.*?\]", "", news_items[0]).strip() if news_items else (p_info.get("latest_headline") or "直近ニュース未取得（0件または取得失敗のため悪材料なしとは断定不可）"), "kabutan_url": kabutan_u, "yahoo_url": yahoo_u, "jpx_ipo_url": jpx_u}
         except Exception as e_item: record_system_error(f"fetch_real_ipo_growth_analysis:{c}", e_item); return None
 
     with ThreadPoolExecutor(max_workers=6) as ex:
@@ -4769,7 +4862,7 @@ def fetch_earnings_days_left(full_code: str):
         elif hasattr(cal, "loc") and "Earnings Date" in cal.index:
             row = cal.loc["Earnings Date"]
             dates_found.extend(row.tolist() if hasattr(row, "tolist") else [row])
-        today_d = now_jst().date()
+        today_d = now_market(fc_u.endswith(".T")).date()
         future_days = []
         for d_item in dates_found:
             if d_item is None: continue
@@ -4786,15 +4879,22 @@ def fetch_earnings_days_left(full_code: str):
         return None
 
 def _is_market_open_now(is_jp: bool) -> bool:
-    now_dt = now_jst()
+    now_dt = now_market(is_jp)
+    if now_dt.weekday() >= 5:
+        return False
+    mins = now_dt.hour * 60 + now_dt.minute
     if is_jp:
-        if now_dt.weekday() >= 5: return False
-        mins = now_dt.hour * 60 + now_dt.minute
         return (9 * 60) <= mins <= (15 * 60 + 30)
-    now_utc = datetime.now(timezone.utc)
-    if now_utc.weekday() >= 5: return False
-    utc_mins = now_utc.hour * 60 + now_utc.minute
-    return (13 * 60 + 30) <= utc_mins <= (21 * 60)
+    return (9 * 60 + 30) <= mins <= (16 * 60)
+
+def _is_market_unconfirmed_now(is_jp: bool) -> bool:
+    now_dt = now_market(is_jp)
+    if now_dt.weekday() >= 5:
+        return False
+    mins = now_dt.hour * 60 + now_dt.minute
+    if is_jp:
+        return (9 * 60) <= mins < (16 * 60)
+    return (9 * 60 + 30) <= mins < (16 * 60 + 30)
 
 def _u_curve_vol_factor(mins_jst: int) -> float:
     if 9 * 60 <= mins_jst <= 9 * 60 + 30:
@@ -5650,8 +5750,9 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
         warn_badges += '<span class="pill-badge" style="background:rgba(245,158,11,0.28);border-color:#f59e0b;color:#fde047;font-weight:900;">⚠️S高接近</span>'
 
     disp_expect = float(r_m["fusion_expect_pct"] if has_dd else r_m["expect_pct"])
-    expect_lbl_top = "FUSION EXPECT" if has_dd else "LAB EXPECT"
-    sync_sub_html = f'<div style="font-size:9.5px;font-weight:800;color:{"#6ee7b7" if r_m.get("dd_sync_ok") else "#fde047"};margin-top:2px;">{html.escape(r_m.get("dd_sync_label",""))}</div>' if has_dd else ""
+    expect_lbl_top = "FUSION EXPECT" if (has_dd and (dd_i.get("dd_dir_score") is not None or dd_i.get("has_lab_fusion"))) else "LAB EXPECT"
+    sync_col = "#94a3b8" if r_m.get("dd_sync_ok") is None else ("#6ee7b7" if r_m.get("dd_sync_ok") else "#fde047")
+    sync_sub_html = f'<div style="font-size:9.5px;font-weight:800;color:{sync_col};margin-top:2px;">{html.escape(r_m.get("dd_sync_label",""))}</div>' if has_dd else ""
 
     exp_bar_w = int(np.clip(round(disp_expect), 5, 100))
     exp_bar_grad = "linear-gradient(90deg,#f43f5e,#fb7185,#fde047)" if is_short_card else ("linear-gradient(90deg,#38bdf8,#f97316,#fde047)" if has_dd else "linear-gradient(90deg,#0284c7,#10b981,#fde047)")
@@ -5765,6 +5866,8 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
     disp_code = html.escape(str(r_m["code"]))
     card_cls = "search-result-card" if is_custom else ("rank-card card-short" if is_short_card else ("rank-card card-dd-fused" if has_dd else "rank-card"))
 
+    kelly_html = f'Kelly=<b>{r_m["kelly_pct"]}%</b>' if r_m.get("kelly_valid", False) else 'Kelly=<b>算出不可(検証不足/負エッジ)</b>'
+
     st.markdown(
         f'<div class="{card_cls}">'
         f'<div class="card-top-meta">'
@@ -5805,7 +5908,7 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
         f'<b>■ 執行プロファイル:</b> {html.escape(exec_grade)} ｜ {html.escape(str(r_m.get("combat_tier","")))} (コスト{r_m.get("combat_cost_pct",0.08):.2f}%) ｜ {html.escape(session_reg["label"])}<br>'
         f'<b>■ 重要節目ガード:</b> PDH=<b>{pdh_s}</b> / PDL=<b>{pdl_s}</b> / VWAP+2σ=<b>{vp2_s}</b> / 機関OB=<b>{ob_s}</b> / S高上限=<b>{lim_up_s}</b><br>'
         f'<b>■ 経験ベイズ期待値補正:</b> 実測期待値EV=<b>{ev_r_disp:+.2f}R</b> ｜ ベイズ補正後期待度=<b>{cal_exp_disp:.1f}%</b><br>'
-        f'<b>■ 全クオンツ指標:</b> WKB突破率=<b>{r_m["q_tunnel"]}%</b> / Kyle吸収率=<b>{r_m["kyle_stealth"]}%</b> / VPIN=<b>{r_m["vpin"]}</b> / CLVフローZ=<b>{r_m["ofi_z"]}</b> / Hurst=<b>{r_m["hurst"]}</b> / RSI=<b>{r_m["rsi"]}%</b> / 時間帯RVOL=<b>{r_m["rvol"]}x</b> / 30分RS=<b>{rs_30m_v:+.2f}%</b> / Kelly=<b>{r_m["kelly_pct"]}%</b>'
+        f'<b>■ 全クオンツ指標:</b> WKB突破率=<b>{r_m["q_tunnel"]}%</b> / Kyle吸収率=<b>{r_m["kyle_stealth"]}%</b> / VPIN=<b>{r_m["vpin"]}</b> / CLVフローZ=<b>{r_m["ofi_z"]}</b> / Hurst=<b>{r_m["hurst"]}</b> / RSI=<b>{r_m["rsi"]}%</b> / 時間帯RVOL=<b>{r_m["rvol"]}x</b> / 30分RS=<b>{rs_30m_v:+.2f}%</b> / {kelly_html}'
         f'</div></details></div>',
         unsafe_allow_html=True
     )
@@ -5926,8 +6029,10 @@ def _compute_single_daily_metrics(df_d: pd.DataFrame, bench_ret_series: pd.Serie
     macd_line, macd_signal, macd_hist = round(float(macd_s.iloc[-1]), 3), round(float(sig_s.iloc[-1]), 3), round(float((macd_s - sig_s).iloc[-1]), 3)
     diffs = np.diff(c); g, ls = np.maximum(diffs, 0.0), np.maximum(-diffs, 0.0)
     if len(diffs) >= 14:
-        ag, al = float(np.mean(g[-14:])), float(np.mean(ls[-14:]))
-        for i in range(len(diffs) - 14, len(diffs)): ag = (ag * 13.0 + float(g[i])) / 14.0; al = (al * 13.0 + float(ls[i])) / 14.0
+        ag, al = float(np.mean(g[:14])), float(np.mean(ls[:14]))
+        for i in range(14, len(diffs)):
+            ag = (ag * 13.0 + float(g[i])) / 14.0
+            al = (al * 13.0 + float(ls[i])) / 14.0
         daily_rsi14 = round(float(np.clip(100.0 - (100.0 / (1.0 + ag / max(al, 1e-8))), 5.0, 95.0)), 1)
     else: daily_rsi14 = 50.0
     n_52w = min(252, len(c)); hi_52w, lo_52w = float(np.max(h[-n_52w:])), float(np.min(l[-n_52w:]))
@@ -6140,15 +6245,26 @@ def compute_inst_microstructure(c: np.ndarray, h: np.ndarray, l: np.ndarray, v: 
             fls.append(np.sqrt(max(float(np.mean((segs - trends) ** 2)), 1e-12)))
         hurst = float(np.clip(np.polyfit(np.log(scales), np.log(fls), 1)[0], 0.15, 0.95))
     else: hurst = 0.50
-    dp = np.diff(c[-21:]) if len(c) >= 21 else np.diff(c); v_20 = v[-len(dp):]; sv = np.where(dp == 0, 1.0, np.sign(dp)) * v_20
-    kyle_lambda = float(np.mean((dp - np.mean(dp)) * (sv - np.mean(sv)))) / (float(np.var(sv)) + 1e-8) if (len(dp) >= 5 and np.var(sv) > 1e-8) else 0.0
+    dp = np.diff(c[-21:]) if len(c) >= 21 else np.diff(c); v_20 = v[-len(dp):]
+    signs = np.zeros_like(dp, dtype=float)
+    last_s = 0.0
+    for i_s in range(len(dp)):
+        if dp[i_s] > 0:
+            last_s = 1.0
+        elif dp[i_s] < 0:
+            last_s = -1.0
+        signs[i_s] = last_s
+    sv = signs * v_20
+    dp_rel = dp / max(float(c[-1]), 1e-4)
+    sv_norm = sv / max(float(np.mean(v_20)), 1.0)
+    kyle_lambda = float(np.mean((dp_rel - np.mean(dp_rel)) * (sv_norm - np.mean(sv_norm)))) / (float(np.var(sv_norm)) + 1e-8) if (len(dp_rel) >= 5 and np.var(sv_norm) > 1e-8) else 0.0
     base_v = float(np.mean(v[-20:-5])) if len(v) >= 20 else float(np.mean(v[:-1])); rvol = float(np.mean(v[-5:])) / max(base_v, 1.0)
     clv_recent = float(np.mean((2.0 * c[-5:] - h[-5:] - l[-5:]) / np.maximum(h[-5:] - l[-5:], 1e-4)))
-    stealth_absorption = float(np.clip(1.0 / (1.0 + (abs(kyle_lambda) * max(float(np.mean(v_20)), 1.0) / max(float(c[-1]), 1.0)) * 150.0), 0.0, 1.0))
+    stealth_absorption = float(np.clip(1.0 / (1.0 + abs(kyle_lambda) * 150.0), 0.0, 1.0))
     ks = float(np.clip(40.0 + (hurst - 0.50) * 70.0 + min(max(rvol - 0.8, 0.0), 3.0) * 10.0 + stealth_absorption * 22.0 + clv_recent * 15.0, 10.0, 99.0))
     ms_score = int(np.clip(round(ks), 10, 99))
     ms_regime = "📐 低価格インパクト・5分足ステルス集積近似" if (hurst >= 0.58 and ks >= 68.0) else ("🏛️ トレンド持続型・5分足フロー追従" if hurst >= 0.52 else "⚖️ 平均回帰・レンジ流動性中立")
-    return {"ms_score": ms_score, "hurst": round(hurst, 2), "kyle_lambda": kyle_lambda, "kyle_stealth": round(ks, 1), "ms_regime": ms_regime}
+    return {"ms_score": ms_score, "hurst": round(hurst, 2), "kyle_lambda": kyle_lambda, "kyle_stealth": round(ks, 1), "ms_regime": ms_regime, "kyle_normalized": True}
 
 def compute_intraday_cumulative_rvol(df: pd.DataFrame, daily_df: pd.DataFrame = None) -> float:
     if df is not None and "_trade_date" in df.columns and len(df) >= 5:
@@ -6167,8 +6283,10 @@ def compute_intraday_cumulative_rvol(df: pd.DataFrame, daily_df: pd.DataFrame = 
 def compute_advanced_quant_indicators(c: np.ndarray, o: np.ndarray, h: np.ndarray, l: np.ndarray, v: np.ndarray, daily_df: pd.DataFrame = None, news_hits: int = 0, df: pd.DataFrame = None, real_daily_yz_vol: float = None) -> dict:
     diffs, rets = np.diff(c), np.diff(c) / np.maximum(c[:-1], 1e-4); g, ls = np.maximum(diffs, 0.0), np.maximum(-diffs, 0.0)
     if len(diffs) >= 14:
-        ag, al = float(np.mean(g[-14:])), float(np.mean(ls[-14:]))
-        for i in range(len(diffs) - 14, len(diffs)): ag = (ag * 13.0 + float(g[i])) / 14.0; al = (al * 13.0 + float(ls[i])) / 14.0
+        ag, al = float(np.mean(g[:14])), float(np.mean(ls[:14]))
+        for i in range(14, len(diffs)):
+            ag = (ag * 13.0 + float(g[i])) / 14.0
+            al = (al * 13.0 + float(ls[i])) / 14.0
         rsi = float(np.clip(100.0 - (100.0 / (1.0 + ag / max(al, 1e-8))), 5.0, 95.0))
     else: rsi = 50.0
     n_wick = min(12, len(c))
@@ -6232,18 +6350,26 @@ def compute_japanese_lot_sizing(cv: float, slv: float, total_capital: float, ris
     cap_eff = float(total_capital) if is_jp else (float(total_capital) / fx_rate)
     rm = cap_eff * (float(risk_tolerance_pct) / 100.0) * earnings_mult
     risk_per_share = max(abs(cv - slv), cv * 0.005)
-    raw_shares = int((rm / risk_per_share) * style_mul)
+    raw_shares = int(rm // risk_per_share)
     max_affordable = int((cap_eff * eff_cap_mult) // max(cv, 1e-4))
     if max_affordable < 1: max_affordable = int((cap_eff * earnings_mult) // max(cv, 1e-4))
     if max_affordable < 1: max_affordable = int(cap_eff // max(cv, 1e-4))
-    capped_shares = max(1, min(raw_shares, max_affordable)); is_odd_lot = False
-    if is_jp:
-        if max_affordable >= 100:
-            final_shares = max(100, (capped_shares // 100) * 100) if (capped_shares // 100) * 100 > 0 else 100
-            if final_shares * cv > cap_eff: final_shares, is_odd_lot = max(1, capped_shares), True
-        else: final_shares, is_odd_lot = max(1, capped_shares), True
-    else: final_shares = max(1, capped_shares)
-    return {"shares": final_shares, "position_value": final_shares * cv, "risk_amount": rm, "is_odd_lot": is_odd_lot, "usdjpy_used": round(fx_rate, 2)}
+    is_odd_lot = False
+    if max_affordable < 1:
+        final_shares = 0
+        is_odd_lot = bool(is_jp)
+    else:
+        capped_shares = max(0, min(raw_shares, max_affordable))
+        if is_jp:
+            if max_affordable >= 100 and capped_shares >= 100:
+                final_shares = (capped_shares // 100) * 100
+                if final_shares * cv > cap_eff:
+                    final_shares, is_odd_lot = capped_shares, True
+            else:
+                final_shares, is_odd_lot = capped_shares, True
+        else:
+            final_shares = capped_shares
+    return {"shares": final_shares, "position_value": final_shares * cv, "risk_amount": rm, "is_odd_lot": is_odd_lot, "usdjpy_used": round(fx_rate, 2), "over_risk_warning": bool(final_shares * risk_per_share > rm * 1.02), "unit_risk_exceeded": bool(is_jp and 100 * risk_per_share > rm)}
 
 def compute_directional_edges(ofi_z: float, rsi: float, prev_trend_weak: bool, hurst: float, upper_wick_pressure: float, lower_wick_support: float, rel_news_title: str = "", rs_alpha: float = 0.0, below_vwap: bool = False, daily_ctx: dict = None, macro_10y: dict = None, cv: float = 0.0) -> tuple:
     bull_edge = ofi_z * 18.0 + (lower_wick_support - upper_wick_pressure) * 0.4 + (hurst - 0.5) * 40.0 * (1.0 if not prev_trend_weak else -0.5)
@@ -6320,7 +6446,7 @@ def determine_tactic_classification(full_code: str, genre: str, ofi_z: float, vp
     daily_clear_downtrend = bool(ma25_v > 0 and cv > 0 and (cv < ma25_v) and (not ma25_slope_up))
     strong_daily_weekly_bull = bool(d_ctx.get("bull_po", False) and (poc_10y <= 0.0 or cv <= 0.0 or cv >= poc_10y))
 
-    if spec["allow_short"] and (not is_jp_t3):
+    if spec["allow_short"] and (not is_jp_t3) and (not (expect_pct >= 72.0 and (not daily_clear_downtrend))):
         bull_edge, bear_edge = compute_directional_edges(ofi_z, rsi, prev_trend_weak, hurst, upper_wick_pressure, lower_wick_support, rel_news_title=rel_news_title, rs_alpha=rs_alpha, below_vwap=below_vwap, daily_ctx=d_ctx, macro_10y=m10, cv=cv)
         if ((not has_vwap) or (cv < vwap_today)) and ofi_z <= -0.35 and (bear_edge >= bull_edge + 6.0) and bear_edge >= 14.0: return "Type-S1"
         if not strong_daily_weekly_bull:
@@ -6328,7 +6454,7 @@ def determine_tactic_classification(full_code: str, genre: str, ofi_z: float, vp
             if not strong_bandwalk and rsi >= 66.0 and upper_wick_pressure >= 38.0 and ((ofi_z <= 0.10) or (has_vwap and cv <= vwap_today * 1.003)) and (bear_edge >= bull_edge + 3.0) and bear_edge >= 11.0:
                 return "Type-S2"
 
-    if daily_clear_downtrend: return "Type-E"
+    if daily_clear_downtrend or expect_pct < 50.0: return "Type-E"
     is_good_news = bool(rel_news_title) and not any(bw in rel_news_title for bw in BEARISH_NEWS_KEYWORDS) and not (below_vwap and upper_wick_pressure >= 35.0)
     if is_good_news or ofi_z >= 0.55 or strong_daily_weekly_bull: return "Type-A"
     if pgap >= 0.8 or rsi >= 60.0 or d_ctx.get("is_52w_break", False): return "Type-B"
@@ -6522,7 +6648,7 @@ def _build_historical_daily_slice_ctx(df_daily_clean: pd.DataFrame, prev_d: str,
     return {"ma5": ma5, "ma25": ma25, "ma75": ma75, "ma200": ma200, "ma25_slope_up": ma25_slope_up, "bull_po": bull_po, "bear_po": bear_po, "macd_hist": macd_hist, "pos_52w_pct": pos_52w_pct, "daily_atr14": daily_atr14, "prev_trend_weak": prev_trend_weak, "poc_10y_price": poc_10y_price, "pos_10y_pct": pos_10y_pct, "ma200w_dev_pct": ma200w_dev_pct, "hvn_wall_price": hvn_wall_price, "has_data": True}
 
 def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat: dict, pest: float, vwap20: float, tpv: float, slv: float, shares: int, style: str, total_capital: float = 1000000.0, risk_tolerance_pct: float = 2.0, shared_ledger: dict = None, save_db: bool = True, genre: str = "", daily_2y: dict = None, macro_10y: dict = None, active_boosts: tuple = ("core_inst", "core_mom", "core_vol")) -> dict:
-    is_jp = ".T" in full_code; now_dt = now_jst(); today_str = now_dt.strftime("%Y-%m-%d"); today_utc_str = datetime.now(timezone.utc).strftime("%Y-%m-%d"); is_market_open = _is_market_open_now(is_jp)
+    is_jp = ".T" in full_code; now_dt = now_jst(); today_str = now_dt.strftime("%Y-%m-%d"); today_utc_str = datetime.now(timezone.utc).strftime("%Y-%m-%d"); is_market_open = _is_market_unconfirmed_now(is_jp)
     combat_prof = get_ticker_combat_profile(full_code, genre)
     BASE_COST_RATE, max_gu_limit = float(combat_prof["cost_rate"]), float(combat_prof["max_gu_limit"])
     is_tier3_small = is_jp_tier3_short_restricted(full_code, genre, combat_prof)
@@ -6543,7 +6669,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
         existing_sl = ledger.get(ledger_key)
         stock_ledger = {"signals": dict(existing_sl.get("signals", {})), "verified": dict(existing_sl.get("verified", {})), "algo_ver": existing_sl.get("algo_ver", "")} if isinstance(existing_sl, dict) else {"signals": {}, "verified": {}, "algo_ver": ""}
 
-    ALGO_VERSION_TAG = "QWM31_60D_CALIBRATED_AUDIT"
+    ALGO_VERSION_TAG = "QWM32_NONOVERLAP_AUDIT"
     if stock_ledger.get("algo_ver") != ALGO_VERSION_TAG:
         stock_ledger["verified"], stock_ledger["algo_ver"] = {}, ALGO_VERSION_TAG
 
@@ -6558,9 +6684,14 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                 if k_v in unconf_dates or v_rec.get("exit_date", k_v) in unconf_dates: del stock_ledger["verified"][k_v]
         stock_ledger["signals"][today_str] = {"date": today_str, "entry_type": entry_mode, "tactic_type": tactic_type, "plan_entry_price": round(plan_entry_price, 4), "tp_val": round(float(tpv), 4), "sl_val": round(float(slv), 4), "style": style}
         try:
+            next_free_idx = 0
             start_i = max(25, len(d_dates) - 55)
             for idx_prev in range(start_i, len(d_dates) - 1):
-                prev_d, entry_d = d_dates[idx_prev], d_dates[idx_prev + 1]
+                entry_idx = idx_prev + 1
+                prev_d, entry_d = d_dates[idx_prev], d_dates[entry_idx]
+                if entry_idx < next_free_idx:
+                    stock_ledger["verified"][entry_d] = {"date": entry_d, "entry_date": entry_d, "entry_hm": "09:00", "exit_date": entry_d, "hold_days": 1, "signal_date": prev_d, "plan_short": "-", "entry_price": 0.0, "exit_price": 0.0, "entry_str": "-", "exit_str": "保有中", "outcome": "⚪ 既存建玉保有中のため重複見送り (IN POSITION)", "result_category": "NOTRADE", "is_win": None, "return_pct": 0.0, "r_mult": 0.0, "base_100_profit": 0.0}
+                    continue
                 if entry_d in stock_ledger["verified"] or entry_d in unconf_dates: continue
                 sub_prev = df_daily_clean[df_daily_clean["_d_str"] <= prev_d]
                 if len(sub_prev) < 25: continue
@@ -6595,11 +6726,6 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                 eff_tp = round_to_tse_tick(entry_px + tp_d, full_code, "ceil")
                 if hvn_wall_1d > entry_px and eff_tp > hvn_wall_1d:
                     eff_tp = round_to_tse_tick(max(hvn_wall_1d * 0.995, entry_px + sl_d * 1.35), full_code, "floor")
-                if is_jp and p_close > 0:
-                    lim_up_1d = p_close + get_tse_price_limit(p_close)
-                    tick_1d = get_tse_tick_step(lim_up_1d, full_code)
-                    if eff_tp >= lim_up_1d:
-                        eff_tp = round_to_tse_tick(max(lim_up_1d - tick_1d, entry_px + sl_d * 1.1), full_code, "floor")
                 eff_sl = round_to_tse_tick(max(entry_px - sl_d, entry_px * 0.5), full_code, "floor")
                 half_trig_px = round_to_tse_tick(entry_px + sl_d, full_code, "ceil")
                 half_done, half_px, half_day_idx = False, 0.0, -1
@@ -6658,6 +6784,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                     r_mult = realized_ret / max(sl_d / entry_px, 0.005)
                     outcome, result_cat = (f"⭕ [買い]満期大引け利確 (+{r_mult:.2f}R) [{hold_days_act}日保有] (WIN)", "WIN") if r_mult >= 0.15 else (f"🛡️ [買い]満期大引け損切 ({r_mult:.2f}R) [{hold_days_act}日保有] (LOSE)", "LOSE") if r_mult <= -0.15 else (f"⚖️ [買い]建値撤退 ({r_mult:+.2f}R) [{hold_days_act}日保有] (SCRATCH)", "SCRATCH")
 
+                next_free_idx = entry_idx + hold_days_act
                 ret_pct = realized_ret * 100.0; base_100_profit = (entry_px * BASE_LOT) * realized_ret
                 is_win_bool = True if result_cat == "WIN" else (False if result_cat == "LOSE" else None)
                 stock_ledger["verified"][entry_d] = {"date": exit_date_act, "entry_date": entry_d, "entry_hm": "09:00", "exit_date": exit_date_act, "hold_days": hold_days_act, "signal_date": prev_d, "plan_short": plan_lbl, "entry_price": round(entry_px, 4), "exit_price": round(exit_px, 4), "entry_str": fmt_px(entry_px, is_jp, full_code), "exit_str": fmt_px(exit_px, is_jp, full_code), "outcome": outcome, "result_category": result_cat, "is_win": is_win_bool, "return_pct": round(ret_pct, 2), "r_mult": round(float(r_mult), 2), "base_100_profit": round(base_100_profit, 2)}
@@ -6766,6 +6893,11 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                         span_bars = entry_day_bars
                         n_bo, n_bh, n_bl, n_bc, n_bv = [span_bars[col].values.astype(float) for col in ["Open", "High", "Low", "Close", "Volume"]]
                         n_hms = span_bars["_bar_hm"].values.tolist() if "_bar_hm" in span_bars.columns else ["-"] * len(n_bo)
+                        if entry_d == now_market(is_jp).strftime("%Y-%m-%d") and n_hms:
+                            last_hm_mins = _parse_hhmm_to_minutes(n_hms[-1])
+                            min_close_mins = (15 * 60 + 20) if is_jp else (15 * 60 + 50)
+                            if last_hm_mins is not None and last_hm_mins < min_close_mins:
+                                continue
                         total_span_bars = len(n_bo)
                         or15_bars = min(3, total_span_bars)
                         or15_high = round_to_tse_tick(float(np.max(n_bh[:or15_bars])) if or15_bars > 0 else p_close, full_code, "ceil")
@@ -6907,7 +7039,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                     elif is_late_session and bc >= avg_entry_px * (1.0 + trip_cost_cur + 0.0020): pending_exit_reason = "TIME"
                                     elif is_afternoon_protect and bc >= avg_entry_px * (1.0 + trip_cost_cur + 0.0015): pending_be_sl = max(pending_be_sl if pending_be_sl is not None else eff_sl, round_to_tse_tick(avg_entry_px * (1.0 + trip_cost_cur + 0.0005), full_code, "ceil"))
 
-                            if (not entered) and (not pending_entry_side) and (exec_score_p >= 3) and or15_stage2_ok and in_entry_window and (b_i >= 1) and (b_i + 1 < total_span_bars):
+                            if (not entered) and (not pending_entry_side) and (exec_score_p >= 3) and or15_stage2_ok and in_entry_window and (b_i >= 2) and (b_i + 1 < total_span_bars):
                                 prev_close_bar, prev_high_bar = float(n_bc[b_i - 1]), float(n_bh[b_i - 1])
                                 rec_lows, rec_highs = n_bl[max(0, b_i - 4):b_i + 1], n_bh[max(0, b_i - 4):b_i + 1]
                                 vw_win = vwap_hist_list[max(0, len(vwap_hist_list) - 6):]
@@ -6915,9 +7047,9 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                 recent_5_vol_avg = float(np.mean(n_bv[max(0, b_i - 5):b_i])) if b_i >= 1 else bv
                                 break_vol_ok = bool(bv >= recent_5_vol_avg * 1.05)
                                 if is_short_sig:
-                                    if (vwap_slope_val <= 0.0) and break_vol_ok and (((bc <= curr_vwap * 1.001 or bc <= ema5) and bc <= bo) or (b_i >= 2 and bl <= or15_low and bc < prev_close_bar)):
+                                    if (expect_pct_p < 72.0 or is_prev_trend_weak) and (vwap_slope_val <= 0.0) and break_vol_ok and (((bc <= curr_vwap * 1.001 or bc <= ema5) and bc <= bo) or (b_i >= 2 and bl <= or15_low and bc < prev_close_bar)):
                                         pending_entry_side, pending_entry_lows, pending_entry_highs = "SHORT", rec_lows, rec_highs
-                                elif b_i >= 2:
+                                elif b_i >= 2 and (expect_pct_p >= 50.0):
                                     or15_low_held = bool(bc >= or15_low)
                                     vwap_held = bool(bc >= curr_vwap * 0.998)
                                     bull_break_prev_high = bool((bc > bo) and (bc > prev_high_bar))
@@ -6982,7 +7114,8 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
     lose_count = sum(1 for x in traded_rows if x.get("result_category") == "LOSE")
     scratch_count = sum(1 for x in traded_rows if x.get("result_category") == "SCRATCH")
     decisive_trades = win_count + lose_count
-    actual_win_rate = round((win_count / decisive_trades) * 100.0, 1) if decisive_trades > 0 else 0.0
+    actual_win_rate = round((win_count / total_days) * 100.0, 1) if total_days > 0 else 0.0
+    decisive_win_rate = round((win_count / decisive_trades) * 100.0, 1) if decisive_trades > 0 else 0.0
     gross_profit = sum(float(x.get("profit_val", 0.0)) for x in traded_rows if float(x.get("profit_val", 0.0)) > 0.0)
     gross_loss = abs(sum(float(x.get("profit_val", 0.0)) for x in traded_rows if float(x.get("profit_val", 0.0)) < 0.0))
     profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0.0 else (99.9 if gross_profit > 0.0 else 0.0)
@@ -6992,8 +7125,8 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
         r_list = [float(x.get("r_mult", float(x.get("return_pct", 0.0)) / 1.0)) for x in traded_rows]
         win_r_vals = [float(x.get("r_mult", 0.0)) for x in traded_rows if x.get("result_category") == "WIN"]
         lose_r_vals = [abs(float(x.get("r_mult", 0.0))) for x in traded_rows if x.get("result_category") == "LOSE"]
-        avg_win_r = round(float(np.mean(win_r_vals)), 3) if win_r_vals else 1.2
-        avg_lose_r = round(float(np.mean(lose_r_vals)), 3) if lose_r_vals else 1.0
+        avg_win_r = round(float(np.mean(win_r_vals)), 3) if win_r_vals else 0.0
+        avg_lose_r = round(float(np.mean(lose_r_vals)), 3) if lose_r_vals else 0.0
         avg_r = round(float(np.mean(r_list)), 2)
         sqn = round(float(np.sqrt(len(r_list)) * (np.mean(r_list) / max(np.std(r_list), 1e-4))), 2) if len(r_list) >= 3 else 0.0
         chrono_trades = sorted(traded_rows, key=lambda x: x.get("entry_date", x.get("date", "")))
@@ -7005,10 +7138,10 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
             if dd > max_dd: max_dd = dd
         max_dd_pct = round(float(max_dd), 2)
     else:
-        avg_win_r, avg_lose_r, avg_r, sqn, max_dd_pct = 1.2, 1.0, 0.0, 0.0, 0.0
+        avg_win_r, avg_lose_r, avg_r, sqn, max_dd_pct = 0.0, 0.0, 0.0, 0.0, 0.0
 
     latest_result = traded_rows[0] if traded_rows else (all_verified[0] if all_verified else {"date": today_str, "entry_hm": "-", "plan_short": f"{tactic_type}({entry_mode[:10]})", "entry_str": fmt_px(plan_entry_price, is_jp, full_code), "exit_str": "-", "outcome": "⏳ 保有中・確定決済待機", "result_category": "NOTRADE", "is_win": None, "return_pct": 0.0, "r_mult": 0.0, "profit_val": 0.0, "hold_days": 1})
-    return {"win_count": win_count, "lose_count": lose_count, "scratch_count": scratch_count, "total_days": total_days, "notrade_count": notrade_count, "verified_span_days": len(all_verified), "actual_win_rate": actual_win_rate, "profit_factor": profit_factor, "sqn": sqn, "avg_r": avg_r, "avg_win_r": avg_win_r, "avg_lose_r": avg_lose_r, "max_dd_pct": max_dd_pct, "total_profit_yen": total_profit_yen, "latest_result": latest_result, "history_rows": all_verified}
+    return {"win_count": win_count, "lose_count": lose_count, "scratch_count": scratch_count, "total_days": total_days, "notrade_count": notrade_count, "verified_span_days": len(all_verified), "actual_win_rate": actual_win_rate, "decisive_win_rate": decisive_win_rate, "profit_factor": profit_factor, "sqn": sqn, "avg_r": avg_r, "avg_win_r": avg_win_r, "avg_lose_r": avg_lose_r, "max_dd_pct": max_dd_pct, "total_profit_yen": total_profit_yen, "latest_result": latest_result, "history_rows": all_verified}
 
 def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vol=True, core_inst=True, core_mom=True, total_capital=1000000, risk_tolerance_pct=2.0, shared_ledger=None, save_db=True, macro_10y_map=None, daily_2y_map=None, bench_30m_ret=None, earnings_days_left=None, news_by_code: dict = None, moomoo_extra: dict = None):
     try:
@@ -7022,7 +7155,7 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
         mm_cap = mm_ex.get("cap_dist") if isinstance(mm_ex.get("cap_dist"), dict) else {}
         mm_snap = mm_ex.get("snapshot") if isinstance(mm_ex.get("snapshot"), dict) else {}
         rt_snap_px = float(mm_snap.get("last_price") or 0.0)
-        if rt_snap_px > 0 and math.isfinite(rt_snap_px):
+        if rt_snap_px > 0 and math.isfinite(rt_snap_px) and _is_market_open_now(".T" in str(code).upper()) and str(df["_trade_date"].iloc[-1]) == now_market(".T" in str(code).upper()).strftime("%Y-%m-%d"):
             c[-1] = rt_snap_px
             h[-1] = max(float(h[-1]), rt_snap_px)
             l[-1] = min(float(l[-1]), rt_snap_px)
@@ -7184,7 +7317,6 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
         if core_mom: weighted_sum += core_mom_score * w_mom; total_weight += w_mom
 
         tot_win = float(np.clip((weighted_sum / total_weight) + style_fit_bonus * 0.65, 5.0, 97.8))
-        kelly_pct = round(float(np.clip(max(0.0, (tot_win / 100.0) - ((1.0 - (tot_win / 100.0)) / max(q_adv["payoff"], 0.1))) * 100.0, 0.0, 35.0)), 1)
         rvol_penalty = -4.5 if q_adv["rvol"] < combat_prof["min_rvol_req"] else 0.0
         raw_expect_pct = float(np.clip(tot_win * 0.85 + ofi_z * 3.8 + m_bias * 1.8 + style_fit_bonus * 0.45 + vwap_band_adj + rvol_penalty + news_catalyst_adj + 6.0, 5.0, 99.5))
 
@@ -7241,7 +7373,7 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
                 for sup_lv in (ma25_now, ma75_now, poc_10y_price):
                     if 0 < sup_lv < cv and (cv - sup_lv) < tp_delta_cur * 0.85: tp_delta_cur = max((cv - sup_lv) * 0.95, sl_delta_cur * 1.35)
 
-        exec_score, exec_grade, exec_detail = evaluate_execution_quality_gate(is_short_now, prev_trend_weak, cv, vwap_today, int(q_adv["eff_pct"]), bull_edge, bear_edge, float(q_adv["rvol"]), float(combat_prof["min_rvol_req"]), u_wick_now, l_wick_now, daily_ctx=daily_2y, macro_10y=macro_10y, macro=macro, rs_alpha=rs_alpha, earnings_days_left=earnings_days_left, vwap_over_2sigma=vwap_over_2sigma, limit_up_tight=limit_up_tight)
+        exec_score, exec_grade, exec_detail = evaluate_execution_quality_gate(is_short_now, prev_trend_weak, cv, vwap_today, int(q_adv["eff_pct"]), bull_edge, bear_edge, float(q_adv["rvol"]), float(combat_prof["min_rvol_req"]), u_wick_now, l_wick_now, daily_ctx=daily_2y, macro_10y=macro_10y, macro=macro, rs_alpha=rs_alpha, earnings_days_left=earnings_days_left, vwap_over_2sigma=vwap_over_2sigma, limit_up_tight=(limit_up_tight if spec["tf"] == "5m" else False))
         if spec["tf"] == "5m":
             slope_mismatch = (not vwap_slope_up) if is_short_now else vwap_slope_up
             if not slope_mismatch:
@@ -7251,7 +7383,7 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
                     exec_grade = "🟡 Grade-C: 様子見・VWAP傾き逆行注意"
         if is_short_now:
             tpv, slv = round_to_tse_tick(max(cv - tp_delta_cur, cv * 0.5), code, "floor"), round_to_tse_tick(cv + sl_delta_cur, code, "ceil")
-            if is_jp and limit_down_px > 0 and tpv <= limit_down_px:
+            if spec["tf"] == "5m" and is_jp and limit_down_px > 0 and tpv <= limit_down_px:
                 tk_d = get_tse_tick_step(limit_down_px, code)
                 tpv = round_to_tse_tick(min(limit_down_px + tk_d, cv - sl_delta_cur * 1.1), code, "ceil")
         else:
@@ -7259,7 +7391,7 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
             hvn_wall_px = float(daily_2y.get("hvn_wall_price", 0.0))
             if hvn_wall_px > cv and tpv > hvn_wall_px:
                 tpv = round_to_tse_tick(max(hvn_wall_px * 0.995, cv + sl_delta_cur * 1.35), code, "floor")
-            if is_jp and limit_up_px > 0 and tpv >= limit_up_px:
+            if spec["tf"] == "5m" and is_jp and limit_up_px > 0 and tpv >= limit_up_px:
                 tk_u = get_tse_tick_step(limit_up_px, code)
                 tpv = round_to_tse_tick(max(limit_up_px - tk_u, cv + sl_delta_cur * 1.1), code, "floor")
 
@@ -7272,16 +7404,27 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
         strat = select_dynamic_strategy(code.replace(".T", ""), style, ofi_z, q_adv["vpin"], q_adv["cvar95"], q_adv["rsi"], lot_info, fmt_px(pest, is_jp, code), fmt_px(vwap_rounded, is_jp, code), f"{fmt_px(tpv, is_jp, code)}({tp_sign}{tp_pct_disp}%)", f"{fmt_px(slv, is_jp, code)}({sl_sign}{sl_pct_disp}%)", qm, ms, name=name, theme=theme, rel_news_title=rel_news_title, pgap=pgap, expect_pct=round(raw_expect_pct, 1), prev_trend_weak=prev_trend_weak, full_code=code, genre=genre, upper_wick_pressure=u_wick_now, lower_wick_support=l_wick_now, cv=cv, vwap_today=vwap_today, rs_alpha=rs_alpha, macro_10y=macro_10y, daily_2y=daily_2y)
         forward_test = record_and_verify_daily_Forward_test(df, code, strat, pest, vwap_rounded, tpv, slv, lot_info["shares"], style, total_capital=total_capital, risk_tolerance_pct=risk_tolerance_pct, shared_ledger=shared_ledger, save_db=save_db, genre=genre, daily_2y=daily_2y, macro_10y=macro_10y, active_boosts=active_boosts_tuple)
 
+        ft_days_k = int(forward_test.get("total_days", 0))
+        ft_wr_k = float(forward_test.get("actual_win_rate", 0.0))
+        ft_aw_k = float(forward_test.get("avg_win_r", 0.0))
+        ft_al_k = float(forward_test.get("avg_lose_r", 0.0))
+        ft_pf_k = float(forward_test.get("profit_factor", 0.0))
+        if ft_days_k >= 5 and ft_aw_k > 0.0 and ft_al_k > 0.0 and ft_pf_k >= 1.0:
+            p_k = float(np.clip(ft_wr_k / 100.0, 0.0, 1.0))
+            b_k = ft_aw_k / max(ft_al_k, 1e-4)
+            kelly_pct = round(float(np.clip(max(0.0, p_k - ((1.0 - p_k) / max(b_k, 0.1))) * 100.0, 0.0, 35.0)), 1)
+            kelly_valid = True
+        else:
+            kelly_pct = 0.0
+            kelly_valid = False
+
         ft_days = int(forward_test.get("total_days", 0))
         ft_wr = float(forward_test.get("actual_win_rate", 50.0))
         ft_pf = float(forward_test.get("profit_factor", 0.0))
         ft_sqn = float(forward_test.get("sqn", 0.0))
         ft_prof = float(forward_test.get("total_profit_yen", 0.0))
-        ft_avg_win_r = float(forward_test.get("avg_win_r", 1.2))
-        ft_avg_lose_r = float(forward_test.get("avg_lose_r", 1.0))
 
-        p_emp = float(np.clip(ft_wr / 100.0, 0.0, 1.0)) if ft_days > 0 else 0.50
-        ev_r = round(p_emp * ft_avg_win_r - (1.0 - p_emp) * ft_avg_lose_r, 3)
+        ev_r = round(float(forward_test.get("avg_r", 0.0)), 3)
         bayes_w = float(ft_days) / (float(ft_days) + 8.0)
 
         ft_bonus = float(np.clip((ft_wr - 52.0) * 0.14 + (1.8 if ft_prof > 0 else -1.5), -5.0, 6.0)) if ft_days >= 3 else 0.0
@@ -7317,7 +7460,7 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
 
         macro_10y_serializable = {k: v for k, v in macro_10y.items() if k != "df_weekly_clean"}
         daily_2y_serializable = {k: v for k, v in daily_2y.items() if k not in ("df_daily_clean", "daily_rs_alpha_map")}
-        return {"full_code": code, "code": code.replace(".T", ""), "name": name, "genre": genre, "theme": theme, "combat_tier": combat_prof["tier_class"], "combat_cost_pct": round(combat_prof["cost_rate"] * 100, 2), "exec_grade": exec_grade, "exec_score": exec_score, "exec_detail": exec_detail, "earnings_days_left": earnings_days_left, "news_catalyst_adj": round(news_catalyst_adj, 1), "news_catalyst_label": news_catalyst_label, "news_bayes_weight": round(float(1.0 - bayes_w), 4), "rel_news_title": rel_news_title, "prev_trend_weak": prev_trend_weak, "base_expect_no_news": round(float(np.clip(expect_pct - eff_news_delta_for_base, 5.0, 98.5)), 1), "base_buzz_hits": base_buzz_hits, "rs_alpha": rs_alpha, "intraday_rs_30m": intraday_rs_30m, "or15_low": or15_low_today, "or15_high": or15_high_today, "pdh": pdh_val, "pdl": pdl_val, "ob_support_px": ob_support_px, "ob_high_px": ob_high_px, "limit_up_px": limit_up_px, "limit_down_px": limit_down_px, "limit_up_tight": limit_up_tight, "vwap_p1": vwap_p1, "vwap_p2": vwap_p2, "vwap_m1": vwap_m1, "vwap_m2": vwap_m2, "vwap_over_2sigma": vwap_over_2sigma, "vwap_slope_up": vwap_slope_up, "last_bar_vol_spike": last_bar_vol_spike, "ev_r": ev_r, "calibrated_expect_pct": calibrated_expect_pct, "style_fit_bonus": round(style_fit_bonus, 1), "macro_10y": macro_10y_serializable, "daily_2y": daily_2y_serializable, "price": fmt_px(cv, is_jp, code), "raw_close": cv, "raw_tp": tpv, "raw_sl": slv, "raw_vwap": vwap_rounded, "tp_price": fmt_px(tpv, is_jp, code), "tp_pct": tp_pct_disp, "sl_price": fmt_px(slv, is_jp, code), "sl_pct": sl_pct_disp, "vwap_price": fmt_px(vwap_rounded, is_jp, code), "inst_score": int(np.clip(round((ms["ms_score"] + inst_flow_score) * 0.5), 10, 99)), "vpin": q_adv["vpin"], "ofi_z": round(ofi_z, 2), "yz_vol": q_adv["yz_vol"], "cvar95": q_adv["cvar95"], "eff_pct": q_adv["eff_pct"], "kelly_pct": kelly_pct, "bb_exp_ratio": q_adv["bb_exp_ratio"], "vol_spike_bull_pct": q_adv["vol_spike_bull_pct"], "upper_wick_pressure": u_wick_now, "lower_wick_support": l_wick_now, "bull_edge": bull_edge, "bear_edge": bear_edge, "q_score": qm["q_score"], "q_tunnel": qm["q_tunnel"], "q_coherence": qm["q_coherence"], "q_entropy": qm["q_entropy"], "q_state": qm["q_state"], "ms_score": ms["ms_score"], "hurst": ms["hurst"], "kyle_lambda": ms["kyle_lambda"], "kyle_stealth": ms["kyle_stealth"], "ms_regime": ms["ms_regime"], "expect_pct": round(expect_pct, 1), "surge_attention_score": q_adv["surge_attention_score"], "rvol": q_adv["rvol"], "news_hits": news_hits, "pts_est_price": fmt_px(pest, is_jp, code), "pts_gap_pct": pgap, "pts_label_title": pts_label_title, "diff": round(day_ret, 2), "prob": gu_prob_pct, "intraday_win_rate": intraday_bull_pct, "total_win_rate": round(tot_win, 1), "rsi": q_adv["rsi"], "payoff": q_adv["payoff"], "edge": edge, "ai_score": int(np.clip(round(expect_pct * 0.92 + 4), 10, 99)), "tier_num": t_num, "tier_label": t_lbl, "tier_color": t_col, "tier_bg": t_bg, "lot_info": lot_info, "strat": strat, "forward_test": forward_test, "moomoo_active": mm_active, "moomoo_cap_summary": mm_cap_summary, "moomoo_turnover_rate": mm_turnover_rate}
+        return {"full_code": code, "code": code.replace(".T", ""), "name": name, "genre": genre, "theme": theme, "combat_tier": combat_prof["tier_class"], "combat_cost_pct": round(combat_prof["cost_rate"] * 100, 2), "exec_grade": exec_grade, "exec_score": exec_score, "exec_detail": exec_detail, "earnings_days_left": earnings_days_left, "news_catalyst_adj": round(news_catalyst_adj, 1), "news_catalyst_label": news_catalyst_label, "news_bayes_weight": round(float(1.0 - bayes_w), 4), "rel_news_title": rel_news_title, "prev_trend_weak": prev_trend_weak, "base_expect_no_news": round(float(np.clip(expect_pct - eff_news_delta_for_base, 5.0, 98.5)), 1), "base_buzz_hits": base_buzz_hits, "rs_alpha": rs_alpha, "intraday_rs_30m": intraday_rs_30m, "or15_low": or15_low_today, "or15_high": or15_high_today, "pdh": pdh_val, "pdl": pdl_val, "ob_support_px": ob_support_px, "ob_high_px": ob_high_px, "limit_up_px": limit_up_px, "limit_down_px": limit_down_px, "limit_up_tight": limit_up_tight, "vwap_p1": vwap_p1, "vwap_p2": vwap_p2, "vwap_m1": vwap_m1, "vwap_m2": vwap_m2, "vwap_over_2sigma": vwap_over_2sigma, "vwap_slope_up": vwap_slope_up, "last_bar_vol_spike": last_bar_vol_spike, "ev_r": ev_r, "calibrated_expect_pct": calibrated_expect_pct, "style_fit_bonus": round(style_fit_bonus, 1), "macro_10y": macro_10y_serializable, "daily_2y": daily_2y_serializable, "price": fmt_px(cv, is_jp, code), "raw_close": cv, "raw_tp": tpv, "raw_sl": slv, "raw_vwap": vwap_rounded, "tp_price": fmt_px(tpv, is_jp, code), "tp_pct": tp_pct_disp, "sl_price": fmt_px(slv, is_jp, code), "sl_pct": sl_pct_disp, "vwap_price": fmt_px(vwap_rounded, is_jp, code), "inst_score": int(np.clip(round((ms["ms_score"] + inst_flow_score) * 0.5), 10, 99)), "vpin": q_adv["vpin"], "ofi_z": round(ofi_z, 2), "yz_vol": q_adv["yz_vol"], "cvar95": q_adv["cvar95"], "eff_pct": q_adv["eff_pct"], "kelly_pct": kelly_pct, "kelly_valid": kelly_valid, "bb_exp_ratio": q_adv["bb_exp_ratio"], "vol_spike_bull_pct": q_adv["vol_spike_bull_pct"], "upper_wick_pressure": u_wick_now, "lower_wick_support": l_wick_now, "bull_edge": bull_edge, "bear_edge": bear_edge, "q_score": qm["q_score"], "q_tunnel": qm["q_tunnel"], "q_coherence": qm["q_coherence"], "q_entropy": qm["q_entropy"], "q_state": qm["q_state"], "ms_score": ms["ms_score"], "hurst": ms["hurst"], "kyle_lambda": ms["kyle_lambda"], "kyle_stealth": ms["kyle_stealth"], "kyle_normalized": bool(ms.get("kyle_normalized", False)), "ms_regime": ms["ms_regime"], "expect_pct": round(expect_pct, 1), "surge_attention_score": q_adv["surge_attention_score"], "rvol": q_adv["rvol"], "news_hits": news_hits, "pts_est_price": fmt_px(pest, is_jp, code), "pts_gap_pct": pgap, "pts_label_title": pts_label_title, "diff": round(day_ret, 2), "prob": gu_prob_pct, "intraday_win_rate": intraday_bull_pct, "total_win_rate": round(tot_win, 1), "rsi": q_adv["rsi"], "payoff": q_adv["payoff"], "edge": edge, "ai_score": int(np.clip(round(expect_pct * 0.92 + 4), 10, 99)), "tier_num": t_num, "tier_label": t_lbl, "tier_color": t_col, "tier_bg": t_bg, "lot_info": lot_info, "strat": strat, "forward_test": forward_test, "moomoo_active": mm_active, "moomoo_cap_summary": mm_cap_summary, "moomoo_turnover_rate": mm_turnover_rate}
     except Exception as e: record_system_error("analyze_df", e, f"Code: {code}"); return None
 # === PART 4/5 END ===
 # === PART 5/5 START ===
@@ -7485,6 +7628,7 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
                     raw[ck] = rdf
 
     return {
+        "codes": tuple(codes),
         "buzz_map": buzz_map,
         "macro_10y_map": macro_10y_map,
         "daily_2y_map": daily_2y_map,
@@ -7638,7 +7782,7 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
     with bg_state["lock"]:
         bg_state["universe"] = universe_tuple
         snap = bg_state.get("snapshot")
-        if isinstance(snap, dict) and (time.time() - float(snap.get("fetched_ts", 0.0))) <= 320.0:
+        if isinstance(snap, dict) and (time.time() - float(snap.get("fetched_ts", 0.0))) <= 320.0 and set(codes_tuple).issubset(set(snap.get("codes", ()))):
             bundle = snap
     if bundle is None:
         bundle = _fetch_raw_market_bundle(universe_tuple)
@@ -7655,7 +7799,7 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
     news_snap = get_bg_news_snapshot(force_sync_if_empty=False)
     news_by_code = _build_news_by_code_map(news_snap.get("items", []))
 
-    ret_30m_list = []
+    ret_30m_jp, ret_30m_us = [], []
     for c in codes:
         df_yf_tmp = _extract_ticker_df(raw, c, len(codes))
         mm_ex_tmp = mm_extra_map.get(c) or {}
@@ -7664,8 +7808,13 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
         if df_tmp is not None and not df_tmp.empty:
             c_arr = df_tmp["Close"].dropna().values.astype(float)
             if len(c_arr) >= 7 and c_arr[-7] > 0:
-                ret_30m_list.append(float(((c_arr[-1] - c_arr[-7]) / c_arr[-7]) * 100.0))
-    market_median_30m_ret = round(float(np.median(ret_30m_list)), 3) if ret_30m_list else 0.0
+                ret_v = float(((c_arr[-1] - c_arr[-7]) / c_arr[-7]) * 100.0)
+                if str(c).endswith(".T"):
+                    ret_30m_jp.append(ret_v)
+                else:
+                    ret_30m_us.append(ret_v)
+    median_30m_jp = round(float(np.median(ret_30m_jp)), 3) if ret_30m_jp else 0.0
+    median_30m_us = round(float(np.median(ret_30m_us)), 3) if ret_30m_us else 0.0
 
     shared_ledger = db_get("daily_forward_ledger", {}, deepcopy_result=True)
     if not isinstance(shared_ledger, dict): shared_ledger = {}
@@ -7676,7 +7825,7 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
         mm_ex_w = mm_extra_map.get(c) or {}
         snap_px_w = float((mm_ex_w.get("snapshot") or {}).get("last_price") or 0.0)
         df = merge_5m_with_moomoo(df_yf_w, mm_overrides.get(c), c, snap_last_price=snap_px_w)
-        r = analyze_df(df, c, n, t, g, macro, buzz_map, style, core_vol=core_vol, core_inst=core_inst, core_mom=core_mom, total_capital=1000000, risk_tolerance_pct=2.0, shared_ledger=shared_ledger, save_db=False, macro_10y_map=macro_10y_map, daily_2y_map=daily_2y_map, bench_30m_ret=market_median_30m_ret, earnings_days_left=earnings_map.get(c), news_by_code=news_by_code, moomoo_extra=mm_ex_w)
+        r = analyze_df(df, c, n, t, g, macro, buzz_map, style, core_vol=core_vol, core_inst=core_inst, core_mom=core_mom, total_capital=1000000, risk_tolerance_pct=2.0, shared_ledger=shared_ledger, save_db=False, macro_10y_map=macro_10y_map, daily_2y_map=daily_2y_map, bench_30m_ret=(median_30m_jp if str(c).endswith(".T") else median_30m_us), earnings_days_left=earnings_map.get(c), news_by_code=news_by_code, moomoo_extra=mm_ex_w)
         if r:
             r["is_new_challenger"] = (c in challenger_codes_set)
             r["origin_source"] = challenger_origin_map.get(c, "")
@@ -8233,92 +8382,7 @@ def _load_practice_manual_pdf_b64() -> str:
                         return base64.b64encode(raw_b).decode("ascii")
             except Exception:
                 pass
-    pages_txt = [
-        [
-            "YAMASHISHI LAB & DEEP DIVE Complete Practice Manual (A4 Print Edition)",
-            "Two-Tier Workflow: 1) YAMASHISHI LAB selects 3-Tier MTF (10Y-W x 2Y-D x 5m-60D) Grade-A/B stocks.",
-            "2) YAMASHISHI DEEP DIVE tracks intraday 5m trajectory, 30m 3-way prob, CVD & EV edge.",
-            "STEP 1 (Select): Top5 / Auto-Trade Top5, Grade-A/B only, Expect >= 75%, PF >= 1.2, Exclude Earnings <= 3d.",
-            "STEP 2 (Confirm): Check EV PULSE green (+edge), Pullback time (Green dot) vs Peak time (Red dot).",
-            "STEP 3 (Execute): Avoid 9:00-9:05 chasing; enter on VWAP / Dip pullback with OCO Stop-Loss (SL).",
-            "STEP 4 (Manage): Take 50% partial profit at +1.0R, lock SL to breakeven, close by 14:30-15:30.",
-            "LAB Top Ribbons: Macro Index Ribbon (S&P500 / SOX / USDJPY / NK225 / VIX) & Breaking News Bar.",
-            "LAB Card 6 Blocks: Direction/Grade | Fusion Expect% | 10Y/1D/RVOL/30mRS | Entry/TP/SL/Lot | 22D Verify | 4-Dock."
-        ],
-        [
-            "Page 2: Core Quantitative Metrics & DEEP DIVE 4-Tab Guide",
-            "Grade-A (5/5) / Grade-B (4/5) / Grade-C (<=3/5 Wait): 10Y POC + 1D MA25 + 5m VWAP + ER>=28% + RVOL + Wick<45.",
-            "RVOL: Time-adjusted cumulative relative volume (>=1.2x). 30mRS: 30-min relative strength vs market (>=+0.8%).",
-            "Leak-Free Verify: Next-bar open + unfavorable 1-tick slip + round-trip cost. PF>=1.3, SQN>=1.2.",
-            "3 Trap Badges: +2sigma Overheat (no chasing) | Earnings <=3d (half lot) | Limit-Up <1.5% (no upside).",
-            "DEEP DIVE Header: Live Close Est, Analyst Gap, Overhead Supply%, 72h News Risk, 15s Non-Destructive Sync.",
-            "Dock 1 (Execute): Unified OCO Copy, EV PULSE (FPT Win%, Breakeven%, RR, Edge%), POS HUD trailing SL.",
-            "Dock 2 (Radar): Canary lag detector, MTF 5-timeframe LED (1m/5m/15m/60m/1D), Price-level ladder.",
-            "Dock 3-4 (Scenario & Calc): 3-Scenario cards, 18-factor attribution, What-If shock & 100-share lot calc."
-        ],
-        [
-            "Page 3: Session Timing Playbook & Main Analysis Tabs",
-            "09:00-09:15 (ORB Formation): No market chasing. Verify Gap&Go vs Gap&Fade during 09:05-09:15.",
-            "09:15-11:00 (Morning Trend): Golden window. Enter on ORB low hold + VWAP/Dip bounce + SL order.",
-            "11:30-12:30 (Lunch Break): Check SL before morning close; wait for 12:30 afternoon open to settle.",
-            "13:30-15:30 (Profit Protection): Final new entry cutoff 13:30. Take +1.0R 50% profit & exit before close.",
-            "Tab 2 (Macro & Day): 1Y Day-of-week win rate, 30m EV heatmap, 20D/60D rolling correlation, PEAD.",
-            "Tab 3 (Financials): Top10 institutional holders, 5-axis radar, 28-bin Volume Profile (VAH/POC/VAL/LVN).",
-            "Tab 4 (Risk & AI): Sentiment meter, If-Then playbook, 72h news density, Governance audit, SGD weights."
-        ],
-        [
-            "Page 4: DEEP DIVE 21 Chart Lines & Pre-Entry 10-Second Checklist",
-            "1. White Line: Live price | 2. 1m Candles (90m zoom) | 3. Cyan Line: Live revised trajectory.",
-            "4-5. Purple Dashed: Morning-locked forecast (auto-invalidated on extreme breakout).",
-            "6. 30m 3-Way Dotted (Up/Flat/Down%) | 7-8. VWAP & +/-1sigma, +/-2sigma bands | 9. 9EMA & 20EMA.",
-            "10. Forecast Fan (32-68% / 10-90%) | 11. Top-1 Similar Day | 12. NOW line & MY Entry/SL HUD.",
-            "13. Integrated Entry/TP/SL Zone | 14. LVN Vacuum & Overhead Resistance | 15. PDH/PDL/HOD/LOD/PDC.",
-            "16-20. 30m ORB, Gap-Fill target, Dip(Green)/Peak(Red) dots, Vol Spike >=2.5x, Time Heatbar.",
-            "21. Bottom Volume & Cumulative Volume Delta (CVD): Rising CVD on price dip = institutional accumulation.",
-            "10-Sec Check: 1) Price > VWAP & Cyan | 2) 3-Way thickest arrow UP | 3) CVD rising | 4) Buy Dip + Set SL!"
-        ]
-    ]
-    objs = [
-        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
-        b"2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R] /Count 4 >> endobj\n",
-    ]
-    font_obj_num = 7
-    content_start_num = 8
-    for p_i in range(4):
-        p_num = 3 + p_i
-        c_num = content_start_num + p_i
-        objs.append(
-            f"{p_num} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-            f"/Resources << /Font << /F1 {font_obj_num} 0 R >> >> /Contents {c_num} 0 R >> endobj\n".encode("ascii")
-        )
-    objs.append(f"{font_obj_num} 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n".encode("ascii"))
-    for p_i, lines in enumerate(pages_txt):
-        c_num = content_start_num + p_i
-        stream_lines = ["BT", "/F1 13 Tf", "42 795 Td"]
-        for l_idx, txt_l in enumerate(lines):
-            esc_t = txt_l.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-            if l_idx == 0:
-                stream_lines.append(f"({esc_t}) Tj")
-                stream_lines.append("/F1 9.5 Tf")
-                stream_lines.append("0 -26 Td")
-            else:
-                stream_lines.append(f"({esc_t}) Tj")
-                stream_lines.append("0 -20 Td")
-        stream_lines.append("ET")
-        st_bytes = "\n".join(stream_lines).encode("ascii", errors="ignore")
-        objs.append(f"{c_num} 0 obj << /Length {len(st_bytes)} >> stream\n".encode("ascii") + st_bytes + b"\nendstream endobj\n")
-
-    pdf_buf = bytearray(b"%PDF-1.4\n")
-    offsets = [0]
-    for ob in objs:
-        offsets.append(len(pdf_buf))
-        pdf_buf.extend(ob)
-    xref_pos = len(pdf_buf)
-    pdf_buf.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
-    for off in offsets[1:]:
-        pdf_buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
-    pdf_buf.extend(f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii"))
-    return base64.b64encode(bytes(pdf_buf)).decode("ascii")
+    return ""
 
 macro_info = fetch_macro()
 mm_mkt_state = fetch_moomoo_market_state()
@@ -8349,7 +8413,7 @@ manual_pill_html = (
     f'<line x1="12" y1="15" x2="12" y2="3"></line>'
     f'</svg>'
     f'<span>実践マニュアル</span></a>'
-)
+) if manual_pdf_b64 else '<span style="margin-left:auto;font-size:9.5px;color:#94a3b8;white-space:nowrap;">PDF未配置(MENU説明書参照)</span>'
 st.markdown(
     f'<div class="glass-header">'
     f'<div style="display:flex;align-items:center;justify-content:space-between;width:100%;min-width:0;">'
@@ -8939,6 +9003,7 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
             st.info(f"⚡ マルチソース実態検証により、監視候補のうち **{promoted_cnt}銘柄** の市場上場・実約定データを確認したため、自動的に「② 既上場IPO・グロース実測サバイバル」へ昇格移動しました。")
 
         st.markdown("### ① 上場予定・新規承認IPO 監視候補一覧（未上場確認済）")
+        st.caption("※上場予定候補の事業内容・ユーザー数・主幹事観測等は静的参考メモであり自動更新されません。最新の申請・上場状況は必ずJPX/SEC公式リンクでご確認ください。")
         upcoming_ipos = ipo_bundle.get("upcoming_ipos", []) if isinstance(ipo_bundle, dict) else []
         if not upcoming_ipos:
             st.info("現在、未上場の監視候補はすべて上場済へ昇格したか、新規承認待機中です。")
