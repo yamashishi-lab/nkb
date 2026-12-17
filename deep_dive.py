@@ -3963,7 +3963,7 @@ def _load_stock_intraday(code: str) -> pd.DataFrame:
 
     df_yf_2d = pd.DataFrame()
     try:
-        raw_2d = yf.Ticker(code).history(period="2d", interval="5m", auto_adjust=True)
+        raw_2d = yf.Ticker(code).history(period="5d", interval="5m", auto_adjust=True)
         if raw_2d is not None and not raw_2d.empty:
             req_cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in raw_2d.columns]
             if len(req_cols) >= 5:
@@ -5222,6 +5222,14 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
     vwap_arr, vwap_p1_arr, vwap_m1_arr, vwap_p2_arr, vwap_m2_arr, cvd_arr = ([m.get(sl) for sl in slots] for m in (vwap_map, vwap_p1_map, vwap_m1_map, vwap_p2_map, vwap_m2_map, cvd_map))
     has_actual = bool(actual_map)
     last_act_idx = max([i for i, v in enumerate(actual_arr) if v is not None], default=-1)
+    if has_actual and last_act_idx >= 0:
+        for arr in (vwap_arr, vwap_p1_arr, vwap_m1_arr, vwap_p2_arr, vwap_m2_arr, cvd_arr):
+            last_v = None
+            for idx_f in range(last_act_idx + 1):
+                if arr[idx_f] is not None:
+                    last_v = arr[idx_f]
+                elif last_v is not None:
+                    arr[idx_f] = last_v
     anchor_base_close = prev_px if has_actual else curr_px
 
     if is_patch_tick and isinstance(cached_ledger, dict):
@@ -7313,7 +7321,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                         s_base_5m = []
                         show_locked_series = bool(chart_mode in ("🔒 朝ロック検証", "⚡ 両方重ね") and (tr_c.get("is_locked") or not tr_c.get("has_actual")))
                         if "VWAP" in opt_set and tr_c["has_actual"]:
-                            s_base_5m.append({"id": "VWAP", "name": "VWAP", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": tr_c["vwap"], "itemStyle": {"color": "#fbbf24"}, "lineStyle": {"color": "#fbbf24", "width": 1.15, "type": "dotted", "opacity": 0.55}, "emphasis": {"lineStyle": {"width": 2.0, "opacity": 1.0}}, "showSymbol": False, "z": 6})
+                            s_base_5m.append({"id": "VWAP", "name": "VWAP", "type": "line", "connectNulls": True, "xAxisIndex": 0, "yAxisIndex": 0, "data": tr_c["vwap"], "itemStyle": {"color": "#fbbf24"}, "lineStyle": {"color": "#fbbf24", "width": 1.15, "type": "dotted", "opacity": 0.55}, "emphasis": {"lineStyle": {"width": 2.0, "opacity": 1.0}}, "showSymbol": False, "z": 6})
                         if show_locked_series:
                             ib = chart_mode == "⚡ 両方重ね"
                             is_anc_lk = bool(cur_snap["open_anchor_info"].get("applied") and tr_c.get("is_locked"))
@@ -7327,6 +7335,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                                 "id": "当日実測",
                                 "name": "当日実測",
                                 "type": "line",
+                                "connectNulls": True,
                                 "xAxisIndex": 0,
                                 "yAxisIndex": 0,
                                 "data": tr_c["actual"],
@@ -7372,7 +7381,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                         s_base_5m.append({"id": "平均出来高", "name": "平均出来高", "type": "line", "xAxisIndex": 1, "yAxisIndex": 1, "data": tr_c["vols"], "lineStyle": {"color": "rgba(148,163,184,.30)", "width": 1.0, "type": "dashed"}, "showSymbol": False, "silent": True})
                         if tr_c["has_actual"] and any(v is not None for v in tr_c["actual_vols"]):
                             s_base_5m.append({"id": "当日出来高", "name": "当日出来高", "type": "bar", "xAxisIndex": 1, "yAxisIndex": 1, "data": [{"value": 0, "itemStyle": {"color": "transparent"}} if vi is None else {"value": vi, "itemStyle": {"color": "rgba(16,185,129,.48)" if di > 0 else "rgba(239,68,68,.48)"}} for vi, di in zip(tr_c["actual_vols"], tr_c["actual_dirs"])], "barMaxWidth": 4})
-                            s_base_5m.append({"id": "疑似CVD", "name": "疑似CVD", "type": "line", "xAxisIndex": 1, "yAxisIndex": 2, "data": tr_c["cvd_arr"], "itemStyle": {"color": "#22d3ee"}, "lineStyle": {"color": "#22d3ee", "width": 1.5}, "areaStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "rgba(34,211,238,0.14)"}, {"offset": 1, "color": "rgba(34,211,238,0.0)"}]}}, "showSymbol": False, "markLine": {"symbol": ["none", "none"], "silent": True, "data": [{"yAxis": 0, "lineStyle": {"color": "rgba(148,163,184,.25)", "type": "dotted", "width": 1}, "label": {"show": False}}]}})
+                            s_base_5m.append({"id": "疑似CVD", "name": "疑似CVD", "type": "line", "connectNulls": True, "xAxisIndex": 1, "yAxisIndex": 2, "data": tr_c["cvd_arr"], "itemStyle": {"color": "#22d3ee"}, "lineStyle": {"color": "#22d3ee", "width": 1.5}, "areaStyle": {"color": {"type": "linear", "x": 0, "y": 0, "x2": 0, "y2": 1, "colorStops": [{"offset": 0, "color": "rgba(34,211,238,0.14)"}, {"offset": 1, "color": "rgba(34,211,238,0.0)"}]}}, "showSymbol": False, "markLine": {"symbol": ["none", "none"], "silent": True, "data": [{"yAxis": 0, "lineStyle": {"color": "rgba(148,163,184,.25)", "type": "dotted", "width": 1}, "label": {"show": False}}]}})
 
                         ilv = chart_mode in ("🔴 ライブ修正", "⚡ 両方重ね") and tr_c["has_actual"]
                         c15, cbd, c32, cbdi = (cur_snap["disp_live_p15"], cur_snap["disp_live_bdiff"], cur_snap["disp_live_p32"], cur_snap["disp_live_bdiff_in"]) if ilv else (cur_snap["disp_locked_p15"], cur_snap["disp_locked_bdiff"], cur_snap["disp_locked_p32"], cur_snap["disp_locked_bdiff_in"])
@@ -7396,7 +7405,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                             spag_series.append({"id": f"類似_{ap['date']}", "name": f"類似_{ap['date']}", "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": d_a, "lineStyle": {"color": "#94a3b8", "width": 0.85, "opacity": 0.12}, "emphasis": {"lineStyle": {"width": 1.6, "opacity": 0.75}}, "smooth": 0.15, "showSymbol": False, "z": 2})
 
                         vwap_sd_series = [
-                            {"id": nm, "name": nm, "type": "line", "xAxisIndex": 0, "yAxisIndex": 0, "data": tr_c[k], "lineStyle": {"color": c, "width": 0.85, "type": tp, "opacity": 0.45}, "emphasis": {"lineStyle": {"width": 1.5, "opacity": 0.95}}, "showSymbol": False, "z": 5}
+                            {"id": nm, "name": nm, "type": "line", "connectNulls": True, "xAxisIndex": 0, "yAxisIndex": 0, "data": tr_c[k], "lineStyle": {"color": c, "width": 0.85, "type": tp, "opacity": 0.45}, "emphasis": {"lineStyle": {"width": 1.5, "opacity": 0.95}}, "showSymbol": False, "z": 5}
                             for nm, k, c, tp in (("VWAP+1σ", "vwap_p1", "rgba(251,191,36,.55)", "dashed"), ("VWAP-1σ", "vwap_m1", "rgba(251,191,36,.55)", "dashed"), ("VWAP+2σ", "vwap_p2", "rgba(239,68,68,.48)", "dotted"), ("VWAP-2σ", "vwap_m2", "rgba(16,185,129,.48)", "dotted"))
                         ] if tr_c["has_actual"] else []
 
