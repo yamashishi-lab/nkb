@@ -9220,8 +9220,8 @@ with bg_mkt_main["lock"]:
     snap_main_obj = bg_mkt_main.get("snapshot")
     current_snap_ver = int(float(snap_main_obj.get("fetched_ts", 0.0))) if isinstance(snap_main_obj, dict) else 0
 
-@st.cache_resource
-def _load_practice_manual_pdf_bytes() -> bytes:
+@st.cache_data(ttl=86400)
+def _load_practice_manual_pdf_b64() -> str:
     fname = "YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf"
     base_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
     for cand_p in (fname, os.path.join(base_dir, fname), os.path.join("docs", fname), os.path.join("assets", fname)):
@@ -9230,10 +9230,10 @@ def _load_practice_manual_pdf_bytes() -> bytes:
                 with open(cand_p, "rb") as f_pdf:
                     raw_b = f_pdf.read()
                     if raw_b.startswith(b"%PDF"):
-                        return raw_b
+                        return base64.b64encode(raw_b).decode("ascii")
             except Exception:
                 pass
-    return b""
+    return ""
 
 macro_info = fetch_macro()
 mm_mkt_state = fetch_moomoo_market_state()
@@ -9249,9 +9249,22 @@ ribbon_chips = "".join([
     f'</div>'
     for m in macro_info.values()
 ]) + mm_state_chip
-manual_pdf_bytes = _load_practice_manual_pdf_bytes()
-manual_dl_fname = "YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf"
-manual_pill_html = "" if manual_pdf_bytes else '<span style="margin-left:auto;font-size:9.5px;color:#94a3b8;white-space:nowrap;">PDF未配置(MENU説明書参照)</span>'
+manual_pdf_b64 = _load_practice_manual_pdf_b64()
+manual_dl_fname = html.escape("YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf")
+manual_pill_html = (
+    f'<a href="data:application/pdf;base64,{manual_pdf_b64}" download="{manual_dl_fname}" title="実践マニュアルPDFをダウンロード" '
+    f'style="display:inline-flex;align-items:center;gap:4px;padding:3px 10px;margin-left:auto;border-radius:999px;'
+    f'background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;'
+    f'font-family:\'Plus Jakarta Sans\',\'JetBrains Mono\',sans-serif;font-size:10px;font-weight:800;'
+    f'letter-spacing:0.3px;text-decoration:none;white-space:nowrap;flex-shrink:0;'
+    f'box-shadow:0 2px 8px rgba(0,0,0,0.35),inset 0 1px 0 rgba(255,255,255,0.08);">'
+    f'<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'
+    f'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>'
+    f'<polyline points="7 10 12 15 17 10"></polyline>'
+    f'<line x1="12" y1="15" x2="12" y2="3"></line>'
+    f'</svg>'
+    f'<span>実践マニュアル</span></a>'
+) if manual_pdf_b64 else '<span style="margin-left:auto;font-size:9.5px;color:#94a3b8;white-space:nowrap;">PDF未配置(MENU説明書参照)</span>'
 st.markdown(
     f'<div class="glass-header">'
     f'<div style="display:flex;align-items:center;justify-content:space-between;width:100%;min-width:0;">'
@@ -9263,8 +9276,6 @@ st.markdown(
     f'</div>',
     unsafe_allow_html=True
 )
-if manual_pdf_bytes:
-    st.download_button("📄 実践マニュアルPDFをダウンロード", data=manual_pdf_bytes, file_name=manual_dl_fname, mime="application/pdf", key="dl_practice_manual_pdf_btn")
 
 if active_nav_page == "TOP":
     render_top_breaking_news_bar()
@@ -9849,7 +9860,7 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
     elif sel_cat == "🚨 重大ニュース＆連動株":
         render_news_category_list()
     elif sel_cat == "🎟️ 直近IPO・グロース実測分析":
-        st.markdown('<div class="glass-header"><div style="font-size:16px;font-weight:800;color:#f8fafc;">🎟️ 2階建てIPO・グロース市場 マルチソース実測サバイバルターミナル</div><div style="font-size:11px;color:#94a3b8;margin-top:3px;">① 未上場・新規承認IPO監視候補 ＋ ② 既上場IPO・グロース実測サバイバルTOP10（取引所一次情報・実約定データ・金融ポータル・日英報道4系統クロス検証自動振り分け）</div><div style="margin-top:8px;"><a href="https://www.jpx.co.jp/listing/stocks/new/index.html" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#38bdf8;color:#7dd3fc;">🏛️ 日本取引所グループ(JPX) 新規上場会社情報</a><a href="https://www.sec.gov/edgar/searchedgar/companysearch" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#a855f7;color:#e9d5ff;">🇺🇸 SEC EDGAR (S-1 / 424B4検索)</a></div></div>', unsafe_allow_html=True)
+        st.markdown('<div class="glass-header"><div style="font-size:16px;font-weight:800;color:#f8fafc;">🎟️ 2階建てIPO・グロース市場 マルチソース実測サバイバルターミナル</div><div style="font-size:11px;color:#94a3b8;margin-top:3px;">① 未上場・新規承認IPO監視候補 ＋ ② 既上場IPO・グロース実測サバイバルTOP10（取引所一次情報・実約定データ・金融ポータル・日英報道4系統クロス検証自動振り分け）</div><div style="margin-top:8px;"><a href="[https://www.jpx.co.jp/listing/stocks/new/index.html](https://www.jpx.co.jp/listing/stocks/new/index.html)" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#38bdf8;color:#7dd3fc;">🏛️ 日本取引所グループ(JPX) 新規上場会社情報</a><a href="[https://www.sec.gov/edgar/searchedgar/companysearch](https://www.sec.gov/edgar/searchedgar/companysearch)" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#a855f7;color:#e9d5ff;">🇺🇸 SEC EDGAR (S-1 / 424B4検索)</a></div></div>', unsafe_allow_html=True)
         with st.spinner("📡 取引所一次情報(JPX/SEC)・実市場データ・金融ポータル・日英報道の4系統クロス検証を実行中..."): ipo_bundle = fetch_real_ipo_growth_analysis()
 
         promoted_cnt = int(ipo_bundle.get("promoted_count", 0)) if isinstance(ipo_bundle, dict) else 0
@@ -9895,9 +9906,9 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
                 f'</div>'
                 f'<div style="background:rgba(2,6,23,0.75);border:1px solid rgba(168,85,247,0.3);border-radius:6px;padding:6px 10px;margin-top:6px;font-size:11.5px;color:#e9d5ff;">📰 <b>最新関連ニュース見出し:</b> {html.escape(str(u_ipo.get("latest_headline", "")))}</div>'
                 f'<div style="margin-top:8px;">'
-                f'<a href="{html.escape(str(u_ipo.get("jpx_ipo_url", "https://www.jpx.co.jp/listing/stocks/new/index.html")))}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#10b981;color:#6ee7b7;">🏛️ JPX/SEC公式</a>'
-                f'<a href="{html.escape(str(u_ipo.get("yahoo_url", "https://finance.yahoo.co.jp/stocks/ipo")))}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#38bdf8;color:#7dd3fc;">💹 Yahoo!ファイナンスIPO</a>'
-                f'<a href="{html.escape(str(u_ipo.get("kabutan_url", "https://kabutan.jp/")))}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn">📊 株探/EDGARリンク</a>'
+                f'<a href="{html.escape(str(u_ipo.get("jpx_ipo_url", "[https://www.jpx.co.jp/listing/stocks/new/index.html](https://www.jpx.co.jp/listing/stocks/new/index.html)")))}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#10b981;color:#6ee7b7;">🏛️ JPX/SEC公式</a>'
+                f'<a href="{html.escape(str(u_ipo.get("yahoo_url", "[https://finance.yahoo.co.jp/stocks/ipo](https://finance.yahoo.co.jp/stocks/ipo)")))}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#38bdf8;color:#7dd3fc;">💹 Yahoo!ファイナンスIPO</a>'
+                f'<a href="{html.escape(str(u_ipo.get("kabutan_url", "[https://kabutan.jp/](https://kabutan.jp/)")))}" target="_blank" rel="noopener noreferrer" class="ipo-link-btn">📊 株探/EDGARリンク</a>'
                 f'</div></div>',
                 unsafe_allow_html=True
             )
