@@ -1,10 +1,10 @@
-# === PART 1 / 5 ===
+# === deep_dive.py PART 1/5 START ===
 import streamlit as st
 import streamlit.components.v1 as components
 import yfinance as yf
 import pandas as pd
 import numpy as np
-import math, os, re, ssl, html, json, time, copy, base64, hashlib, secrets, threading, sqlite3, datetime, email.utils, urllib.request, urllib.parse, urllib.error
+import math, os, re, ssl, html, json, time, copy, base64, hashlib, secrets, threading, sqlite3, datetime, email.utils, urllib.request, urllib.parse, urllib.error, sys
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
@@ -12,6 +12,28 @@ try:
     from zoneinfo import ZoneInfo
 except Exception:
     ZoneInfo = None
+
+try:
+    import requests
+    from requests.adapters import HTTPAdapter
+    _DD_HAS_REQUESTS = True
+except Exception:
+    requests = None
+    HTTPAdapter = None
+    _DD_HAS_REQUESTS = False
+
+
+@st.cache_resource
+def _dd_get_http_session():
+    if not _DD_HAS_REQUESTS:
+        return None
+    sess = requests.Session()
+    adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16, max_retries=0)
+    sess.mount("https://", adapter)
+    sess.mount("http://", adapter)
+    sess.headers.update({"Accept-Encoding": "gzip, deflate", "Connection": "keep-alive"})
+    return sess
+
 
 DB_PATH = "yamashishi_core.db"
 WEIGHTS_EVOLUTION_PATH = "weights_evolution_v4.json"
@@ -196,6 +218,14 @@ _DD_MEM_HASH_CACHE = {}
 _DD_CONN_LOCAL = threading.local()
 
 
+def _get_app_kv_module():
+    for m_name in ("app", "__main__"):
+        m = sys.modules.get(m_name)
+        if m is not None and hasattr(m, "_MEM_CACHE") and hasattr(m, "db_get") and hasattr(m, "db_set"):
+            return m
+    return None
+
+
 def _dd_get_conn():
     conn = getattr(_DD_CONN_LOCAL, "conn", None)
     if conn is None:
@@ -235,8 +265,22 @@ def _dd_sb_get(key: str):
     sb_url, sb_key = _dd_get_sb_config()
     if not sb_url or not sb_key:
         return None
+    url = f"{sb_url}/rest/v1/kv_store?key=eq.{urllib.parse.quote(key)}&select=val"
+    hdrs = _dd_sb_headers(sb_key)
+    sess = _dd_get_http_session()
+    if sess is not None:
+        try:
+            resp = sess.get(url, headers=hdrs, timeout=3.5)
+            if resp.status_code < 400:
+                rows = resp.json()
+                if isinstance(rows, list) and rows and rows[0].get("val") is not None:
+                    raw_val = rows[0]["val"]
+                    return json.loads(raw_val) if isinstance(raw_val, str) else raw_val
+        except Exception:
+            pass
+        return None
     try:
-        req = urllib.request.Request(f"{sb_url}/rest/v1/kv_store?key=eq.{urllib.parse.quote(key)}&select=val", headers=_dd_sb_headers(sb_key), method="GET")
+        req = urllib.request.Request(url, headers=hdrs, method="GET")
         with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=3.5) as r:
             rows = json.loads(r.read().decode("utf-8"))
             if isinstance(rows, list) and rows and rows[0].get("val") is not None:
@@ -251,9 +295,18 @@ def _dd_sb_set(key: str, val) -> None:
     sb_url, sb_key = _dd_get_sb_config()
     if not sb_url or not sb_key:
         return
+    url = f"{sb_url}/rest/v1/kv_store?on_conflict=key"
+    hdrs = _dd_sb_headers(sb_key)
+    payload = json.dumps({"key": key, "val": json.dumps(val, ensure_ascii=False), "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}, ensure_ascii=False).encode("utf-8")
+    sess = _dd_get_http_session()
+    if sess is not None:
+        try:
+            sess.post(url, data=payload, headers=hdrs, timeout=3.5)
+        except Exception:
+            pass
+        return
     try:
-        payload = json.dumps({"key": key, "val": json.dumps(val, ensure_ascii=False), "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(f"{sb_url}/rest/v1/kv_store?on_conflict=key", data=payload, headers=_dd_sb_headers(sb_key), method="POST")
+        req = urllib.request.Request(url, data=payload, headers=hdrs, method="POST")
         with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=3.5) as r:
             r.read()
     except Exception:
@@ -265,7 +318,31 @@ def _dd_db_get(key: str, default_val, deepcopy_result: bool = False):
         if key in _DD_MEM_CACHE:
             v_c = _DD_MEM_CACHE[key]
             return copy.deepcopy(v_c) if deepcopy_result else v_c
-        sb_val = _dd_sb_get(key)
+        app_mod = _get_app_kv_module()
+        if app_mod is not None:
+            app_mc = getattr(app_mod, "_MEM_CACHE", None)
+            if isinstance(app_mc, dict) and key in app_mc:
+                v_a = app_mc[key]
+                _DD_MEM_CACHE[key] = v_a
+                return copy.deepcopy(v_a) if deepcopy_result else v_a
+        try:
+            conn = _dd_get_conn()
+            cur = conn.cursor()
+            cur.execute("CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, val TEXT, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);")
+            cur.execute("SELECT val FROM kv_store WHERE key = ?", (key,))
+            row = cur.fetchone()
+            if row:
+                val = json.loads(row[0])
+                _DD_MEM_CACHE[key] = val
+                _DD_MEM_HASH_CACHE[key] = hashlib.md5(str(row[0]).encode("utf-8")).hexdigest()
+                return copy.deepcopy(val) if deepcopy_result else val
+        except Exception:
+            try:
+                _DD_CONN_LOCAL.conn = None
+            except Exception:
+                pass
+    sb_val = _dd_sb_get(key)
+    with _DD_DB_LOCK:
         if sb_val is not None:
             _DD_MEM_CACHE[key] = sb_val
             try:
@@ -279,24 +356,6 @@ def _dd_db_get(key: str, default_val, deepcopy_result: bool = False):
             except Exception:
                 pass
             return copy.deepcopy(sb_val) if deepcopy_result else sb_val
-        try:
-            conn = _dd_get_conn()
-            cur = conn.cursor()
-            cur.execute("CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, val TEXT, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);")
-            cur.execute("SELECT val FROM kv_store WHERE key = ?", (key,))
-            row = cur.fetchone()
-            if row:
-                val = json.loads(row[0])
-                _DD_MEM_CACHE[key] = val
-                _DD_MEM_HASH_CACHE[key] = hashlib.md5(str(row[0]).encode("utf-8")).hexdigest()
-                if all(_dd_get_sb_config()):
-                    threading.Thread(target=_dd_sb_set, args=(key, copy.deepcopy(val)), daemon=True).start()
-                return copy.deepcopy(val) if deepcopy_result else val
-        except Exception:
-            try:
-                _DD_CONN_LOCAL.conn = None
-            except Exception:
-                pass
         _DD_MEM_CACHE[key] = copy.deepcopy(default_val)
         return copy.deepcopy(default_val)
 
@@ -317,10 +376,10 @@ def _dd_db_get_fresh_sqlite(key: str, default_val):
                 _DD_CONN_LOCAL.conn = None
             except Exception:
                 pass
-        sb_val = _dd_sb_get(key)
-        if sb_val is not None:
-            return sb_val
-        return copy.deepcopy(default_val)
+    sb_val = _dd_sb_get(key)
+    if sb_val is not None:
+        return sb_val
+    return copy.deepcopy(default_val)
 
 
 def _dd_db_set(key: str, val):
@@ -336,6 +395,11 @@ def _dd_db_set(key: str, val):
             return
         val_copy = copy.deepcopy(val)
         _DD_MEM_CACHE[key] = val_copy
+        app_mod = _get_app_kv_module()
+        if app_mod is not None:
+            app_mc = getattr(app_mod, "_MEM_CACHE", None)
+            if isinstance(app_mc, dict):
+                app_mc[key] = val_copy
         if new_h:
             _DD_MEM_HASH_CACHE[key] = new_h
         try:
@@ -352,6 +416,31 @@ def _dd_db_set(key: str, val):
                 pass
         if all(_dd_get_sb_config()):
             threading.Thread(target=_dd_sb_set, args=(key, copy.deepcopy(val_copy)), daemon=True).start()
+
+
+def _dd_load_single_ticker_intel(fc: str) -> dict:
+    fc_u = str(fc or "").strip().upper()
+    if not fc_u:
+        return {}
+    entry = _dd_db_get(f"dd_intel::{fc_u}", None)
+    if isinstance(entry, dict) and entry:
+        return copy.deepcopy(entry)
+    hub = _dd_db_get("shared_ticker_intel", {})
+    if isinstance(hub, dict) and isinstance(hub.get(fc_u), dict):
+        return copy.deepcopy(hub[fc_u])
+    return {}
+
+
+def _dd_save_single_ticker_intel(fc: str, entry: dict):
+    fc_u = str(fc or "").strip().upper()
+    if not fc_u or not isinstance(entry, dict):
+        return
+    _dd_db_set(f"dd_intel::{fc_u}", entry)
+    hub = st.session_state.get("shared_ticker_intel")
+    if not isinstance(hub, dict):
+        hub = {}
+    hub[fc_u] = entry
+    st.session_state["shared_ticker_intel"] = hub
 
 
 def _get_market_now(is_jp: bool) -> datetime.datetime:
@@ -674,13 +763,15 @@ def _backfill_unverified_locks(ledger: dict, fc_code: str, df_5m: pd.DataFrame, 
         in_cone = 0
         day_vol_sum = 0.0
         base_vol_sum = 0.0
-        for _, row in sub_day.iterrows():
-            hm = row["_hm"]
+        hm_arr = sub_day["_hm"].to_numpy()
+        c_arr = sub_day["Close"].to_numpy(dtype=float)
+        v_arr = sub_day["Volume"].to_numpy(dtype=float) if has_vol_col else np.zeros(len(sub_day), dtype=float)
+        for hm, act_c, vv_raw in zip(hm_arr, c_arr, v_arr):
             si = slot_to_idx.get(hm, -1)
             if si < 0:
                 continue
             try:
-                act_c = float(row["Close"])
+                act_c = float(act_c)
                 m_px = float(p50_arr[si])
                 lo_px = float(p15_arr[si])
                 hi_px = float(p85_arr[si])
@@ -689,7 +780,7 @@ def _backfill_unverified_locks(ledger: dict, fc_code: str, df_5m: pd.DataFrame, 
                     if lo_px <= act_c <= hi_px:
                         in_cone += 1
                     if has_vol_col and hm in avg_slot_vol_map:
-                        vv = max(float(row["Volume"]), 0.0)
+                        vv = max(float(vv_raw), 0.0)
                         day_vol_sum += vv
                         base_vol_sum += avg_slot_vol_map[hm]
             except Exception:
@@ -712,8 +803,8 @@ def _backfill_unverified_locks(ledger: dict, fc_code: str, df_5m: pd.DataFrame, 
         ledger[fc_code] = stock_hist
         _dd_db_set("dd_forecast_ledger_v9", ledger)
     return ledger, changed
-# === PART 1 / 5 END ===
-# === PART 2 / 5 ===
+# === deep_dive.py PART 1/5 END ===
+# === deep_dive.py PART 2/5 START ===
 # =========================================================================
 # 3. ヘルパー・1クリックコピー・保有ポジションHUD・非破壊パッチ＆0msオーバーレイECharts描画
 # =========================================================================
@@ -1013,7 +1104,7 @@ def _run_vectorized_mc_sim(
                 pb, pr, pf, pbr = 3.0, 14.0, 5.0, 78.0
             else:
                 pb, pr, pf, pbr = 15.0, 65.0, 5.0, 15.0
-            return {"valid": True, "tb_tp_prob": tb_p, "tp_touch_prob": 99.0 if tp_hit else 1.0, "sl_touch_prob": 99.0 if sl_hit else 1.0, "p_bull": pb, "p_range": pr, "p_fade": pf, "p_bear": pbr}
+            return {"valid": True, "tb_tp_prob": tb_p, "tp_touch_prob": 99.0 if tp_hit else 1.0, "sl_touch_prob": 99.0 if sl_hit else 1.0, "p_bull": pb, "p_range": pr, "p_fade": pf, "p_bear": pbr, "bull_touch_prob": 99.0 if b_hit else 1.0, "bear_touch_prob": 99.0 if br_hit else 1.0}
 
         stds_rem = np.maximum(stds_arr[:n_rem] * float(vboost), 1e-4)
         drifts_rem = drifts_arr[:n_rem]
@@ -1111,6 +1202,8 @@ def _run_vectorized_mc_sim(
             "tb_tp_prob": tb_tp_prob,
             "tp_touch_prob": tp_touch_prob,
             "sl_touch_prob": sl_touch_prob,
+            "bull_touch_prob": round(float(np.clip(np.mean(hit_bull) * 100.0, 1.0, 99.0)), 1),
+            "bear_touch_prob": round(float(np.clip(np.mean(hit_bear) * 100.0, 1.0, 99.0)), 1),
             "p_bull": pb,
             "p_range": pr,
             "p_fade": pf,
@@ -2859,8 +2952,8 @@ def _inject_dd_moomoo_extra_css():
         '</style>',
         unsafe_allow_html=True,
     )
-# === PART 2 / 5 END ===
-# === PART 3 / 5 ===
+# === deep_dive.py PART 2/5 END ===
+# === deep_dive.py PART 3/5 START ===
 # =========================================================================
 # 4. マーケット・ニュース・株主・1分足データ取得（サーキットブレーカー・U-1〜U-4・moomoo参照系完全統合）
 # =========================================================================
@@ -2887,6 +2980,10 @@ _DD_MM_DIAG_LOCK = threading.RLock()
 _DD_MOOMOO_DIAG = {}
 _DD_MM_CB_LOCK = threading.RLock()
 _DD_MM_CB_UNTIL = {}
+
+_DD_SECRET_CACHE_LOCK = threading.RLock()
+_DD_DECRYPT_CACHE = {}
+_DD_PRIV_KEY_CACHE = {}
 
 
 def _dd_normalize_cb_key(path: str) -> str:
@@ -2935,6 +3032,9 @@ def _dd_record_mm_diag(key: str, ok: bool, detail: str):
 def _dd_decrypt_generic(c: str) -> str:
     if not c or not (c.startswith("enc:") or c.startswith("xor:")):
         return str(c or "").strip()
+    with _DD_SECRET_CACHE_LOCK:
+        if c in _DD_DECRYPT_CACHE:
+            return _DD_DECRYPT_CACHE[c]
     try:
         sec_k = _dd_safe_secret("SECRET_KEY")
         if not sec_k and os.path.exists(".yamashishi_sys_seed.key"):
@@ -2945,9 +3045,10 @@ def _dd_decrypt_generic(c: str) -> str:
         sch, hd = c.split(":", 1)
         raw = bytes.fromhex(hd)
         k = hashlib.pbkdf2_hmac("sha256", sec_k.encode(), raw[:16], 60000, 32)
+        res_str = ""
         if sch == "enc":
             from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-            return AESGCM(k).decrypt(raw[16:28], raw[28:], None).decode("utf-8").strip()
+            res_str = AESGCM(k).decrypt(raw[16:28], raw[28:], None).decode("utf-8").strip()
         elif sch == "xor":
             import hmac
             salt, mac, xb = raw[:16], raw[16:32], raw[32:]
@@ -2956,7 +3057,13 @@ def _dd_decrypt_generic(c: str) -> str:
             s = hashlib.sha256(k + salt).digest()
             while len(s) < len(xb):
                 s += hashlib.sha256(s + k).digest()
-            return bytes([b ^ s[i] for i, b in enumerate(xb)]).decode("utf-8").strip()
+            res_str = bytes([b ^ s[i] for i, b in enumerate(xb)]).decode("utf-8").strip()
+        if res_str:
+            with _DD_SECRET_CACHE_LOCK:
+                if len(_DD_DECRYPT_CACHE) >= 64:
+                    _DD_DECRYPT_CACHE.pop(next(iter(_DD_DECRYPT_CACHE)), None)
+                _DD_DECRYPT_CACHE[c] = res_str
+        return res_str
     except Exception:
         pass
     return ""
@@ -3006,7 +3113,13 @@ def _dd_build_moomoo_headers(ak: str, pk: str, method: str, path: str, query_str
     signing_str = f"{ts_ms}\n{method_u}\n{path}\n{norm_q}\n{body_part}"
 
     pem_norm = str(pk or "").replace("\\n", "\n").strip()
-    priv = load_pem_private_key(pem_norm.encode("utf-8"), password=None)
+    pem_hash = hashlib.sha256(pem_norm.encode("utf-8")).hexdigest()
+    with _DD_SECRET_CACHE_LOCK:
+        priv = _DD_PRIV_KEY_CACHE.get(pem_hash)
+    if priv is None:
+        priv = load_pem_private_key(pem_norm.encode("utf-8"), password=None)
+        with _DD_SECRET_CACHE_LOCK:
+            _DD_PRIV_KEY_CACHE[pem_hash] = priv
     if isinstance(priv, Ed25519PrivateKey):
         sig_bytes = priv.sign(signing_str.encode("utf-8"))
     else:
@@ -3060,9 +3173,35 @@ def _dd_moomoo_get(path: str, query_str: str = "", timeout: float = 4.0, diag_ke
         norm_q = _dd_normalize_query(query_str)
         hdrs = _dd_build_moomoo_headers(ak, pk, "GET", path, query_str=norm_q)
         full_url = f"{cfg['base_url']}{path}?{norm_q}" if norm_q else f"{cfg['base_url']}{path}"
-        req = urllib.request.Request(full_url, headers=hdrs, method="GET")
-        with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=timeout) as r:
-            data = json.loads(r.read().decode("utf-8", errors="ignore"))
+        sess = _dd_get_http_session()
+        if sess is not None:
+            resp = sess.get(full_url, headers=hdrs, timeout=timeout)
+            if resp.status_code >= 400:
+                eb = (resp.text or "")[:120]
+                if resp.status_code in (401, 403, 404):
+                    _dd_cb_trip(path, 600.0)
+                elif resp.status_code == 429:
+                    _dd_cb_trip(path, 60.0)
+                _dd_record_mm_diag(d_key, False, f"HTTP {resp.status_code}: {eb or resp.reason}")
+                return {"_mm_error": True, "detail": f"HTTP {resp.status_code}: {eb or resp.reason}"}
+            data = json.loads(resp.content.decode("utf-8", errors="ignore"))
+        else:
+            req = urllib.request.Request(full_url, headers=hdrs, method="GET")
+            try:
+                with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=timeout) as r:
+                    data = json.loads(r.read().decode("utf-8", errors="ignore"))
+            except urllib.error.HTTPError as he:
+                eb = ""
+                try:
+                    eb = he.read().decode("utf-8", errors="ignore")[:120]
+                except Exception:
+                    pass
+                if he.code in (401, 403, 404):
+                    _dd_cb_trip(path, 600.0)
+                elif he.code == 429:
+                    _dd_cb_trip(path, 60.0)
+                _dd_record_mm_diag(d_key, False, f"HTTP {he.code}: {eb or he.reason}")
+                return {"_mm_error": True, "detail": f"HTTP {he.code}: {eb or he.reason}"}
         is_err, err_det = _dd_check_moomoo_payload_error(data)
         if is_err:
             _dd_record_mm_diag(d_key, False, f"APIエラー応答: {err_det[:120]}")
@@ -3071,18 +3210,6 @@ def _dd_moomoo_get(path: str, query_str: str = "", timeout: float = 4.0, diag_ke
             out_err["detail"] = err_det
             return out_err
         return data if isinstance(data, dict) else {}
-    except urllib.error.HTTPError as he:
-        eb = ""
-        try:
-            eb = he.read().decode("utf-8", errors="ignore")[:120]
-        except Exception:
-            pass
-        if he.code in (401, 403, 404):
-            _dd_cb_trip(path, 600.0)
-        elif he.code == 429:
-            _dd_cb_trip(path, 60.0)
-        _dd_record_mm_diag(d_key, False, f"HTTP {he.code}: {eb or he.reason}")
-        return {"_mm_error": True, "detail": f"HTTP {he.code}: {eb or he.reason}"}
     except Exception as e:
         _dd_record_mm_diag(d_key, False, f"{type(e).__name__}: {str(e)[:120]}")
         return {"_mm_error": True, "detail": f"{type(e).__name__}: {str(e)[:120]}"}
@@ -3101,9 +3228,36 @@ def _dd_moomoo_post(path: str, payload: dict, timeout: float = 4.0, diag_key: st
         body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         hdrs = _dd_build_moomoo_headers(ak, pk, "POST", path, query_str="", body_bytes=body_bytes)
         hdrs["Content-Type"] = "application/json"
-        req = urllib.request.Request(f"{cfg['base_url']}{path}", data=body_bytes, headers=hdrs, method="POST")
-        with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=timeout) as r:
-            data = json.loads(r.read().decode("utf-8", errors="ignore"))
+        full_url = f"{cfg['base_url']}{path}"
+        sess = _dd_get_http_session()
+        if sess is not None:
+            resp = sess.post(full_url, data=body_bytes, headers=hdrs, timeout=timeout)
+            if resp.status_code >= 400:
+                eb = (resp.text or "")[:120]
+                if resp.status_code in (401, 403, 404):
+                    _dd_cb_trip(path, 600.0)
+                elif resp.status_code == 429:
+                    _dd_cb_trip(path, 60.0)
+                _dd_record_mm_diag(d_key, False, f"HTTP {resp.status_code}: {eb or resp.reason}")
+                return {"_mm_error": True, "detail": f"HTTP {resp.status_code}: {eb or resp.reason}"}
+            data = json.loads(resp.content.decode("utf-8", errors="ignore"))
+        else:
+            req = urllib.request.Request(full_url, data=body_bytes, headers=hdrs, method="POST")
+            try:
+                with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=timeout) as r:
+                    data = json.loads(r.read().decode("utf-8", errors="ignore"))
+            except urllib.error.HTTPError as he:
+                eb = ""
+                try:
+                    eb = he.read().decode("utf-8", errors="ignore")[:120]
+                except Exception:
+                    pass
+                if he.code in (401, 403, 404):
+                    _dd_cb_trip(path, 600.0)
+                elif he.code == 429:
+                    _dd_cb_trip(path, 60.0)
+                _dd_record_mm_diag(d_key, False, f"HTTP {he.code}: {eb or he.reason}")
+                return {"_mm_error": True, "detail": f"HTTP {he.code}: {eb or he.reason}"}
         is_err, err_det = _dd_check_moomoo_payload_error(data)
         if is_err:
             _dd_record_mm_diag(d_key, False, f"APIエラー応答: {err_det[:120]}")
@@ -3112,18 +3266,6 @@ def _dd_moomoo_post(path: str, payload: dict, timeout: float = 4.0, diag_key: st
             out_err["detail"] = err_det
             return out_err
         return data if isinstance(data, dict) else {}
-    except urllib.error.HTTPError as he:
-        eb = ""
-        try:
-            eb = he.read().decode("utf-8", errors="ignore")[:120]
-        except Exception:
-            pass
-        if he.code in (401, 403, 404):
-            _dd_cb_trip(path, 600.0)
-        elif he.code == 429:
-            _dd_cb_trip(path, 60.0)
-        _dd_record_mm_diag(d_key, False, f"HTTP {he.code}: {eb or he.reason}")
-        return {"_mm_error": True, "detail": f"HTTP {he.code}: {eb or he.reason}"}
     except Exception as e:
         _dd_record_mm_diag(d_key, False, f"{type(e).__name__}: {str(e)[:120]}")
         return {"_mm_error": True, "detail": f"{type(e).__name__}: {str(e)[:120]}"}
@@ -3308,6 +3450,42 @@ def _dd_fetch_moomoo_news_items(short_code: str, fallback_kw: str = "", max_item
         return []
 
 
+@st.cache_data(ttl=3600)
+def _dd_fetch_moomoo_market_earnings_map(mkt: str) -> dict:
+    cfg = _dd_load_moomoo_cfg()
+    if not cfg.get("app_key") or not cfg.get("private_key"):
+        return {}
+    mkt_u = str(mkt or "US").strip().upper()
+    today_d = datetime.date.today()
+    start_s = today_d.strftime("%Y-%m-%d")
+    end_s = (today_d + datetime.timedelta(days=90)).strftime("%Y-%m-%d")
+    cal = _dd_moomoo_get("/api/v1.0/quote/earnings-calendar", query_str=f"market={mkt_u}&start={start_s}&end={end_s}", timeout=3.8, diag_key=f"earnings_cal_{mkt_u}")
+    if not isinstance(cal, dict) or cal.get("_mm_error"):
+        return {}
+    c_obj = cal.get("data") if isinstance(cal.get("data"), dict) else {}
+    ev_list = c_obj.get("items") or c_obj.get("list") or c_obj.get("earnings_list") or c_obj.get("earningsList") or cal.get("items") or cal.get("list") or []
+    if not isinstance(ev_list, list):
+        return {}
+    out_map = {}
+    for ev in ev_list:
+        if not isinstance(ev, dict):
+            continue
+        ev_sym = str(ev.get("symbol") or ev.get("code") or "").strip().upper()
+        if not ev_sym:
+            continue
+        ds = str(ev.get("date") or ev.get("earnings_date") or ev.get("earningsDate") or "")[:10]
+        if not ds:
+            continue
+        ts = pd.to_datetime(ds, errors="coerce")
+        if ts is None or pd.isna(ts) or ts.date() < today_d:
+            continue
+        days_diff = int((ts.date() - today_d).days)
+        for k_s in (ev_sym, ev_sym.replace("US.", "").replace("JP.", ""), f"{ev_sym.replace('JP.', '')}.T" if ev_sym.startswith("JP.") else ev_sym):
+            if k_s not in out_map or days_diff < out_map[k_s]:
+                out_map[k_s] = days_diff
+    return out_map
+
+
 @st.cache_data(ttl=25)
 def _dd_fetch_moomoo_snapshot(code: str) -> dict:
     if not _dd_can_use_rt(code):
@@ -3425,7 +3603,6 @@ def _dd_fetch_moomoo_orderbook(code: str) -> dict:
     asks, bids = [], []
     if not asks_raw and not bids_raw and isinstance(d_obj.get("list"), list):
         raw_list = d_obj["list"]
-        # 1) 気配ペア形式（ask_price / bid_price 同居）または side/direction/type 形式を自動判別
         unclassified = []
         for it in raw_list[:20]:
             if not isinstance(it, dict):
@@ -3758,29 +3935,11 @@ def _dd_enrich_static_from_moomoo(code: str, info: dict, earnings_hist: list, ne
             sym = _dd_to_sym(fc_u)
             code4 = fc_u.replace(".T", "")
             mkt = "JP" if is_jp else "US"
-            today_d = datetime.date.today()
-            start_s = today_d.strftime("%Y-%m-%d")
-            end_s = (today_d + datetime.timedelta(days=90)).strftime("%Y-%m-%d")
-            cal = _dd_moomoo_get("/api/v1.0/quote/earnings-calendar", query_str=f"market={mkt}&start={start_s}&end={end_s}", timeout=3.8, diag_key="earnings_cal")
-            if isinstance(cal, dict) and not cal.get("_mm_error"):
-                c_obj = cal.get("data") if isinstance(cal.get("data"), dict) else {}
-                ev_list = c_obj.get("items") or c_obj.get("list") or c_obj.get("earnings_list") or c_obj.get("earningsList") or cal.get("items") or cal.get("list") or []
-                if isinstance(ev_list, list):
-                    f_days = []
-                    for ev in ev_list:
-                        if not isinstance(ev, dict):
-                            continue
-                        ev_sym = str(ev.get("symbol") or ev.get("code") or "").strip().upper()
-                        if ev_sym not in (sym, code4, fc_u):
-                            continue
-                        ds = str(ev.get("date") or ev.get("earnings_date") or ev.get("earningsDate") or "")[:10]
-                        if not ds:
-                            continue
-                        ts = pd.to_datetime(ds, errors="coerce")
-                        if ts is not None and not pd.isna(ts) and ts.date() >= today_d:
-                            f_days.append((ts.date() - today_d).days)
-                    if f_days:
-                        next_earnings_days = min(f_days)
+            emap = _dd_fetch_moomoo_market_earnings_map(mkt)
+            for k_c in (sym, code4, fc_u):
+                if k_c in emap:
+                    next_earnings_days = emap[k_c]
+                    break
         except Exception:
             pass
     return info_cp, earnings_hist, next_earnings_days
@@ -4043,9 +4202,9 @@ def _load_stock_intraday_60d_base(code: str) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=13)
-def _load_stock_intraday(code: str) -> pd.DataFrame:
+def _load_stock_intraday_core(code: str, prefetched_df: pd.DataFrame = None) -> pd.DataFrame:
     is_jp = str(code or "").strip().upper().endswith(".T")
-    df_base_60d = _load_stock_intraday_60d_base(code)
+    df_base_60d = prefetched_df if (prefetched_df is not None and isinstance(prefetched_df, pd.DataFrame) and len(prefetched_df) >= 25) else _load_stock_intraday_60d_base(code)
 
     df_yf_2d = pd.DataFrame()
     try:
@@ -4067,31 +4226,33 @@ def _load_stock_intraday(code: str) -> pd.DataFrame:
             df_mm_norm = df_mm[req_cols].dropna(subset=["Close"]).copy()
             idx_mm = _convert_5m_index_to_market_tz(df_mm_norm, is_jp)
             idx_fl = idx_mm.floor("5min")
-            hm_set = set((idx_fl.hour * 60 + idx_fl.minute).tolist())
-            if is_jp:
-                has_end = (690 in hm_set) or (930 in hm_set)
-                has_start = (540 in hm_set) or (750 in hm_set)
-            else:
-                has_end = (960 in hm_set)
-                has_start = (570 in hm_set)
-            if has_end and not has_start:
-                shift_min = -5
-            elif has_start and not has_end:
-                shift_min = 0
-            else:
-                shift_min = 0
-                ref_df = df_yf_2d if (df_yf_2d is not None and not df_yf_2d.empty) else df_base_60d
-                if ref_df is not None and not ref_df.empty and "Close" in ref_df.columns:
-                    maes = {}
-                    for cand_s in (0, -5):
-                        idx_cand = idx_fl + pd.Timedelta(minutes=cand_s)
-                        s_mm_c = pd.Series(df_mm_norm["Close"].values.astype(float), index=idx_cand)
-                        s_mm_c = s_mm_c[~s_mm_c.index.duplicated(keep="last")]
-                        common_idx = s_mm_c.index.intersection(ref_df.index)
-                        if len(common_idx) >= 3:
-                            maes[cand_s] = float(np.mean(np.abs(s_mm_c.loc[common_idx].values - ref_df.loc[common_idx, "Close"].values.astype(float))))
-                    if len(maes) == 2:
-                        shift_min = -5 if maes[-5] < maes[0] else 0
+            shift_min = None
+            ref_df = df_yf_2d if (df_yf_2d is not None and not df_yf_2d.empty) else df_base_60d
+            if ref_df is not None and not ref_df.empty and "Close" in ref_df.columns:
+                maes = {}
+                for cand_s in (0, -5):
+                    idx_cand = idx_fl + pd.Timedelta(minutes=cand_s)
+                    s_mm_c = pd.Series(df_mm_norm["Close"].values.astype(float), index=idx_cand)
+                    s_mm_c = s_mm_c[~s_mm_c.index.duplicated(keep="last")]
+                    common_idx = s_mm_c.index.intersection(ref_df.index)
+                    if len(common_idx) >= 3:
+                        maes[cand_s] = float(np.mean(np.abs(s_mm_c.loc[common_idx].values - ref_df.loc[common_idx, "Close"].values.astype(float))))
+                if len(maes) == 2:
+                    shift_min = -5 if maes[-5] < maes[0] else 0
+            if shift_min is None:
+                hm_set = set((idx_fl.hour * 60 + idx_fl.minute).tolist())
+                if is_jp:
+                    has_end = (690 in hm_set) or (930 in hm_set)
+                    has_start = (540 in hm_set) or (750 in hm_set)
+                else:
+                    has_end = (960 in hm_set)
+                    has_start = (570 in hm_set)
+                if has_end and not has_start:
+                    shift_min = -5
+                elif has_start and not has_end:
+                    shift_min = 0
+                else:
+                    shift_min = 0
             df_mm_norm.index = idx_fl + pd.Timedelta(minutes=shift_min)
             df_mm_norm = df_mm_norm[~df_mm_norm.index.duplicated(keep="last")].sort_index()
 
@@ -4100,6 +4261,21 @@ def _load_stock_intraday(code: str) -> pd.DataFrame:
         return pd.DataFrame()
     merged = pd.concat(parts)
     return merged[~merged.index.duplicated(keep="last")].sort_index()
+
+
+def _load_stock_intraday(code: str) -> pd.DataFrame:
+    pref_df = None
+    try:
+        cache_p = st.session_state.get("dd_prefetched_5m_cache")
+        if isinstance(cache_p, dict):
+            ent_p = cache_p.get(str(code).strip().upper())
+            if isinstance(ent_p, tuple) and len(ent_p) == 2:
+                ts_p, df_p = ent_p
+                if (time.time() - float(ts_p)) <= 180.0 and isinstance(df_p, pd.DataFrame) and len(df_p) >= 25:
+                    pref_df = df_p
+    except Exception:
+        pref_df = None
+    return _load_stock_intraday_core(code, prefetched_df=pref_df)
 
 
 @st.cache_data(ttl=13)
@@ -4297,8 +4473,8 @@ def _fetch_gov_and_whales(corp_name: str, short_code: str, is_jp: bool = True) -
         gov = [f"{x['title']} ({x['pub']})" for x in fg.result()[:10] if _calc_rss_time_decay(x.get("pub_raw", ""), now_utc)[0] > 0 and any(k in (_strip_neg_guards(x["title"]).upper() if up_chk else _strip_neg_guards(x["title"])) for k in g_kw)][:5]
         wh = [x for x in fw.result()[:8] if _calc_rss_time_decay(x.get("pub_raw", ""), now_utc)[0] > 0][:5]
     return gov, wh
-
-
+# === deep_dive.py PART 3/5 END ===
+# === deep_dive.py PART 4/5 START ===
 # =========================================================================
 # 5. プロ基準価格・MTF同調LED・価格帯ラダー・1分足ズームデータ構築
 # =========================================================================
@@ -4808,8 +4984,8 @@ def _evaluate_gap_open15(has_actual: bool, slots: list, actual_arr: list, vwap_a
     if rv15 < 1.0 or lp > lvw:
         return {"status": "GAP_AND_FADE_UP", "label": "Gap&Fade 窓埋反発", "color": "#10b981", "bias": 0.0045, "detail": f"GD({gp:+.2f}%)後に売り一巡（RVOL {rv15:.2f}x / VWAP回復）。前日終値に向けた窓埋め反発に優位性。", "show_gap_target": True}
     return {"status": "GD_HOLD", "label": "GD 様子見", "color": "#f59e0b", "bias": -0.001, "detail": f"GD({gp:+.2f}%)・RVOL {rv15:.2f}x。", "show_gap_target": False}
-# === PART 3 / 5 END ===
-# === PART 4 / 5 ===
+
+
 # =========================================================================
 # 6. マクロ感応度・EV脈拍・3分岐ML・デュアル5分足軌道エンジン（moomoo実弾・オプション需給連動）
 # =========================================================================
@@ -5053,6 +5229,11 @@ def _fit_short_3way_logreg(df_5m: pd.DataFrame, is_jp: bool, slots: list, slot_v
         return empty
 
 
+@st.cache_data(ttl=3600)
+def _fit_short_3way_logreg_cached(fc_code: str, market_today_str: str, n_rows: int, atr_pct_q: float, is_jp: bool, slots_tuple: tuple, horizon_slots: int, _df_5m: pd.DataFrame, _slot_vols: np.ndarray) -> dict:
+    return _fit_short_3way_logreg(_df_5m, is_jp, list(slots_tuple), _slot_vols, atr_pct_q, horizon_slots=horizon_slots)
+
+
 def _apply_hvn_ob_bounce(mid: float, ref_px: float, hvn_wall_px: float, ob_sup_px: float, vp: dict, exp_dir: str = "NONE") -> float:
     if ref_px <= 0: return mid
     is_hvn = hvn_wall_px > ref_px * 1.002
@@ -5167,13 +5348,15 @@ def _compute_short_horizon_3way(has_actual: bool, last_act_idx: int, n_slots: in
 def _compute_bayesian_scenario_probs(has_actual: bool, curr_px: float, anchor_base_close: float, est_open_gap_pct: float, est_close_chg: float, bull_trig: float, bull_target: float, bear_trig: float, bear_target: float, rem_sigma_pct: float, rem_drift_pct: float, rvol: float, cvd_div: dict, gap_open15: dict, cur_vwap: float, shock_ext_pct: float = 0.0, exp_dir: str = "NONE", mc_res: dict = None) -> dict:
     fb, fbr = _calc_first_passage_prob(curr_px, bull_trig, rem_sigma_pct, rem_drift_pct) / 100.0, _calc_first_passage_prob(curr_px, bear_trig, rem_sigma_pct, rem_drift_pct) / 100.0
     if isinstance(mc_res, dict) and mc_res.get("valid"):
+        fpt_b = float(mc_res["bull_touch_prob"]) if "bull_touch_prob" in mc_res else round(fb * 100.0, 1)
+        fpt_br = float(mc_res["bear_touch_prob"]) if "bear_touch_prob" in mc_res else round(fbr * 100.0, 1)
         return {
             "bull": float(mc_res["p_bull"]),
             "range": float(mc_res["p_range"]),
             "fade": float(mc_res["p_fade"]),
             "bear": float(mc_res["p_bear"]),
-            "fpt_bull_pct": round(fb * 100.0, 1),
-            "fpt_bear_pct": round(fbr * 100.0, 1),
+            "fpt_bull_pct": fpt_b,
+            "fpt_bear_pct": fpt_br,
         }
     lb = math.log(max(fb, 0.05)) + est_close_chg * 0.35 + shock_ext_pct * 0.60
     lbr = math.log(max(fbr, 0.05)) - est_close_chg * 0.35 - shock_ext_pct * 0.60
@@ -5254,7 +5437,6 @@ def _compute_lab_dd_fusion(active_lab: dict, traj: dict, short_3way: dict, scen_
     supp = (active_close_chg >= -0.15) if is_long else (active_close_chg <= 0.15)
     s_st, s_col = ("完全同期（高確度執行）", "#10b981") if (supp and f_sc >= 68.0) else (("概ね一致（押し目引きつけ）", "#38bdf8") if (supp or f_sc >= 55.0) else ("乖離警戒（時間・反転待ち）", "#f59e0b"))
 
-    # ATR連動の最小リスク幅（固定0.4%から改善）
     we_d = traj.get("weights_evolution") if isinstance(traj, dict) else {}
     atr_pct_f = float(we_d.get("atr_pct", 2.0) or 2.0) / 100.0
     min_ru = max(curr_px * 0.002, curr_px * atr_pct_f * 0.20)
@@ -5307,6 +5489,7 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
         lunch_idx = None
 
     n_slots = len(slots)
+    slot_set = set(slots)
     m_now_dt = _get_market_now(is_jp)
     market_today_str, target_date = m_now_dt.strftime("%Y-%m-%d"), _get_target_session_date(is_jp)
     df_1d_closed = df_1d[df_1d.index.strftime("%Y-%m-%d") < market_today_str] if (df_1d is not None and not df_1d.empty) else df_1d
@@ -5329,10 +5512,14 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
             cpv, cpv2, cv, ccvd = 0.0, 0.0, 0.0, 0.0
             if len(sub_td.head(6)) >= 2:
                 orb_high, orb_low = round(float(sub_td.head(6)["High"].max()), 2), round(float(sub_td.head(6)["Low"].min()), 2)
-            for _, r in sub_td.iterrows():
-                hm = r["_hm"]
-                if hm not in slots: continue
-                ov, hv, lv, cv_px, vv = float(r.get("Open", r["Close"])), float(r.get("High", r["Close"])), float(r.get("Low", r["Close"])), float(r["Close"]), max(float(r.get("Volume", 0.0)), 0.0)
+            td_hms = sub_td["_hm"].to_numpy()
+            td_o = sub_td["Open"].to_numpy(dtype=float) if "Open" in sub_td.columns else sub_td["Close"].to_numpy(dtype=float)
+            td_h = sub_td["High"].to_numpy(dtype=float)
+            td_l = sub_td["Low"].to_numpy(dtype=float)
+            td_c = sub_td["Close"].to_numpy(dtype=float)
+            td_v = np.maximum(sub_td["Volume"].to_numpy(dtype=float), 0.0) if "Volume" in sub_td.columns else np.zeros(len(sub_td), dtype=float)
+            for hm, ov, hv, lv, cv_px, vv in zip(td_hms, td_o, td_h, td_l, td_c, td_v):
+                if hm not in slot_set: continue
                 tp = (hv + lv + cv_px) / 3.0
                 cpv += tp * vv; cpv2 += (tp ** 2) * vv; cv += vv
                 vw = (cpv / cv) if cv > 0 else cv_px
@@ -5421,7 +5608,9 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
         sb_td = tmp_b[tmp_b["_d"] == market_today_str]
         if len(sb_td) >= 5 and float(sb_td["Open"].iloc[0]) > 0:
             opb_td = float(sb_td["Open"].iloc[0])
-            bench_today_rmap = {r["_hm"]: (float(r["Close"]) - opb_td) / opb_td for _, r in sb_td.iterrows() if r["_hm"] in slots}
+            sb_hms = sb_td["_hm"].to_numpy()
+            sb_c = sb_td["Close"].to_numpy(dtype=float)
+            bench_today_rmap = {hm: (float(c_v) - opb_td) / opb_td for hm, c_v in zip(sb_hms, sb_c) if hm in slot_set}
 
     use_cached_hist = bool(is_patch_tick and isinstance(cached_hist_base, dict) and cached_hist_base.get("n_slots") == n_slots)
     if use_cached_hist:
@@ -5470,7 +5659,9 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                     continue
                 if len(sb) >= 5 and float(sb["Open"].iloc[0]) > 0:
                     opb = float(sb["Open"].iloc[0])
-                    rmb = {r["_hm"]: (float(r["Close"]) - opb) / opb for _, r in sb.iterrows() if r["_hm"] in slots}
+                    sb_hms = sb["_hm"].to_numpy()
+                    sb_c = sb["Close"].to_numpy(dtype=float)
+                    rmb = {hm: (float(c_v) - opb) / opb for hm, c_v in zip(sb_hms, sb_c) if hm in slot_set}
                     if rmb:
                         bench_day_rmaps[dsb] = rmb
             has_bench_5m = len(bench_day_rmaps) >= 5
@@ -5534,11 +5725,21 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                     if len(hits) > 0: gf_filled += 1; gf_mins.append((int(hits[0]) + 1) * 5)
                 prev_dc = cl_end
                 rm, arm, vm, brm = {}, {}, {}, (bench_day_rmaps.get(ds, {}) if has_bench_5m else {})
-                for _, row in sub.iterrows():
-                    hmk = row["_hm"]
-                    if hmk in slots:
-                        rr = (float(row["Close"]) - op) / op
-                        rm[hmk], arm[hmk], vm[hmk] = rr, (rr - bench_beta_5m * brm[hmk] if (has_bench_5m and hmk in brm) else rr), float(row["Volume"])
+                sub_hms = sub["_hm"].to_numpy()
+                sub_c = sub["Close"].to_numpy(dtype=float)
+                sub_v = sub["Volume"].to_numpy(dtype=float) if "Volume" in sub.columns else np.zeros(len(sub), dtype=float)
+                last_brm_val = 0.0
+                for hmk, c_v, v_v in zip(sub_hms, sub_c, sub_v):
+                    if hmk in slot_set:
+                        rr = (float(c_v) - op) / op
+                        rm[hmk] = rr
+                        if has_bench_5m:
+                            if hmk in brm:
+                                last_brm_val = float(brm[hmk])
+                            arm[hmk] = rr - bench_beta_5m * last_brm_val
+                        else:
+                            arm[hmk] = rr
+                        vm[hmk] = float(v_v)
                 if rm:
                     is_clean = bool(abs(dgap) <= 4.0 and drng <= max_clean_rng)
                     bw = float(np.exp(1.2 * (di / max(len(pdays) - 1, 1)))) * (2.5 if ((want_gu and dgap > 0.1) or (want_gd and dgap < -0.1)) else 1.0)
@@ -5565,6 +5766,10 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
             cond_set = set(cond_pool)
             base_set = set(base_pool)
 
+            slot_counts_all = [sum(1 for idx_d in range(n_hist_days) if (idx_d in base_set and sl in use_maps[idx_d])) for sl in slots]
+            base_cnt = int(np.median(slot_counts_all)) if slot_counts_all else 0
+            min_tail_cnt = max(3, int(base_cnt * 0.5))
+
             for i, sl in enumerate(slots):
                 rvm_all, rvv_all, wv_all, vv_all, bvm_all = [], [], [], [], []
                 rvm_sub, wv_sub, bvm_sub = [], [], []
@@ -5578,7 +5783,7 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                     if idx_d in cond_set:
                         rvm_sub.append(rmu[sl]); wv_sub.append(w); bvm_sub.append(bv_val)
 
-                if len(rvm_all) >= 3:
+                if len(rvm_all) >= min_tail_cnt:
                     wa = np.array(wv_all) / np.sum(wv_all); ram, rav, bam = np.array(rvm_all), np.array(rvv_all), np.array(bvm_all)
                     wm_base, wmr, bwm_base = float(np.sum(wa * ram)), float(np.sum(wa * rav)), float(np.sum(wa * bam))
                     if len(rvm_sub) >= 2 and w_sub > 0.0:
@@ -5594,7 +5799,7 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                     bench_slot_means[i] = bwm
                     slot_means_for_open[i] = wm + (bench_beta_5m * bwm if has_bench_5m else 0.0)
                     slot_stds[i] = max(float(np.sqrt(np.sum(wa * ((rav - wmr) ** 2)))), 0.0025)
-                    slot_vols[i] = float(np.mean(vv_all)) if vv_all else 0.0
+                    slot_vols[i] = float(np.median(vv_all)) if vv_all else 0.0
                     oi = np.argsort(rav); ras, was = rav[oi] - wmr, wa[oi]; cdfs = np.cumsum(was) - 0.5 * was
                     slot_q10[i], slot_q25[i], slot_q75[i], slot_q90[i] = (wm + float(np.interp(q, cdfs, ras)) for q in (0.10, 0.25, 0.75, 0.90))
                 else:
@@ -5602,14 +5807,20 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                         slot_means[i] = slot_means[i - 1]
                         bench_slot_means[i] = bench_slot_means[i - 1]
                         slot_means_for_open[i] = slot_means_for_open[i - 1]
-                    sf = 0.003 + 0.009 * np.sqrt((i + 1) / n_slots)
-                    slot_stds[i] = sf
-                    slot_q10[i], slot_q25[i], slot_q75[i], slot_q90[i] = (
-                        slot_means[i] - 1.28 * sf,
-                        slot_means[i] - 0.67 * sf,
-                        slot_means[i] + 0.67 * sf,
-                        slot_means[i] + 1.28 * sf,
-                    )
+                        slot_stds[i] = slot_stds[i - 1]
+                        slot_q10[i] = slot_q10[i - 1]
+                        slot_q25[i] = slot_q25[i - 1]
+                        slot_q75[i] = slot_q75[i - 1]
+                        slot_q90[i] = slot_q90[i - 1]
+                    else:
+                        sf = 0.003 + 0.009 * np.sqrt(1.0 / max(n_slots, 1))
+                        slot_stds[i] = sf
+                        slot_q10[i], slot_q25[i], slot_q75[i], slot_q90[i] = (
+                            slot_means[i] - 1.28 * sf,
+                            slot_means[i] - 0.67 * sf,
+                            slot_means[i] + 0.67 * sf,
+                            slot_means[i] + 1.28 * sf,
+                        )
 
             for i in range(n_slots):
                 slc, slp = slots[i], (slots[i - 1] if i > 0 else None)
@@ -5624,11 +5835,13 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                     slot_inc_stds[i] = 0.0022 * (1.35 if (i < 6 or i >= n_slots - 6) else 0.85)
 
         vol_clock_active = bool(float(np.sum(slot_vols)) > 0 and n_slots > 1)
+        time_frac = np.linspace(0.0, 1.0, max(n_slots, 1))
         if vol_clock_active:
             cva = np.cumsum(slot_vols)
-            vol_frac = np.clip((cva - float(cva[0])) / max(float(cva[-1]) - float(cva[0]), 1e-6), 0.0, 1.0)
+            vol_frac_raw = np.clip((cva - float(cva[0])) / max(float(cva[-1]) - float(cva[0]), 1e-6), 0.0, 1.0)
+            vol_frac = np.clip(0.60 * vol_frac_raw + 0.40 * time_frac, 0.0, 1.0)
         else:
-            vol_frac = np.linspace(0.0, 1.0, max(n_slots, 1))
+            vol_frac = time_frac
 
         lunch_jump_std_pct = 0.0
         if pm_open_idx is not None:
@@ -5640,7 +5853,10 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
                 ljs = float(np.mean(slot_inc_stds)) * 1.8
             slot_inc_stds[pm_open_idx], lunch_jump_std_pct = ljs, round(ljs * 100.0, 2)
 
-        ml_3way_model = _fit_short_3way_logreg(df_5m, is_jp, slots, slot_vols, float(vol_cls["atr_pct"]), horizon_slots=6)
+        ml_3way_model = _fit_short_3way_logreg_cached(
+            fc_code, market_today_str, len(df_5m) if df_5m is not None else 0,
+            round(float(vol_cls["atr_pct"]), 2), is_jp, tuple(slots), 6, df_5m, slot_vols
+        )
         mean_inc_std = float(np.mean(slot_inc_stds)) if len(slot_inc_stds) else 0.0022
         hv_th = max(mean_inc_std * 1.18, float(np.percentile(slot_inc_stds, 75)) if len(slot_inc_stds) else mean_inc_std * 1.18)
         raw_hv, zs = [], None
@@ -5721,7 +5937,7 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
         raw_ptp = float(np.ptp(wrel_raw)) if len(wrel_raw) > 1 else 0.0
         target_wave_ptp = (target_atr / 100.0) * 0.42
         if raw_ptp > 1e-5 and raw_ptp < target_wave_ptp:
-            wave_scale = float(np.clip(target_wave_ptp / raw_ptp, 1.0, 1.60))
+            wave_scale = float(np.clip(target_wave_ptp / raw_ptp, 1.0, 1.25))
             wrel_mean = float(np.mean(wrel_raw))
             wrel_scaled = wrel_mean + (wrel_raw - wrel_mean) * wave_scale
         else:
@@ -5955,6 +6171,8 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
             vw_term = vw_gap_rel * 0.15
 
         live_vwap_bias = float(np.clip(vw_term + mom_30m * 0.38 + float(gap_open15.get("bias", 0.0)) + bench_live_alpha_adj + unc_b + mm_flow_bias, -0.045 if expansion_reg["active"] else -0.022, 0.045 if expansion_reg["active"] else 0.022))
+        rem_scale = float(np.clip(math.sqrt(max(rem_frac_now, 0.04)), 0.20, 1.0))
+        eff_rem_drift = (drift_eff * 0.55 + live_vwap_bias) * rem_scale
         km, kt1, kq10, kq90 = knn_match["knn_rel_moves"], knn_match["knn_top1_moves"], knn_match["knn_q10"], knn_match["knn_q90"]
         n_v_knn = int(knn_match.get("n_valid_knn", 0))
         kw_eff = 0.0 if n_v_knn == 0 else (0.25 if n_v_knn <= 2 else (0.35 if expansion_reg["active"] else 0.62))
@@ -5963,9 +6181,9 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
         for i in range(last_act_idx, n_slots):
             rvf = float(np.clip((vol_frac[i] - va0) / vrd, 0.0, 1.0)) if i > last_act_idx else 0.0
             pms = lgr if (pm_open_idx is not None and i >= pm_open_idx) else 0.0
-            brel = (slot_means_for_open[i] - amean_open) + (drift_eff * 0.55 + live_vwap_bias) * rvf + pms
+            brel = (slot_means_for_open[i] - amean_open) + eff_rem_drift * rvf + pms
             if i in km and kw_eff > 0.0:
-                rrel = (1.0 - kw_eff) * brel + kw_eff * ((0.55 * km[i] + 0.45 * kt1[i] if i in kt1 else km[i]) + pms)
+                rrel = (1.0 - kw_eff) * brel + kw_eff * ((0.75 * km[i] + 0.25 * kt1[i] if i in kt1 else km[i]) + pms)
             else:
                 rrel = brel + (wrel_scaled[i] - wrel_scaled[last_act_idx]) * 0.45
             if i > last_act_idx:
@@ -5982,13 +6200,14 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
             live_p50[i], live_p85[i], live_p15[i], live_bdiff[i], live_p32[i], live_bdiff_in[i] = round(float(mid), 2), round(float(hi), 2), round(float(lo), 2), round(float(hi - lo), 2), round(float(lo_i), 2), round(float(hi_i - lo_i), 2)
     else:
         drift_eff = drift
+        eff_rem_drift = drift_eff
         live_p50, live_p85, live_p15, live_bdiff, live_p32, live_bdiff_in = p50, p85, p15, bdiff, p32, bdiff_inner
         for i in range(n_slots):
             prev_w = float(wrel_scaled[i - 1] + drift_eff * float(vol_frac[i - 1])) if i > 0 else 0.0
             cur_w = float(wrel_scaled[i] + drift_eff * float(vol_frac[i]))
             step_drifts_rem.append(float(cur_w - prev_w))
 
-    rem_drift_pct = ((drift_eff * 0.6 + live_vwap_bias) * rem_frac_now + (lunch_gap_adj_pct / 100.0)) if has_actual else drift_eff
+    rem_drift_pct = (eff_rem_drift + (lunch_gap_adj_pct / 100.0)) if has_actual else drift_eff
     verify_stats = {"has_verify": False, "in_cone_pct": 0.0, "err_pct": 0.0, "n_pts": 0, "finalized": False}
     if has_actual and is_locked:
         errs = [abs(a - m) / max(m, 1e-4) * 100.0 for a, m in zip(actual_arr, locked_p50) if a is not None]
@@ -6065,8 +6284,8 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
         "weights_evolution": {"active_cluster": cluster_key, "fallback_cluster": fallback_key, "cluster_n": cluster_n, "shrink_alpha": shrink_alpha, "vol_band": vol_cls["vol_band"], "atr_pct": vol_cls["atr_pct"], "active_regime": regime_code, "updates_count": w_evo.get("updates_count", 0), "regime_updates_count": cluster_n, "weights_updated": weights_updated, "open_gap": og_w, "intraday_drift": idr_w, "all_regimes": w_evo.get("clusters", {}).get(cluster_key, w_evo.get("regimes", {})), "last_decomp": w_evo.get("last_decomp", {})},
         "factors": {"mkt_label": mi["label"], "mkt_diff": mi["latest_diff"], "mkt_beta": mi["beta"], "macro_gap_pct": round(mg, 2), "fx_diff": fi["latest_diff"], "fx_beta": fi["beta"], "fx_gap_pct": round(fg, 2), "news_gap_pct": round(ng, 2), "whale_gap_pct": round(wg, 2), "lab_bias_pct": lab_bias_pct, "hvn_wall_px": hvn_wall_px, "ob_sup_px": ob_sup_px, "dow_wick_pct": round(dow_adj + wick_adj, 2), "calib_pct": calib_pct, "calib_n": calib_n, "live_vwap_pct": round(live_vwap_bias * 100.0, 2), "bench_alpha_pct": round(bench_live_alpha_adj * 100.0, 2)},
     }
-# === PART 4 / 5 END ===
-# === PART 5 / 5 ===
+# === deep_dive.py PART 4/5 END ===
+# === deep_dive.py PART 5/5 START ===
 # =========================================================================
 # 8. 実測5軸レーダー・AIメモ生成・LAB共有・メイン関数（v22.2 × moomoo参照系完全統合版）
 # =========================================================================
@@ -6157,21 +6376,29 @@ def _generate_detailed_memo_cached(fc: str, corp_name: str, px_s: str, traj_open
                 if "2.5" in mod:
                     gen_cfg["thinkingConfig"] = {"thinkingBudget": 1024}
                 body = json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": gen_cfg}).encode("utf-8")
-                req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent", data=body, headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST")
-                with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=28.0) as r:
-                    resp_obj = json.loads(r.read().decode("utf-8"))
-                    cands = resp_obj.get("candidates") or []
-                    if cands and isinstance(cands[0], dict) and "content" in cands[0]:
-                        parts = cands[0]["content"].get("parts", [])
-                        non_thought = [p.get("text", "") for p in parts if "text" in p and not p.get("thought")]
-                        txt = ("".join(non_thought) if non_thought else "".join(p.get("text", "") for p in parts if "text" in p)).strip()
-                    else:
-                        txt = ""
-                    if txt:
-                        fin_r = str(cands[0].get("finishReason", "")) if (cands and isinstance(cands[0], dict)) else ""
-                        if fin_r == "MAX_TOKENS":
-                            txt = txt.rstrip() + "\n\n（※文字数上限のため一部省略されました）"
-                        return txt, f"AUTO GLOBAL AI ANALYST ({mod} / {trade_style} / 一次報道{t1}件)"
+                sess = _dd_get_http_session()
+                hdrs_g = {"Content-Type": "application/json", "x-goog-api-key": api_key}
+                if sess is not None:
+                    resp = sess.post(f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent", data=body, headers=hdrs_g, timeout=28.0)
+                    if resp.status_code >= 400:
+                        continue
+                    resp_obj = json.loads(resp.content.decode("utf-8"))
+                else:
+                    req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent", data=body, headers=hdrs_g, method="POST")
+                    with urllib.request.urlopen(req, context=ssl.create_default_context(), timeout=28.0) as r:
+                        resp_obj = json.loads(r.read().decode("utf-8"))
+                cands = resp_obj.get("candidates") or []
+                if cands and isinstance(cands[0], dict) and "content" in cands[0]:
+                    parts = cands[0]["content"].get("parts", [])
+                    non_thought = [p.get("text", "") for p in parts if "text" in p and not p.get("thought")]
+                    txt = ("".join(non_thought) if non_thought else "".join(p.get("text", "") for p in parts if "text" in p)).strip()
+                else:
+                    txt = ""
+                if txt:
+                    fin_r = str(cands[0].get("finishReason", "")) if (cands and isinstance(cands[0], dict)) else ""
+                    if fin_r == "MAX_TOKENS":
+                        txt = txt.rstrip() + "\n\n（※文字数上限のため一部省略されました）"
+                    return txt, f"AUTO GLOBAL AI ANALYST ({mod} / {trade_style} / 一次報道{t1}件)"
             except Exception:
                 continue
 
@@ -6187,11 +6414,12 @@ def _generate_detailed_memo_cached(fc: str, corp_name: str, px_s: str, traj_open
 
 
 def _resolve_shared_lab_entry(fc: str, lab_ctx: dict = None) -> dict:
-    merged = {}
-    for src in (_dd_db_get("shared_ticker_intel", {}), st.session_state.get("shared_ticker_intel")):
-        if isinstance(src, dict) and isinstance(src.get(fc), dict):
-            for k, v in src[fc].items():
-                if v is not None: merged[k] = v
+    merged = _dd_load_single_ticker_intel(fc)
+    ss_shared = st.session_state.get("shared_ticker_intel")
+    if isinstance(ss_shared, dict) and isinstance(ss_shared.get(fc), dict):
+        for k, v in ss_shared[fc].items():
+            if v is not None:
+                merged[k] = v
     if isinstance(lab_ctx, dict) and lab_ctx and (lab_ctx.get("full_code") == fc or not lab_ctx.get("full_code")):
         merged.update(lab_ctx)
         if any(k in lab_ctx for k in ("side", "expect_pct", "tp", "sl", "exec_grade")):
@@ -6245,6 +6473,8 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
     if h3.button("LABへ戻る", key="dd_back_to_lab_btn", use_container_width=True, type="secondary"):
         try:
             st.query_params["page"] = "TOP"
+            st.query_params.pop("code", None)
+            st.query_params.pop("style", None)
         except Exception:
             pass
         st.session_state["navigation_page"] = "TOP"
@@ -6354,6 +6584,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
     hist_base_cache_key = f"dd_hist_base_{fc}_{market_today_str}"
     snap_cache_key = f"dd_snap_cache_{fc}_{in_style}"
     live_feed_cache_key = f"dd_live_feeds_{fc}_{market_today_str}"
+    last_poll_ts_key = f"dd_last_poll_ts_{fc}"
 
     def _build_news_alert_meta(nr_dict: dict) -> tuple:
         if not isinstance(nr_dict, dict):
@@ -6424,11 +6655,11 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             f_live = ex.submit(_load_stock_live_only, fc)
             f_mac = ex.submit(_load_macro_data, is_jp)
             f_bnc = ex.submit(_load_benchmark_5m, is_jp)
-            f_mm = ex.submit(_fetch_mm_intel_parallel, fc)
+            f_mm = ex_mm_fut = ex.submit(_fetch_mm_intel_parallel, fc)
             df_5m_r, df_1m_r = f_live.result()
             macro_r = f_mac.result()
             bench_r = f_bnc.result()
-            mm_i = f_mm.result()
+            mm_i = f_mm_fut.result()
         st.session_state[live_feed_cache_key] = {
             "ts": now_f,
             "df_5m": df_5m_r,
@@ -6671,7 +6902,6 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         return tuple(out)
 
     def _render_moomoo_compact_exec_bar(mm_i: dict):
-        # TASK 4-2: 米国株で orderbook(OBI) または capital_dist(大口純流入) が取得できた場合、初期表示「執行」タブにも1行コンパクトバーで表示
         if not isinstance(mm_i, dict) or not mm_i.get("active"):
             return
         ob_d = mm_i.get("orderbook") if isinstance(mm_i.get("orderbook"), dict) else {}
@@ -6834,7 +7064,6 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
 
         status_pills, alert_blocks = [], []
 
-        # TASK 4-2: moomoo ステータスバッジを dd-status-strip に常時表示
         if mm_intel_s.get("active"):
             mod_tags = []
             if mm_intel_s.get("snapshot"): mod_tags.append("Snap")
@@ -7128,7 +7357,14 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                         st.markdown(f'<div class="dd-dark-box" style="margin-bottom:8px;">{"".join(_frow(l, html.escape(v), c) for l, v, c in rows17)}</div>', unsafe_allow_html=True)
                         st.json({"active_cluster": we["active_cluster"], "shrinkage_alpha": we["shrink_alpha"], "active_regime_brain": we["active_regime"], "total_updates_count": we["updates_count"], "cluster_regime_brains": we["all_regimes"], "last_decomposition": ld})
                         if st.button("クラスタ別3脳SGD進化重みを初期値にリセット", key="dd_reset_weights_btn", use_container_width=True):
-                            _save_weights_evolution(DEFAULT_WEIGHTS_EVOLUTION); st.rerun()
+                            _save_weights_evolution(DEFAULT_WEIGHTS_EVOLUTION)
+                            _DD_MEM_CACHE.pop(WEIGHTS_KV_KEY, None)
+                            st.session_state.pop(db_cache_key, None)
+                            st.session_state.pop(snap_cache_key, None)
+                            try:
+                                st.rerun(scope="app")
+                            except TypeError:
+                                st.rerun()
 
                 def _render_simulator_block(key_pfx: str):
                     st.markdown('<div class="dd-sec-hdr">What-If 衝撃波シミュレーター（指数・為替 追加変動テスト）</div>', unsafe_allow_html=True)
@@ -7821,7 +8057,11 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                 regen_lbl = "🧠 Gemini AIで詳細メモを生成（API 1回消費）" if (saver_on and not allow_api) else "AIインベストメントメモを再生成"
                 if st.button(regen_lbl, key="dd_regen_memo_btn", use_container_width=True):
                     st.session_state[ai_ok_key] = True
-                    st.session_state["dd_memo_nonce"] = memo_nonce + 1; st.rerun()
+                    st.session_state["dd_memo_nonce"] = memo_nonce + 1
+                    try:
+                        st.rerun(scope="app")
+                    except TypeError:
+                        st.rerun()
 
                 if (tl72 := _build_news_72h_timeline(cur_news_r.get("all_72h") or cur_news_r.get("items") or [])).get("valid"):
                     st.markdown('<div class="dd-sec-hdr">72時間ニュース密度＆センチメント推移（12時間刻み）</div>', unsafe_allow_html=True)
@@ -7887,16 +8127,15 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         }
 
         st.session_state["dd_latest_result"] = dd_result
-        db_shared = _dd_db_get("shared_ticker_intel", {}, deepcopy_result=True)
-        if not isinstance(db_shared, dict): db_shared = {}
+        entry_obj = _dd_load_single_ticker_intel(fc)
         ss_shared = st.session_state.get("shared_ticker_intel")
-        if isinstance(ss_shared, dict): db_shared.update(ss_shared)
-        entry_obj = db_shared.get(fc) if isinstance(db_shared.get(fc), dict) else {}
+        if isinstance(ss_shared, dict) and isinstance(ss_shared.get(fc), dict):
+            for k_s, v_s in ss_shared[fc].items():
+                if v_s is not None:
+                    entry_obj[k_s] = v_s
         entry_obj["dd_result"] = dd_result
         entry_obj["dd_updated_at"] = dd_result["updated_at"]
-        db_shared[fc] = entry_obj
-        st.session_state["shared_ticker_intel"] = db_shared
-        _dd_db_set("shared_ticker_intel", db_shared)
+        _dd_save_single_ticker_intel(fc, entry_obj)
         st.session_state[f"dd_shared_sync_meta_{fc}"] = {"px": float(curr_px), "ts": time.time(), "news_id": nid_save}
 
     def _send_non_destructive_patch(snap: dict):
@@ -8034,18 +8273,19 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
         news_changed = bool(nid_now and nid_now != str(prev_sync.get("news_id", "")))
         if (px_moved or news_changed) and (now_s_ts - float(prev_sync.get("ts", 0.0)) >= 60.0):
             upd_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            ss_sh = st.session_state.get("shared_ticker_intel")
-            if isinstance(ss_sh, dict) and isinstance(ss_sh.get(fc), dict) and isinstance(ss_sh[fc].get("dd_result"), dict):
-                ss_sh[fc]["dd_result"].update({
+            ent_upd = _dd_load_single_ticker_intel(fc)
+            if isinstance(ent_upd.get("dd_result"), dict):
+                dd_u = dict(ent_upd["dd_result"])
+                dd_u.update({
                     "est_close_px": float(snap["active_close_px"]),
                     "est_close_chg": float(snap["active_close_chg"]),
                     "scenario_probs": scen_p,
                     "ev_pulse": evp,
                     "updated_at": upd_str,
                 })
-                ss_sh[fc]["dd_updated_at"] = upd_str
-                st.session_state["shared_ticker_intel"] = ss_sh
-                _dd_db_set("shared_ticker_intel", ss_sh)
+                ent_upd["dd_result"] = dd_u
+                ent_upd["dd_updated_at"] = upd_str
+                _dd_save_single_ticker_intel(fc, ent_upd)
             st.session_state[sync_meta_key] = {"px": curr_px, "ts": now_s_ts, "news_id": nid_now}
 
         if use_1m:
@@ -8126,7 +8366,15 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             st.session_state[frag_run_key] = runs
             if runs <= 1:
                 return
+            m_now_p = _get_market_now(is_jp)
+            mins_p = m_now_p.hour * 60 + m_now_p.minute
+            in_session_p = (m_now_p.weekday() < 5) and (((9 * 60) <= mins_p <= (15 * 60 + 40)) if is_jp else ((9 * 60 + 20) <= mins_p <= (16 * 60 + 10)))
+            now_p_ts = time.time()
+            last_p_ts = float(st.session_state.get(last_poll_ts_key, 0.0) or 0.0)
+            if (not in_session_p) and (now_p_ts - last_p_ts < 180.0):
+                return
+            st.session_state[last_poll_ts_key] = now_p_ts
             snap_tick = _compute_live_snapshot(is_patch_tick=True)
             _send_non_destructive_patch(snap_tick)
         _live_patch_runner()
-# === PART 5 / 5 END ===
+# === deep_dive.py PART 5/5 END ===
