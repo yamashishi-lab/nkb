@@ -6655,7 +6655,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
             f_live = ex.submit(_load_stock_live_only, fc)
             f_mac = ex.submit(_load_macro_data, is_jp)
             f_bnc = ex.submit(_load_benchmark_5m, is_jp)
-            f_mm = ex_mm_fut = ex.submit(_fetch_mm_intel_parallel, fc)
+            f_mm_fut = ex.submit(_fetch_mm_intel_parallel, fc)
             df_5m_r, df_1m_r = f_live.result()
             macro_r = f_mac.result()
             bench_r = f_bnc.result()
