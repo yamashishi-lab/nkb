@@ -5851,8 +5851,7 @@ def compute_advanced_quant_indicators(c: np.ndarray, o: np.ndarray, h: np.ndarra
     }
 
 def compute_style_tp_sl_deltas(ref_px: float, atrv: float, is_short: bool, style: str, combat_prof: dict, full_code: str, recent_lows: np.ndarray = None, recent_highs: np.ndarray = None) -> tuple:
-    spec = get_style_spec(style)
-    sl_mult, tp_mult = float(combat_prof.get("sl_mult", 1.0)), float(combat_prof.get("tp_mult", 1.0))
+    spec = get_style_spec(style); sl_mult, tp_mult = float(combat_prof.get("sl_mult", 1.0)), float(combat_prof.get("tp_mult", 1.0))
     tick = get_tse_tick_step(ref_px, full_code)
     if spec["tf"] == "1d":
         atr_sl = atrv * float(spec["atr_sl_mult"]) * sl_mult
@@ -6292,7 +6291,6 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                 ma5_p, ma25_p, ma75_p, ma200_p = hist_ctx["ma5"], hist_ctx["ma25"], hist_ctx["ma75"], hist_ctx["ma200"]
                 poc_10y_p, p_atr, hvn_wall_1d = hist_ctx["poc_10y_price"], hist_ctx["daily_atr14"], float(hist_ctx.get("hvn_wall_price", 0.0))
 
-                # 【G】日足3大コアエンジン判定（未来参照ゼロ：sub_prev のみ使用）
                 sp_c = sub_prev["Close"].values.astype(float)
                 sp_h = sub_prev["High"].values.astype(float)
                 sp_l = sub_prev["Low"].values.astype(float)
@@ -6342,7 +6340,6 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                 entry_px = apply_unfavorable_tick_slip(float(span_d["Open"].iloc[0]), full_code, is_long_entry_or_short_exit=True)
                 sl_d, tp_d = compute_style_tp_sl_deltas(entry_px, p_atr, False, style, combat_prof, full_code, recent_lows=rec_lows)
                 eff_tp = round_to_tse_tick(entry_px + tp_d, full_code, "ceil")
-                # 【D-1】1d HVN壁キャップ突き抜け修正（min使用・余地ゼロなら見送り）
                 if hvn_wall_1d > entry_px and eff_tp > hvn_wall_1d:
                     hvn_cap_1d = round_to_tse_tick(hvn_wall_1d * 0.995, full_code, "floor")
                     if hvn_cap_1d <= entry_px:
@@ -6468,7 +6465,6 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                         long_10y_score_p = float(hist_daily_ctx.get("long_10y_score", 50.0))
                         rs_alpha_p, is_prev_trend_weak = float(daily_rs_alpha_map.get(prev_d, 0.0)), bool(hist_daily_ctx["prev_trend_weak"])
 
-                        # 【J】FFT/Hurst/VPIN等は直近120本に制限、RVOL用dfスライスは過去6営業日分600本を維持
                         win_start = max(0, end_p - 120)
                         rvol_start = max(0, end_p - 600)
                         hc, ho, hh, hl, hv = all_c[win_start:end_p], all_o[win_start:end_p], all_h[win_start:end_p], all_l[win_start:end_p], all_v[win_start:end_p]
@@ -6517,7 +6513,6 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                             if is_short:
                                 tp_px = round_to_tse_tick(max(entry_px - tp_d, entry_px * 0.5), full_code, "floor")
                                 sl_px = round_to_tse_tick(entry_px + sl_d, full_code, "ceil")
-                                # 【D-2】SHORT ストップ安キャップ（絶対に値幅制限以下にしない）
                                 if is_jp and p_close > 0:
                                     lim_down_5m = max(p_close - get_tse_price_limit(p_close), 1.0)
                                     tk_dn = get_tse_tick_step(lim_down_5m, full_code)
@@ -6529,13 +6524,11 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                 return (tp_px, sl_px, max(entry_px - tp_px, entry_px * 0.004), max(sl_px - entry_px, entry_px * 0.004), True, "")
                             tp_px = round_to_tse_tick(entry_px + tp_d, full_code, "ceil")
                             sl_px = round_to_tse_tick(max(entry_px - sl_d, entry_px * 0.5), full_code, "floor")
-                            # 【D-2】LONG HVN壁キャップ（min使用・余地ゼロなら見送り）
                             if hvn_wall_p > entry_px and tp_px > hvn_wall_p:
                                 hvn_cap_5m = round_to_tse_tick(hvn_wall_p * 0.995, full_code, "floor")
                                 if hvn_cap_5m <= entry_px:
                                     return (tp_px, sl_px, 0.0, max(entry_px - sl_px, entry_px * 0.004), False, "⚪ 直上HVN壁により上値余地不足・見送り (NO TRADE)")
                                 tp_px = min(tp_px, hvn_cap_5m)
-                            # 【D-2】LONG ストップ高キャップ（min使用・絶対に値幅制限以上にしない）
                             if is_jp and p_close > 0:
                                 lim_up_5m = p_close + get_tse_price_limit(p_close)
                                 tk_5m = get_tse_tick_step(lim_up_5m, full_code)
@@ -6755,7 +6748,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                 outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "最終大引け利確決済", "最終大引け損切決済")
                             ret_pct, base_100_profit = realized_ret_rate * 100.0, (avg_entry_px * BASE_LOT) * realized_ret_rate
 
-                        is_win_bool = True if result_cat == "WIN" else (False if result_cat == "LOSE" else None) if False else (True if result_category == "WIN" else (False if result_category == "LOSE" else None))
+                        is_win_bool = True if result_category == "WIN" else (False if result_category == "LOSE" else None)
                         stock_ledger["verified"][entry_d] = {"date": entry_d, "entry_date": entry_d, "entry_hm": entry_hm_act, "exit_date": entry_d, "hold_days": 1, "signal_date": prev_d, "plan_short": f"{sig_tactic}({sig_mode[:10]})", "entry_price": round(avg_entry_px, 4), "exit_price": round(exit_px, 4), "entry_str": fmt_px(avg_entry_px, is_jp, full_code) if result_category != "NOTRADE" else f"待機 {fmt_px(sig_plan_px, is_jp, full_code)}", "exit_str": fmt_px(exit_px, is_jp, full_code) if result_category != "NOTRADE" else "未約定", "outcome": outcome, "result_category": result_category, "is_win": is_win_bool, "return_pct": round(ret_pct, 2), "r_mult": round(float(r_multiple_final), 2), "base_100_profit": round(base_100_profit, 2)}
                         ledger_mutated = True
                     except Exception as e_day: record_system_error("forward_test_day_loop", e_day, f"Code: {full_code}, Date: {prev_d}"); continue
@@ -7099,7 +7092,6 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
                     exec_grade = "🟡 Grade-C: 様子見・VWAP傾き逆行注意"
         if is_short_now:
             tpv, slv = round_to_tse_tick(max(cv - tp_delta_cur, cv * 0.5), code, "floor"), round_to_tse_tick(cv + sl_delta_cur, code, "ceil")
-            # 【D-3】SHORT ストップ安キャップ（突き抜け防止）
             if spec["tf"] == "5m" and is_jp and limit_down_px > 0 and tpv <= limit_down_px:
                 tk_d = get_tse_tick_step(limit_down_px, code)
                 lim_cap_d = round_to_tse_tick(limit_down_px + tk_d, code, "ceil")
@@ -7113,7 +7105,6 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
         else:
             tpv, slv = round_to_tse_tick(cv + tp_delta_cur, code, "ceil"), round_to_tse_tick(max(cv - sl_delta_cur, cv * 0.5), code, "floor")
             hvn_wall_px = float(daily_2y.get("hvn_wall_price", 0.0))
-            # 【D-3】LONG HVN壁キャップ（突き抜け防止）
             if hvn_wall_px > cv and tpv > hvn_wall_px:
                 hvn_cap_px = round_to_tse_tick(hvn_wall_px * 0.995, code, "floor")
                 if hvn_cap_px > cv:
@@ -7122,7 +7113,6 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
                     tpv = round_to_tse_tick(cv, code, "nearest")
                     exec_score = min(exec_score, 3)
                     exec_detail += " / ⚠️直上HVN壁接近(余地不足)"
-            # 【D-3】LONG ストップ高キャップ（突き抜け防止）
             if spec["tf"] == "5m" and is_jp and limit_up_px > 0 and tpv >= limit_up_px:
                 tk_u = get_tse_tick_step(limit_up_px, code)
                 lim_cap_u = round_to_tse_tick(limit_up_px - tk_u, code, "floor")
@@ -7200,7 +7190,6 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
         else:
             t_num, t_lbl, t_col, t_bg = (10, "【Lv.10：🔥S級・全力買い突破】", "#fff", "linear-gradient(90deg,#7e22ce,#dc2626)") if expect_pct >= 90.0 else ((9, "【Lv.9：⚡超強気順張り買い】", "#fff", "linear-gradient(90deg,#0369a1,#1d4ed8)") if expect_pct >= 80.0 else ((7, "【Lv.7：⭕押し目買い優位】", "#e2e8f0", "linear-gradient(90deg,#065f46,#0f766e)") if expect_pct >= 65.0 else (5, "【Lv.5：⚖️中立・押し目待機】", "#e2e8f0", "linear-gradient(90deg,#334155,#1e293b)")))
 
-        # 【L】アブレーション・感度検証用ファクター生値保存（計算式は不変）
         factor_raw = {
             "base_tech_score": round(base_tech_score, 2),
             "daily_trend_score": round(daily_trend_score, 2),
