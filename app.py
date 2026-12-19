@@ -30,13 +30,36 @@ def record_system_error(mod: str, err: Exception, ctx: str = ""):
     if getattr(_IN_ERROR_LOGGING, "active", False): return
     _IN_ERROR_LOGGING.active = True
     try:
-        now = now_jst().strftime("%Y-%m-%d %H:%M:%S")
-        e = {"id": hashlib.md5(f"{now}_{mod}_{err}_{time.time_ns()}".encode()).hexdigest()[:8], "time": now, "module": mod, "error_type": type(err).__name__, "message": str(err), "context": ctx, "traceback": traceback.format_exc()}
+        now_dt = now_jst()
+        now = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+        err_type = type(err).__name__
+        e = {"id": hashlib.md5(f"{now}_{mod}_{err}_{time.time_ns()}".encode()).hexdigest()[:8], "time": now, "module": mod, "error_type": err_type, "message": str(err), "context": ctx, "traceback": traceback.format_exc(), "count": 1}
+
+        def _dedup_or_insert(target_list: list):
+            for idx_e, prev_e in enumerate(target_list[:10]):
+                if not isinstance(prev_e, dict):
+                    continue
+                if prev_e.get("module") == mod and prev_e.get("error_type") == err_type:
+                    prev_t_str = str(prev_e.get("time") or "")
+                    try:
+                        prev_dt = datetime.strptime(prev_t_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=JST)
+                        if abs((now_dt - prev_dt).total_seconds()) <= 300.0:
+                            prev_e["count"] = int(prev_e.get("count", 1)) + 1
+                            prev_e["time"] = now
+                            prev_e["message"] = str(err)
+                            return True
+                    except Exception:
+                        pass
+            target_list.insert(0, e)
+            return False
+
         with _ERROR_LOCK:
-            _FALLBACK_ERROR_LOGS.insert(0, e); del _FALLBACK_ERROR_LOGS[MAX_ERROR_LOGS:]
+            _dedup_or_insert(_FALLBACK_ERROR_LOGS)
+            del _FALLBACK_ERROR_LOGS[MAX_ERROR_LOGS:]
             try:
                 cur = db_get("system_error_logs", [], deepcopy_result=True); cur = cur if isinstance(cur, list) else []
-                cur.insert(0, e); db_set("system_error_logs", cur[:MAX_ERROR_LOGS])
+                _dedup_or_insert(cur)
+                db_set("system_error_logs", cur[:MAX_ERROR_LOGS])
             except Exception: pass
     finally: _IN_ERROR_LOGGING.active = False
 
@@ -497,8 +520,6 @@ CORE_PREFETCH_KEYS = (
     "dd_intel_index",
     "market_survival_logs",
     "last_discovery_audit",
-    "ai_news_cache_v1",
-    "ai_council_cache_v1",
     "dd_weights_evolution_v4",
     "dd_ledger_verify_index",
 )
@@ -1236,11 +1257,24 @@ def call_real_llm_api(sys_p: str, user_p: str, expect_json: bool = False, max_to
             break
     return None, ""
 
+def _read_dtok_from_request() -> str:
+    dtok = str(st.query_params.get("dtok") or st.session_state.get("client_dtok") or "").strip()
+    if dtok:
+        return dtok
+    try:
+        ck = getattr(st.context, "cookies", None) or {}
+        val = str(ck.get("yamashishi_dtok") or "").strip()
+        if val:
+            return urllib.parse.unquote(val)
+    except Exception:
+        pass
+    return ""
+
 def register_biometric_device_db(user_email: str, bio_token: str = "") -> bool:
     em_c = user_email.strip().lower()
     if not em_c: return False
     db, sec, rhfp, cfp, now_ts, now_str = load_mem(), load_sec(), get_raw_header_fp(), get_client_fp(), int(time.time()), now_jst().strftime("%Y-%m-%d %H:%M")
-    dtok = str(st.query_params.get("dtok") or st.session_state.get("client_dtok") or "").strip()
+    dtok = _read_dtok_from_request()
     if not dtok:
         dtok = secrets.token_urlsafe(32)
     dtok_hash = hashlib.sha256(dtok.encode("utf-8")).hexdigest()[:24]
@@ -1277,10 +1311,14 @@ def register_biometric_device_db(user_email: str, bio_token: str = "") -> bool:
     return bool(ok_mem and ok_sec)
 
 def _inject_dtok_bridge_js(mode: str):
+    pending_clear = bool(st.session_state.get("_pending_clear_auth"))
     pending_dtok = str(st.session_state.get("_pending_persist_dtok") or "").strip()
     pending_auth = st.session_state.get("_pending_persist_auth")
-    if pending_dtok or (isinstance(pending_auth, dict) and pending_auth.get("u") and pending_auth.get("t")):
+    if pending_clear or pending_dtok or (isinstance(pending_auth, dict) and pending_auth.get("u") and pending_auth.get("t")):
         js_parts = []
+        if pending_clear:
+            js_parts.append("window.parent.localStorage.removeItem('yamashishi_auth_u');window.parent.localStorage.removeItem('yamashishi_auth_t');window.parent.sessionStorage.removeItem('yamashishi_dtok_tried');window.parent.sessionStorage.removeItem('yamashishi_auth_tried');const _cf=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_auth_u=; path=/; max-age=0; SameSite=Lax'+_cf;window.parent.document.cookie='yamashishi_auth_t=; path=/; max-age=0; SameSite=Lax'+_cf;")
+            st.session_state["_pending_clear_auth"] = False
         if pending_dtok:
             safe_tok = json.dumps(pending_dtok)
             js_parts.append(f"const tok={safe_tok};window.parent.localStorage.setItem('yamashishi_dtok',tok);const secFlag=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_dtok='+encodeURIComponent(tok)+'; path=/; max-age=7776000; SameSite=Lax'+secFlag;window.parent.sessionStorage.removeItem('yamashishi_dtok_tried');")
@@ -1298,13 +1336,14 @@ def _inject_dtok_bridge_js(mode: str):
             components.html("""<script>(function(){try{if(window.parent.sessionStorage.getItem('yamashishi_dtok_tried')==='1')return;let tok=window.parent.localStorage.getItem('yamashishi_dtok')||'';if(!tok){const m=window.parent.document.cookie.match(/(?:^|;\\s*)yamashishi_dtok=([^;]+)/);if(m)tok=decodeURIComponent(m[1]);}let au=window.parent.localStorage.getItem('yamashishi_auth_u')||'';let at=window.parent.localStorage.getItem('yamashishi_auth_t')||'';if(!au){const mu=window.parent.document.cookie.match(/(?:^|;\\s*)yamashishi_auth_u=([^;]+)/);if(mu)au=decodeURIComponent(mu[1]);}if(!at){const mt=window.parent.document.cookie.match(/(?:^|;\\s*)yamashishi_auth_t=([^;]+)/);if(mt)at=decodeURIComponent(mt[1]);}const u=new URL(window.parent.location.href);let changed=false;if(tok&&!u.searchParams.get('dtok')){u.searchParams.set('dtok',tok);changed=true;}else if(au&&at&&!u.searchParams.get('t')&&window.parent.sessionStorage.getItem('yamashishi_auth_tried')!=='1'){window.parent.sessionStorage.setItem('yamashishi_auth_tried','1');u.searchParams.set('u',au);u.searchParams.set('t',at);changed=true;}if(changed){window.parent.sessionStorage.setItem('yamashishi_dtok_tried','1');window.parent.location.replace(u.toString());}}catch(e){}})();</script>""", height=0)
 
 def render_biometric_bridge(mode="login", user_email="", bio_token=""):
-    qp_dtok = str(st.query_params.get("dtok") or "").strip()
-    if qp_dtok:
-        st.session_state["client_dtok"] = qp_dtok
-        try:
-            st.query_params.pop("dtok", None)
-        except Exception:
-            pass
+    dtok_req = _read_dtok_from_request()
+    if dtok_req:
+        st.session_state["client_dtok"] = dtok_req
+        if "dtok" in st.query_params:
+            try:
+                st.query_params.pop("dtok", None)
+            except Exception:
+                pass
     _inject_dtok_bridge_js(mode=mode)
     db, sec, rhfp, cfp = load_mem(deepcopy_result=False), load_sec(deepcopy_result=False), get_raw_header_fp(), get_client_fp()
     bio_map = sec.get("device_bio_map", {})
@@ -1318,6 +1357,7 @@ def render_biometric_bridge(mode="login", user_email="", bio_token=""):
         if st.button(lbl, key=f"bio_{user_email}", use_container_width=True):
             if register_biometric_device_db(user_email, bio_token):
                 st.success("✅ この端末のHTTPヘッダー環境ハッシュ＆90日端末トークン認証を永続登録しました")
+                st.rerun()
             else:
                 st.error("端末情報の永続保存に失敗しました（DB接続を確認してください）")
         return
@@ -1354,7 +1394,7 @@ def inject_css():
     font_links = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Plus+Jakarta+Sans:wght@400;600;800&family=JetBrains+Mono:wght@500;700;800&display=swap" media="print" onload="this.media=\'all\'">'
     css = """
 html,body,[class*="css"]{font-family:'Plus Jakarta Sans',sans-serif;font-size:14px;background-color:#070b14;color:#e2e8f0;}
-[data-stale="true"] { opacity: 0.25 !important; transition: opacity 0.12s ease !important; filter: none !important; pointer-events: none !important; }
+[data-stale="true"] { opacity: 0.72 !important; transition: opacity 0.15s ease !important; filter: none !important; }
 .stApp, [data-testid="stAppViewContainer"], section.main, [data-testid="stVerticalBlock"] { opacity: 1 !important; transition: none !important; filter: none !important; }
 [data-testid="stStatusWidget"]{opacity:0!important;pointer-events:none!important;}
 .block-container{padding-top:2.85rem!important;}
@@ -1622,6 +1662,15 @@ def check_auth():
         return True
 
     qu, qt = st.query_params.get("u", "").strip().lower(), st.query_params.get("t", "").strip()
+    if not qu or not qt:
+        try:
+            ck = getattr(st.context, "cookies", None) or {}
+            if not qu:
+                qu = urllib.parse.unquote(str(ck.get("yamashishi_auth_u") or "")).strip().lower()
+            if not qt:
+                qt = urllib.parse.unquote(str(ck.get("yamashishi_auth_t") or "")).strip()
+        except Exception:
+            pass
     if "authenticated_user" not in st.session_state: st.session_state["authenticated_user"] = None
     db, cfp, rhfp = load_mem(deepcopy_result=False), get_client_fp(), get_raw_header_fp()
     adm_c = ADMIN_EMAIL.strip().lower()
@@ -1858,9 +1907,13 @@ st.session_state["scroll_target_id"] = ""
 is_overlay_page_active = (st.session_state.get("navigation_page") in ("ADMIN", "MANUAL", "DEEP_DIVE"))
 force_close_trig = int(st.session_state.get("force_close_sidebar_trig", 0))
 force_close_js = "window.parent.sessionStorage.setItem('yamashishi_sb_state','closed');closeCustomSidebar();" if is_overlay_page_active else (f"if(window.parent._lastForceCloseTrig!=={force_close_trig}){{window.parent._lastForceCloseTrig={force_close_trig};window.parent.sessionStorage.setItem('yamashishi_sb_state','closed');closeCustomSidebar();}}" if force_close_trig > 0 else "")
+_pending_clear_sb = bool(st.session_state.get("_pending_clear_auth"))
 _pending_dtok_sb = str(st.session_state.get("_pending_persist_dtok") or "").strip()
 _pending_auth_sb = st.session_state.get("_pending_persist_auth")
 _persist_dtok_js = ""
+if _pending_clear_sb:
+    _persist_dtok_js += "try{window.parent.localStorage.removeItem('yamashishi_auth_u');window.parent.localStorage.removeItem('yamashishi_auth_t');window.parent.sessionStorage.removeItem('yamashishi_dtok_tried');window.parent.sessionStorage.removeItem('yamashishi_auth_tried');const _cf=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_auth_u=; path=/; max-age=0; SameSite=Lax'+_cf;window.parent.document.cookie='yamashishi_auth_t=; path=/; max-age=0; SameSite=Lax'+_cf;}catch(e){}"
+    st.session_state["_pending_clear_auth"] = False
 if _pending_dtok_sb:
     _persist_dtok_js += f"try{{const _tok={json.dumps(_pending_dtok_sb)};window.parent.localStorage.setItem('yamashishi_dtok',_tok);const _sf=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_dtok='+encodeURIComponent(_tok)+'; path=/; max-age=7776000; SameSite=Lax'+_sf;window.parent.sessionStorage.removeItem('yamashishi_dtok_tried');}}catch(e){{}}"
     st.session_state["_pending_persist_dtok"] = ""
@@ -2066,6 +2119,9 @@ with st.sidebar:
         cu_l, db_l = st.session_state.get("authenticated_user"), load_mem()
         if cu_l in db_l: db_l[cu_l]["last_seen_ts"] = 0; db_set("mem", db_l)
         st.session_state["authenticated_user"] = None
+        st.session_state["_pending_clear_auth"] = True
+        st.session_state["_pending_persist_auth"] = None
+        st.session_state["_last_persisted_auth_tok"] = ""
         for _qk in ("u", "t", "page", "code", "style"): st.query_params.pop(_qk, None)
         st.rerun()
 
@@ -2604,6 +2660,26 @@ def _extract_tickers_from_text(txt: str) -> list:
 _KABUTAN_CB_LOCK = threading.RLock()
 _KABUTAN_CB_UNTIL = 0.0
 
+_EXT_CB_LOCK = threading.RLock()
+_EXT_CB_UNTIL = {}
+_EXT_CB_FAILS = {}
+
+def _ext_cb_is_open(key: str) -> bool:
+    with _EXT_CB_LOCK:
+        return time.time() < float(_EXT_CB_UNTIL.get(key, 0.0))
+
+def _ext_cb_record_success(key: str):
+    with _EXT_CB_LOCK:
+        _EXT_CB_FAILS.pop(key, None)
+
+def _ext_cb_record_fail(key: str, cooldown_sec: float = 1800.0, trip_after: int = 2):
+    with _EXT_CB_LOCK:
+        cnt = int(_EXT_CB_FAILS.get(key, 0)) + 1
+        _EXT_CB_FAILS[key] = cnt
+        if cnt >= trip_after:
+            _EXT_CB_UNTIL[key] = time.time() + float(cooldown_sec)
+            _EXT_CB_FAILS[key] = 0
+
 @st.cache_data(ttl=240)
 def fetch_jp_market_movers() -> list:
     global _KABUTAN_CB_UNTIL
@@ -2612,7 +2688,7 @@ def fetch_jp_market_movers() -> list:
     urls = [
         "https://finance.yahoo.co.jp/stocks/ranking/up?market=all&term=daily",
         "https://finance.yahoo.co.jp/stocks/ranking/volumeIncrease?market=all",
-        "https://finance.yahoo.co.jp/stocks/ranking/tradingValue?market=all",
+        "https://finance.yahoo.co.jp/stocks/ranking/tradingValue?market=all&term=daily",
         "https://kabutan.jp/warning/?mode=2_1",
         "https://kabutan.jp/warning/?mode=4_1",
     ]
@@ -2622,6 +2698,8 @@ def fetch_jp_market_movers() -> list:
             with _KABUTAN_CB_LOCK:
                 if time.time() < _KABUTAN_CB_UNTIL:
                     return []
+        if "finance.yahoo.co.jp/stocks/ranking/" in u and _ext_cb_is_open(f"jp_rank_{u}"):
+            return []
         extracted = []
         try:
             raw_b = http_get_bytes(u, headers=headers, timeout=5.0, max_bytes=262144)
@@ -2635,10 +2713,15 @@ def fetch_jp_market_movers() -> list:
                 if fc not in DELISTED_OR_INVALID_CODES and fc not in extracted:
                     extracted.append(fc)
                     if len(extracted) >= 12: break
+            if "finance.yahoo.co.jp/stocks/ranking/" in u:
+                _ext_cb_record_success(f"jp_rank_{u}")
         except HttpResponseError as he_u:
             if "kabutan.jp" in u and he_u.code == 405:
                 with _KABUTAN_CB_LOCK:
                     _KABUTAN_CB_UNTIL = time.time() + 3600.0
+                return []
+            if "finance.yahoo.co.jp/stocks/ranking/" in u and he_u.code in (400, 404, 405):
+                _ext_cb_record_fail(f"jp_rank_{u}", cooldown_sec=3600.0, trip_after=1)
                 return []
             record_system_error("fetch_jp_market_movers:url", he_u, f"URL: {u}")
         except Exception as e_u:
@@ -3128,7 +3211,11 @@ def _compute_news_impact_score(title: str, desc: str, source: str = "", age_hour
         fresh_adj = -15
     return int(np.clip(62 + kw_hits * 4 + trust_bonus + fresh_adj, 40, 99))
 
+@st.cache_data(ttl=300)
 def fetch_single_news_rss(cat: str, q: str, stream_tag: str = "broad", max_age_hours: float = 18.0) -> list:
+    cb_key = f"rss_{stream_tag}"
+    if _ext_cb_is_open(cb_key):
+        return []
     out = []
     try:
         if stream_tag == "us_semi":
@@ -3152,13 +3239,23 @@ def fetch_single_news_rss(cat: str, q: str, stream_tag: str = "broad", max_age_h
                 extracted = [x[0] for x in _extract_tickers_from_text(f"{t} {desc}")]
                 out.append({"id": hashlib.md5(f"{stream_tag}_{t}".encode()).hexdigest()[:8], "cat": cat, "title": t, "summary": desc, "link": it.findtext("link") or "https://jp.reuters.com/", "source": src_txt, "stream_tag": stream_tag, "age_hours": round(age_h, 2), "age_label": _format_news_age_label(age_h), "is_breaking": bool(age_h <= 1.0), "pub_date": (pub_raw or now_jst().strftime("%Y-%m-%d %H:%M"))[:25], "extracted_codes": extracted, "impact_score": _compute_news_impact_score(t, desc, src_txt, age_h, stream_tag)})
                 if len(out) >= 10: break
-    except Exception as e: record_system_error(f"fetch_single_news_rss:{stream_tag}", e, f"Query: {q}")
+        _ext_cb_record_success(cb_key)
+    except HttpResponseError as he:
+        if he.code == 429:
+            _ext_cb_record_fail(cb_key, cooldown_sec=900.0, trip_after=1)
+            return []
+        record_system_error(f"fetch_single_news_rss:{stream_tag}", he, f"Query: {q}")
+    except Exception as e:
+        record_system_error(f"fetch_single_news_rss:{stream_tag}", e, f"Query: {q}")
     return out
 
 def _fetch_moomoo_impact_news(max_age_hours: float = 18.0) -> list:
+    if _ext_cb_is_open("mm_news"):
+        return []
     out, seen_titles = [], set()
     try:
         mm_items = []
+        had_mm_err = False
         with ThreadPoolExecutor(max_workers=2) as ex_mm:
             f1 = ex_mm.submit(fetch_moomoo_search_news, "NVDA OR semiconductor OR AI", 6, "AI", "news_AI")
             f2 = ex_mm.submit(fetch_moomoo_search_news, "earnings OR guidance OR upgrade", 6, "earnings", "news_earnings")
@@ -3166,7 +3263,12 @@ def _fetch_moomoo_impact_news(max_age_hours: float = 18.0) -> list:
                 try:
                     mm_items.extend(f_res.result())
                 except Exception:
-                    pass
+                    had_mm_err = True
+        if had_mm_err and not mm_items:
+            _ext_cb_record_fail("mm_news", cooldown_sec=900.0, trip_after=2)
+            return []
+        if mm_items:
+            _ext_cb_record_success("mm_news")
         for it in mm_items:
             t = str(it.get("title") or "").strip()
             nt = re.sub(r"\s+", "", t)
@@ -3197,8 +3299,8 @@ def _fetch_moomoo_impact_news(max_age_hours: float = 18.0) -> list:
                 "extracted_codes": extracted,
                 "impact_score": _compute_news_impact_score(t, desc, src_txt, age_h, "moomoo")
             })
-    except Exception as e:
-        record_system_error("_fetch_moomoo_impact_news", e)
+    except Exception:
+        _ext_cb_record_fail("mm_news", cooldown_sec=900.0, trip_after=2)
     return out
 
 def _fetch_kabutan_realtime_news(max_age_hours: float = 18.0) -> list:
@@ -3254,10 +3356,12 @@ def _fetch_kabutan_realtime_news(max_age_hours: float = 18.0) -> list:
     return out
 
 def _fetch_tdnet_realtime_disclosures(max_age_hours: float = 18.0) -> list:
+    if _ext_cb_is_open("tdnet"):
+        return []
     out = []
     try:
         url = "https://webapi.yanoshin.jp/webapi/tdnet/list/recent.json?limit=30"
-        raw_b = http_get_bytes(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, timeout=3.8)
+        raw_b = http_get_bytes(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, timeout=6.0)
         data = json.loads(raw_b.decode("utf-8", errors="ignore"))
         items = data.get("items") if isinstance(data, dict) else (data if isinstance(data, list) else [])
         for raw_it in items[:30]:
@@ -3303,8 +3407,9 @@ def _fetch_tdnet_realtime_disclosures(max_age_hours: float = 18.0) -> list:
             })
             if len(out) >= 12:
                 break
-    except Exception as e:
-        record_system_error("_fetch_tdnet_realtime_disclosures", e)
+        _ext_cb_record_success("tdnet")
+    except Exception:
+        _ext_cb_record_fail("tdnet", cooldown_sec=1800.0, trip_after=2)
     return out
 
 def _collect_impact_news_with_horizon(max_age_hours: float) -> list:
@@ -3393,7 +3498,7 @@ def _get_bg_news_refresher():
             except Exception as e:
                 record_system_error("_bg_news_refresher:warmup", e)
         while True:
-            time.sleep(45.0)
+            time.sleep(150.0)
             try:
                 _refresh_once()
             except Exception as e:
@@ -4388,7 +4493,7 @@ def build_tomorrow_forecast_svg(r: dict) -> str:
                 if is_live:
                     base_ent = cv + (base_ent - cv) * 0.5
                 entry_pt = round_to_tse_tick(_apply_key_level_damping(base_ent + gap_shift_px, cv, key_levels), fc, "nearest")
-                half_pt = round_to_tse_tick(_apply_key_level_damping(entry_pt - abs(sl - entry_pt), cv, key_levels), fc, "floor")
+                half_pt = round_to_tse_tick(_apply_key_level_damping(entry_pt - abs(sl - entry_pt), fc, "floor") , fc, "floor")
                 tp_damped = _apply_key_level_damping(tp, cv, key_levels)
                 xs = [45.0, 135.0, 225.0, 305.0]
                 ys_px = [cv, entry_pt, half_pt, tp_damped]
@@ -5376,6 +5481,8 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
 # === app.py PART 3/5 END ===
 # === app.py PART 4/5 START ===
 _BAR_CACHE_LOCK = threading.RLock()
+_FETCH_10Y_LOCK = threading.RLock()
+_FETCH_2Y_LOCK = threading.RLock()
 _TICKER_10Y_CACHE = {}
 _TICKER_2Y_CACHE = {}
 _BENCH_2Y_CACHE = {}
@@ -5421,41 +5528,42 @@ def fetch_10y_macro_metrics(codes_tuple: tuple) -> dict:
     codes = [c for c in dict.fromkeys(codes_tuple) if c and c not in DELISTED_OR_INVALID_CODES]
     out = {}
     if not codes: return out
-    now_t = time.time()
     ttl_10y = 43200.0
-    missing = []
-    with _BAR_CACHE_LOCK:
-        for c in codes:
-            ent = _TICKER_10Y_CACHE.get(c)
-            if isinstance(ent, tuple) and len(ent) == 2 and (now_t - float(ent[0])) <= ttl_10y:
-                out[c] = ent[1]
-            else:
-                missing.append(c)
-    if not missing:
-        return out
-    chunks = [missing[i:i + 20] for i in range(0, len(missing), 20)]
-    def _proc_chunk(ch):
-        ch_out = {}
-        raw_ch = None
-        try: raw_ch = yf.download(ch, period="10y", interval="1wk", auto_adjust=True, group_by="ticker", threads=True, progress=False, timeout=15.0)
-        except Exception as e: record_system_error("fetch_10y_macro_metrics:chunk", e, f"Chunk size: {len(ch)}")
-        for c in ch:
-            try:
-                df_c = _extract_ticker_df(raw_ch, c, len(ch))
-                if df_c is None or df_c.dropna(subset=["Close"]).empty: df_c = yf.Ticker(c).history(period="10y", interval="1wk", auto_adjust=True)
-                ch_out[c] = _compute_single_10y_metrics(df_c, c)
-            except Exception as e_single: record_system_error(f"fetch_10y_macro_metrics:{c}", e_single); ch_out[c] = _compute_single_10y_metrics(None, c)
-        return ch_out
-    fetched_map = {}
-    with ThreadPoolExecutor(max_workers=3) as ex_ch:
-        for f_ch in as_completed([ex_ch.submit(_proc_chunk, ch) for ch in chunks]):
-            try: fetched_map.update(f_ch.result())
-            except Exception as e_f: record_system_error("fetch_10y_macro_metrics:future", e_f)
-    save_t = time.time()
-    with _BAR_CACHE_LOCK:
-        for c_k, v_m in fetched_map.items():
-            _TICKER_10Y_CACHE[c_k] = (save_t, v_m)
-            out[c_k] = v_m
+    with _FETCH_10Y_LOCK:
+        now_t = time.time()
+        missing = []
+        with _BAR_CACHE_LOCK:
+            for c in codes:
+                ent = _TICKER_10Y_CACHE.get(c)
+                if isinstance(ent, tuple) and len(ent) == 2 and (now_t - float(ent[0])) <= ttl_10y:
+                    out[c] = ent[1]
+                else:
+                    missing.append(c)
+        if not missing:
+            return out
+        chunks = [missing[i:i + 20] for i in range(0, len(missing), 20)]
+        def _proc_chunk(ch):
+            ch_out = {}
+            raw_ch = None
+            try: raw_ch = yf.download(ch, period="10y", interval="1wk", auto_adjust=True, group_by="ticker", threads=True, progress=False, timeout=15.0)
+            except Exception as e: record_system_error("fetch_10y_macro_metrics:chunk", e, f"Chunk size: {len(ch)}")
+            for c in ch:
+                try:
+                    df_c = _extract_ticker_df(raw_ch, c, len(ch))
+                    if df_c is None or df_c.dropna(subset=["Close"]).empty: df_c = yf.Ticker(c).history(period="10y", interval="1wk", auto_adjust=True)
+                    ch_out[c] = _compute_single_10y_metrics(df_c, c)
+                except Exception as e_single: record_system_error(f"fetch_10y_macro_metrics:{c}", e_single); ch_out[c] = _compute_single_10y_metrics(None, c)
+            return ch_out
+        fetched_map = {}
+        with ThreadPoolExecutor(max_workers=3) as ex_ch:
+            for f_ch in as_completed([ex_ch.submit(_proc_chunk, ch) for ch in chunks]):
+                try: fetched_map.update(f_ch.result())
+                except Exception as e_f: record_system_error("fetch_10y_macro_metrics:future", e_f)
+        save_t = time.time()
+        with _BAR_CACHE_LOCK:
+            for c_k, v_m in fetched_map.items():
+                _TICKER_10Y_CACHE[c_k] = (save_t, v_m)
+                out[c_k] = v_m
     return out
 
 def _compute_single_daily_metrics(df_d: pd.DataFrame, bench_ret_series: pd.Series, full_code: str) -> dict:
@@ -5550,56 +5658,57 @@ def fetch_2y_daily_metrics(codes_tuple: tuple) -> dict:
     codes = [c for c in dict.fromkeys(codes_tuple) if c and c not in DELISTED_OR_INVALID_CODES]
     out = {}
     if not codes: return out
-    now_t = time.time()
     ttl_2y = 1800.0
-    missing_codes = []
-    missing_benches = []
-    with _BAR_CACHE_LOCK:
-        for c in codes:
-            ent = _TICKER_2Y_CACHE.get(c)
-            if isinstance(ent, tuple) and len(ent) == 2 and (now_t - float(ent[0])) <= ttl_2y:
-                out[c] = ent[1]
-            else:
-                missing_codes.append(c)
-        for bc in ("^N225", "^GSPC"):
-            bent = _BENCH_2Y_CACHE.get(bc)
-            if not (isinstance(bent, tuple) and len(bent) == 2 and (now_t - float(bent[0])) <= ttl_2y):
-                missing_benches.append(bc)
-    if not missing_codes and not missing_benches:
-        return out
-    all_req = list(dict.fromkeys(missing_codes + missing_benches))
-    raw_all = None
-    if all_req:
-        try: raw_all = yf.download(all_req, period="2y", interval="1d", auto_adjust=True, group_by="ticker", threads=True, progress=False, timeout=12.0)
-        except Exception as e: record_system_error("fetch_2y_daily_metrics:batch", e)
-    def _build_bench_ret(b_code: str) -> pd.Series:
+    with _FETCH_2Y_LOCK:
+        now_t = time.time()
+        missing_codes = []
+        missing_benches = []
         with _BAR_CACHE_LOCK:
-            bent = _BENCH_2Y_CACHE.get(b_code)
-            if isinstance(bent, tuple) and len(bent) == 2 and (time.time() - float(bent[0])) <= ttl_2y:
-                return bent[1]
-        try:
-            bdf = _extract_ticker_df(raw_all, b_code, len(all_req))
-            if bdf is None or bdf.dropna(subset=["Close"]).empty: bdf = yf.Ticker(b_code).history(period="2y", interval="1d", auto_adjust=True)
-            if bdf is not None and not bdf.empty:
-                bdf = bdf.dropna(subset=["Close"]).copy(); b_idx = bdf.index if isinstance(bdf.index, pd.DatetimeIndex) else pd.to_datetime(bdf.index)
-                bdf["_d_str"] = b_idx.strftime("%Y-%m-%d"); bdf = bdf[~bdf["_d_str"].duplicated(keep="last")].sort_index()
-                ser = pd.Series(bdf["Close"].values.astype(float), index=bdf["_d_str"]).pct_change().fillna(0.0) * 100.0
-                with _BAR_CACHE_LOCK:
-                    _BENCH_2Y_CACHE[b_code] = (time.time(), ser)
-                return ser
-        except Exception as eb: record_system_error(f"fetch_2y_daily_metrics:bench:{b_code}", eb)
-        return pd.Series(dtype=float)
-    n225_ret, gspc_ret = _build_bench_ret("^N225"), _build_bench_ret("^GSPC")
-    save_t = time.time()
-    for c in missing_codes:
-        try:
-            df_c = _extract_ticker_df(raw_all, c, len(all_req))
-            if df_c is None or df_c.dropna(subset=["Close"]).empty: df_c = yf.Ticker(c).history(period="2y", interval="1d", auto_adjust=True)
-            m_res = _compute_single_daily_metrics(df_c, n225_ret if ".T" in str(c).upper() else gspc_ret, c)
-        except Exception as e_c: record_system_error(f"fetch_2y_daily_metrics:{c}", e_c); m_res = _compute_single_daily_metrics(None, pd.Series(dtype=float), c)
-        with _BAR_CACHE_LOCK:
-            _TICKER_2Y_CACHE[c] = (save_t, m_res)
-        out[c] = m_res
+            for c in codes:
+                ent = _TICKER_2Y_CACHE.get(c)
+                if isinstance(ent, tuple) and len(ent) == 2 and (now_t - float(ent[0])) <= ttl_2y:
+                    out[c] = ent[1]
+                else:
+                    missing_codes.append(c)
+            for bc in ("^N225", "^GSPC"):
+                bent = _BENCH_2Y_CACHE.get(bc)
+                if not (isinstance(bent, tuple) and len(bent) == 2 and (now_t - float(bent[0])) <= ttl_2y):
+                    missing_benches.append(bc)
+        if not missing_codes and not missing_benches:
+            return out
+        all_req = list(dict.fromkeys(missing_codes + missing_benches))
+        raw_all = None
+        if all_req:
+            try: raw_all = yf.download(all_req, period="2y", interval="1d", auto_adjust=True, group_by="ticker", threads=True, progress=False, timeout=12.0)
+            except Exception as e: record_system_error("fetch_2y_daily_metrics:batch", e)
+        def _build_bench_ret(b_code: str) -> pd.Series:
+            with _BAR_CACHE_LOCK:
+                bent = _BENCH_2Y_CACHE.get(b_code)
+                if isinstance(bent, tuple) and len(bent) == 2 and (time.time() - float(bent[0])) <= ttl_2y:
+                    return bent[1]
+            try:
+                bdf = _extract_ticker_df(raw_all, b_code, len(all_req))
+                if bdf is None or bdf.dropna(subset=["Close"]).empty: bdf = yf.Ticker(b_code).history(period="2y", interval="1d", auto_adjust=True)
+                if bdf is not None and not bdf.empty:
+                    bdf = bdf.dropna(subset=["Close"]).copy(); b_idx = bdf.index if isinstance(bdf.index, pd.DatetimeIndex) else pd.to_datetime(bdf.index)
+                    bdf["_d_str"] = b_idx.strftime("%Y-%m-%d"); bdf = bdf[~bdf["_d_str"].duplicated(keep="last")].sort_index()
+                    ser = pd.Series(bdf["Close"].values.astype(float), index=bdf["_d_str"]).pct_change().fillna(0.0) * 100.0
+                    with _BAR_CACHE_LOCK:
+                        _BENCH_2Y_CACHE[b_code] = (time.time(), ser)
+                    return ser
+            except Exception as eb: record_system_error(f"fetch_2y_daily_metrics:bench:{b_code}", eb)
+            return pd.Series(dtype=float)
+        n225_ret, gspc_ret = _build_bench_ret("^N225"), _build_bench_ret("^GSPC")
+        save_t = time.time()
+        for c in missing_codes:
+            try:
+                df_c = _extract_ticker_df(raw_all, c, len(all_req))
+                if df_c is None or df_c.dropna(subset=["Close"]).empty: df_c = yf.Ticker(c).history(period="2y", interval="1d", auto_adjust=True)
+                m_res = _compute_single_daily_metrics(df_c, n225_ret if ".T" in str(c).upper() else gspc_ret, c)
+            except Exception as e_c: record_system_error(f"fetch_2y_daily_metrics:{c}", e_c); m_res = _compute_single_daily_metrics(None, pd.Series(dtype=float), c)
+            with _BAR_CACHE_LOCK:
+                _TICKER_2Y_CACHE[c] = (save_t, m_res)
+            out[c] = m_res
     return out
 
 @st.cache_data(ttl=300)
@@ -7496,9 +7605,15 @@ def _compute_pool_from_bundle(universe_tuple: tuple, bundle: dict, macro: dict, 
 
     pending_updates = {}
     if ledger_dirty:
-        for lk_d in set(ledger_dirty):
-            if lk_d in shared_ledger:
-                save_single_fwd_ledger(lk_d, shared_ledger[lk_d])
+        dirty_items = [(lk_d, copy.deepcopy(shared_ledger[lk_d])) for lk_d in set(ledger_dirty) if lk_d in shared_ledger]
+        if dirty_items:
+            def _bg_save_dirty_ledgers(items_list: list):
+                for lk_d_i, ent_d_i in items_list:
+                    try:
+                        save_single_fwd_ledger(lk_d_i, ent_d_i)
+                    except Exception:
+                        pass
+            storage_kv.submit_async_task(_bg_save_dirty_ledgers, dirty_items)
 
     sec_stats_ranked = compute_sector_rotation_stats(evaluated_all)
     active_secs = [s["genre"] for s in sec_stats_ranked if int(s.get("count", 0)) > 0]
@@ -7680,13 +7795,21 @@ def _get_bg_market_refresher():
                 "updated_ts": now_ts,
                 "data_span_summary": "銘柄別に実測表示",
             }
+        try:
+            db_set("last_bg_pool_cache", {"style": init_style, "gmap": gmap_bg, "all_res": all_bg, "updated_ts": now_ts}, sync_supabase=False)
+        except Exception:
+            pass
 
     def _daemon_loop():
         time.sleep(0.0)
         try:
-            _run_bg_cycle(do_discovery=True)
+            _run_bg_cycle(do_discovery=False)
         except Exception as e:
             record_system_error("_bg_market_refresher:warmup", e)
+        try:
+            _run_bg_cycle(do_discovery=True)
+        except Exception as e:
+            record_system_error("_bg_market_refresher:warmup_disc", e)
         while True:
             is_any_open = _is_market_open_now(True) or _is_market_open_now(False)
             time.sleep(100.0 if is_any_open else 300.0)
@@ -8144,7 +8267,7 @@ def _render_top_breaking_news_bar_impl():
 
 if hasattr(st, "fragment"):
     try:
-        render_top_breaking_news_bar = st.fragment(run_every=30)(_render_top_breaking_news_bar_impl)
+        render_top_breaking_news_bar = st.fragment(run_every=90)(_render_top_breaking_news_bar_impl)
     except TypeError:
         render_top_breaking_news_bar = st.fragment(_render_top_breaking_news_bar_impl)
 else:
@@ -8155,12 +8278,12 @@ def _render_news_category_list_impl():
         return
     snap_n = get_bg_news_snapshot(force_sync_if_empty=True)
     news_items = snap_n.get("items", [])
-    st.caption(f"📡 バックグラウンド自動監視中（最終同期: {snap_n.get('updated_hm', '--:--')} JST / 45秒間隔シームレス自動更新）")
+    st.caption(f"📡 バックグラウンド自動監視中（最終同期: {snap_n.get('updated_hm', '--:--')} JST / 150秒間隔シームレス自動更新）")
     _render_news_cards_only(news_items, key_prefix="tab_n")
 
 if hasattr(st, "fragment"):
     try:
-        render_news_category_list = st.fragment(run_every=45)(_render_news_category_list_impl)
+        render_news_category_list = st.fragment(run_every=120)(_render_news_category_list_impl)
     except TypeError:
         render_news_category_list = st.fragment(_render_news_category_list_impl)
 else:
@@ -8400,10 +8523,23 @@ if _cache_pool_key not in st.session_state:
         st.session_state[_cache_pool_key] = (g_res, all_res)
         st.session_state[f"_pool_ts_{_cache_pool_key}"] = _bg_cp_ts
     else:
-        with st.spinner(f"⚛️ 【{investment_style.split(' ')[1]}】週足10年×日足2年×5分足60日 3階層MTF＋速報連動スコアリングを実行中..."):
-            g_res, all_res = fetch_pool_batch(macro_info, investment_style, core_vol=("core_vol" in ac_b), core_inst=("core_inst" in ac_b), core_mom=("core_mom" in ac_b), total_cap=total_capital, risk_pct=risk_tolerance_pct, snap_ver=current_snap_ver)
+        _persisted_pool = db_get("last_bg_pool_cache", None, deepcopy_result=False)
+        if (
+            isinstance(_persisted_pool, dict)
+            and _persisted_pool.get("style") == investment_style
+            and isinstance(_persisted_pool.get("gmap"), dict)
+            and isinstance(_persisted_pool.get("all_res"), list)
+            and _persisted_pool.get("all_res")
+            and ac_b == {"core_vol", "core_inst", "core_mom"}
+        ):
+            g_res, all_res = _persisted_pool["gmap"], _persisted_pool["all_res"]
             st.session_state[_cache_pool_key] = (g_res, all_res)
-            st.session_state[f"_pool_ts_{_cache_pool_key}"] = time.time()
+            st.session_state[f"_pool_ts_{_cache_pool_key}"] = float(_persisted_pool.get("updated_ts", 0.0))
+        else:
+            with st.spinner(f"⚛️ 【{investment_style.split(' ')[1]}】週足10年×日足2年×5分足60日 3階層MTF＋速報連動スコアリングを実行中..."):
+                g_res, all_res = fetch_pool_batch(macro_info, investment_style, core_vol=("core_vol" in ac_b), core_inst=("core_inst" in ac_b), core_mom=("core_mom" in ac_b), total_cap=total_capital, risk_pct=risk_tolerance_pct, snap_ver=current_snap_ver)
+                st.session_state[_cache_pool_key] = (g_res, all_res)
+                st.session_state[f"_pool_ts_{_cache_pool_key}"] = time.time()
 else:
     g_res, all_res = st.session_state[_cache_pool_key]
     _cur_pool_ts = float(st.session_state.get(f"_pool_ts_{_cache_pool_key}", 0.0))
