@@ -1257,216 +1257,6 @@ def call_real_llm_api(sys_p: str, user_p: str, expect_json: bool = False, max_to
             break
     return None, ""
 
-def _read_dtok_from_request() -> str:
-    dtok = str(st.query_params.get("dtok") or st.session_state.get("client_dtok") or "").strip()
-    if dtok:
-        return dtok
-    try:
-        ck = getattr(st.context, "cookies", None) or {}
-        val = str(ck.get("yamashishi_dtok") or "").strip()
-        if val:
-            return urllib.parse.unquote(val)
-    except Exception:
-        pass
-    return ""
-
-def _get_app_base_url() -> str:
-    env_url = _safe_get_env_or_secret("APP_BASE_URL").strip().rstrip("/")
-    if env_url:
-        return env_url
-    try:
-        h = {str(k).lower(): str(v) for k, v in dict(getattr(st.context, "headers", {}) or {}).items()}
-        host = h.get("x-forwarded-host") or h.get("host") or ""
-        proto = h.get("x-forwarded-proto") or "https"
-        if host:
-            return f"{proto}://{host}".rstrip("/")
-    except Exception:
-        pass
-    return ""
-
-def build_onetap_magic_url(em: str, rhfp: str, valid_days: int = 90) -> tuple:
-    em_c = str(em or "").strip().lower()
-    exp_ts = int(time.time()) + int(valid_days) * 86400
-    payload = f"{em_c}:{exp_ts}"
-    sig = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()[:24]
-    u_b64 = base64.urlsafe_b64encode(em_c.encode("utf-8")).decode("ascii").rstrip("=")
-    q = urllib.parse.urlencode({"ot_u": u_b64, "ot_e": str(exp_ts), "ot_s": sig})
-    base_url = _get_app_base_url()
-    full_url = f"{base_url}/?{q}" if base_url else f"?{q}"
-    return full_url, exp_ts
-
-def verify_onetap_magic_params(ot_u: str, ot_e: str, ot_s: str, rhfp: str) -> str:
-    try:
-        if not (ot_u and ot_e and ot_s):
-            return ""
-        exp_ts = int(str(ot_e).strip())
-        if exp_ts <= int(time.time()):
-            return ""
-        u_raw = str(ot_u).strip()
-        pad = "=" * ((4 - len(u_raw) % 4) % 4)
-        em_c = base64.urlsafe_b64decode((u_raw + pad).encode("ascii")).decode("utf-8").strip().lower()
-        payload = f"{em_c}:{exp_ts}"
-        expected = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()[:24]
-        if hmac.compare_digest(str(ot_s).strip(), expected):
-            return em_c
-    except Exception:
-        pass
-    return ""
-
-def register_biometric_device_db(user_email: str, bio_token: str = "") -> bool:
-    em_c = user_email.strip().lower()
-    if not em_c: return False
-    db, sec, rhfp, cfp, now_ts, now_str = load_mem(), load_sec(), get_raw_header_fp(), get_client_fp(), int(time.time()), now_jst().strftime("%Y-%m-%d %H:%M")
-    dtok = _read_dtok_from_request()
-    if not dtok:
-        dtok = secrets.token_urlsafe(32)
-    dtok_hash = hashlib.sha256(dtok.encode("utf-8")).hexdigest()[:24]
-    dev_tok = secrets.token_urlsafe(24)
-    dev_tok_hash = hashlib.sha256(dev_tok.encode("utf-8")).hexdigest()
-    expires_ts = now_ts + 90 * 86400
-    tok = bio_token or gen_tok(em_c, "session_keep")
-    fp_store = cfp if (st.session_state.get("client_dfp") or st.query_params.get("dfp")) else "-"
-    if em_c in db:
-        db[em_c].update({"bio_enabled": True, "fp": fp_store, "raw_hfp": rhfp, "last_seen_ts": now_ts, "last_seen_str": now_str})
-    dev_entry = {
-        "email": em_c,
-        "token": tok,
-        "dev_tok_hash": dev_tok_hash,
-        "dtok_hash": dtok_hash,
-        "expires_ts": expires_ts,
-        "fp": fp_store,
-        "raw_hfp": rhfp,
-        "updated_ts": now_ts,
-    }
-    bio_map = sec.setdefault("device_bio_map", {})
-    bio_map[dtok_hash] = dev_entry
-    bio_map.pop("default_bio_device", None)
-    ok_mem = db_set("mem", db, sync_supabase=True)
-    ok_sec = db_set("sec", sec, sync_supabase=True)
-    if ok_mem and ok_sec:
-        st.session_state["client_dtok"] = dtok
-        st.session_state["_pending_persist_dtok"] = dtok
-        st.session_state["_pending_persist_auth"] = {"u": em_c, "t": tok}
-        try:
-            st.query_params["dtok"] = dtok
-        except Exception:
-            pass
-    return bool(ok_mem and ok_sec)
-
-def _inject_dtok_bridge_js(mode: str):
-    pending_clear = bool(st.session_state.get("_pending_clear_auth"))
-    pending_dtok = str(st.session_state.get("_pending_persist_dtok") or "").strip()
-    pending_auth = st.session_state.get("_pending_persist_auth")
-    if pending_clear or pending_dtok or (isinstance(pending_auth, dict) and pending_auth.get("u") and pending_auth.get("t")):
-        js_parts = []
-        if pending_clear:
-            js_parts.append("window.parent.localStorage.removeItem('yamashishi_auth_u');window.parent.localStorage.removeItem('yamashishi_auth_t');window.parent.sessionStorage.removeItem('yamashishi_dtok_tried');window.parent.sessionStorage.removeItem('yamashishi_auth_tried');const _cf=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_auth_u=; path=/; max-age=0; SameSite=Lax'+_cf;window.parent.document.cookie='yamashishi_auth_t=; path=/; max-age=0; SameSite=Lax'+_cf;")
-            st.session_state["_pending_clear_auth"] = False
-        if pending_dtok:
-            safe_tok = json.dumps(pending_dtok)
-            js_parts.append(f"const tok={safe_tok};window.parent.localStorage.setItem('yamashishi_dtok',tok);const secFlag=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_dtok='+encodeURIComponent(tok)+'; path=/; max-age=7776000; SameSite=Lax'+secFlag;window.parent.sessionStorage.removeItem('yamashishi_dtok_tried');")
-            st.session_state["_pending_persist_dtok"] = ""
-        if isinstance(pending_auth, dict) and pending_auth.get("u") and pending_auth.get("t"):
-            au_j = json.dumps(str(pending_auth["u"]))
-            at_j = json.dumps(str(pending_auth["t"]))
-            js_parts.append(f"const _au={au_j},_at={at_j};window.parent.localStorage.setItem('yamashishi_auth_u',_au);window.parent.localStorage.setItem('yamashishi_auth_t',_at);const _sf=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_auth_u='+encodeURIComponent(_au)+'; path=/; max-age=604800; SameSite=Lax'+_sf;window.parent.document.cookie='yamashishi_auth_t='+encodeURIComponent(_at)+'; path=/; max-age=604800; SameSite=Lax'+_sf;window.parent.sessionStorage.removeItem('yamashishi_auth_tried');")
-            st.session_state["_pending_persist_auth"] = None
-        components.html(f"""<script>(function(){{try{{{"".join(js_parts)}}}catch(e){{}}}})();</script>""", height=0)
-        return
-    if mode == "login":
-        has_dtok = bool(st.session_state.get("client_dtok") or st.query_params.get("dtok"))
-        if not has_dtok:
-            components.html("""<script>(function(){try{if(window.parent.sessionStorage.getItem('yamashishi_dtok_tried')==='1')return;let tok=window.parent.localStorage.getItem('yamashishi_dtok')||'';if(!tok){const m=window.parent.document.cookie.match(/(?:^|;\\s*)yamashishi_dtok=([^;]+)/);if(m)tok=decodeURIComponent(m[1]);}let au=window.parent.localStorage.getItem('yamashishi_auth_u')||'';let at=window.parent.localStorage.getItem('yamashishi_auth_t')||'';if(!au){const mu=window.parent.document.cookie.match(/(?:^|;\\s*)yamashishi_auth_u=([^;]+)/);if(mu)au=decodeURIComponent(mu[1]);}if(!at){const mt=window.parent.document.cookie.match(/(?:^|;\\s*)yamashishi_auth_t=([^;]+)/);if(mt)at=decodeURIComponent(mt[1]);}const u=new URL(window.parent.location.href);let changed=false;if(tok&&!u.searchParams.get('dtok')){u.searchParams.set('dtok',tok);changed=true;}else if(au&&at&&!u.searchParams.get('t')&&window.parent.sessionStorage.getItem('yamashishi_auth_tried')!=='1'){window.parent.sessionStorage.setItem('yamashishi_auth_tried','1');u.searchParams.set('u',au);u.searchParams.set('t',at);changed=true;}if(changed){window.parent.sessionStorage.setItem('yamashishi_dtok_tried','1');window.parent.location.replace(u.toString());}}catch(e){}})();</script>""", height=0)
-
-def render_biometric_bridge(mode="login", user_email="", bio_token=""):
-    dtok_req = _read_dtok_from_request()
-    if dtok_req:
-        st.session_state["client_dtok"] = dtok_req
-    _inject_dtok_bridge_js(mode=mode)
-    db, sec, rhfp, cfp = load_mem(deepcopy_result=False), load_sec(deepcopy_result=False), get_raw_header_fp(), get_client_fp()
-    bio_map = sec.get("device_bio_map", {})
-    dtok = str(st.session_state.get("client_dtok") or "").strip()
-    dtok_hash = hashlib.sha256(dtok.encode("utf-8")).hexdigest()[:24] if dtok else ""
-    mp = bio_map.get(dtok_hash) if dtok_hash else None
-    now_ts = int(time.time())
-
-    if mode == "register":
-        rel_url, exp_ts = build_onetap_magic_url(user_email, rhfp, valid_days=90)
-        exp_str = datetime.fromtimestamp(exp_ts, tz=JST).strftime("%Y-%m-%d")
-        if st.button("🔑 この端末のワンタップ専用URLを発行", key=f"bio_{user_email}", use_container_width=True):
-            register_biometric_device_db(user_email, bio_token)
-            qp_dict = urllib.parse.parse_qs(urllib.parse.urlparse(rel_url).query)
-            st.query_params["ot_u"] = qp_dict["ot_u"][0]
-            st.query_params["ot_e"] = qp_dict["ot_e"][0]
-            st.query_params["ot_s"] = qp_dict["ot_s"][0]
-            st.session_state["_onetap_issued_url"] = rel_url
-            st.session_state["_onetap_issued_exp"] = exp_str
-        issued_url = st.session_state.get("_onetap_issued_url", "")
-        if issued_url:
-            st.caption(f"有効期限: {st.session_state.get('_onetap_issued_exp', '')}（同一ブラウザ環境限定）")
-            st.code(issued_url, language="text")
-            st.caption("上のフルURLをコピーしてブックマーク／ホーム画面に追加してください。")
-        return
-
-    if st.button("🔑 登録済み端末：環境ハッシュ / ワンタップで即ログイン", use_container_width=True, type="primary"):
-        ot_u = str(st.query_params.get("ot_u") or "").strip()
-        ot_e = str(st.query_params.get("ot_e") or "").strip()
-        ot_s = str(st.query_params.get("ot_s") or "").strip()
-        ot_em = verify_onetap_magic_params(ot_u, ot_e, ot_s, rhfp) if (ot_u and ot_e and ot_s) else ""
-        if ot_em:
-            urec = db.get(ot_em, {})
-            is_b, _ = check_and_log_ban_spoof(ot_em, urec.get("name", ""), cfp, rhfp, urec.get("pin_hash", ""), "ワンタップURLログイン")
-            if is_b or urec.get("status") == "banned":
-                st.error("💀 このアカウントまたは端末は永久BAN（アクセス禁止）されています。")
-            elif urec.get("status") == "suspended":
-                st.error("🚫 アカウント一時停止中です。")
-            elif (urec and urec.get("status") == "approved") or (ADMIN_EMAIL and ot_em == ADMIN_EMAIL.strip().lower()):
-                kt = gen_tok(ot_em, "session_keep")
-                st.session_state["authenticated_user"] = ot_em
-                st.session_state["_pending_persist_auth"] = {"u": ot_em, "t": kt}
-                try:
-                    st.query_params.pop("t", None)
-                except Exception:
-                    pass
-                st.rerun()
-            else:
-                st.warning("⚠️ このアカウントは承認されていません。")
-        elif mp and mp.get("email"):
-            tem = mp["email"].strip().lower(); urec = db.get(tem, {})
-            dtok_matched = bool(dtok_hash and mp.get("dtok_hash") and hmac.compare_digest(str(mp.get("dtok_hash", "")), dtok_hash))
-            stored_rhfp = str(mp.get("raw_hfp") or "").strip()
-            rhfp_matched = (not stored_rhfp or stored_rhfp == "-" or hmac.compare_digest(stored_rhfp, str(rhfp)))
-            exp_ts = mp.get("expires_ts")
-            if exp_ts is not None:
-                tok_valid = int(exp_ts) > now_ts
-            else:
-                tok_valid = bool(mp.get("token")) and verify_tok(tem, "session_keep", str(mp.get("token")), valid_days=7)
-            is_b, _ = check_and_log_ban_spoof(tem, urec.get("name", ""), cfp, rhfp, urec.get("pin_hash", ""), "ワンタップログイン")
-            if is_b or urec.get("status") == "banned":
-                st.error("💀 このアカウントまたは端末は永久BAN（アクセス禁止）されています。")
-            elif urec.get("status") == "suspended":
-                st.error("🚫 アカウント一時停止中です。")
-            elif not dtok_matched or not rhfp_matched or not tok_valid:
-                st.warning("⚠️ 端末トークンの有効期限切れ、または端末環境が一致しません。下のフォームから専用コードで再認証してください。")
-            elif (urec and urec.get("status") == "approved" and urec.get("bio_enabled")) or (ADMIN_EMAIL and tem == ADMIN_EMAIL.strip().lower()):
-                kt = gen_tok(tem, "session_keep")
-                register_biometric_device_db(tem, kt)
-                st.session_state["authenticated_user"] = tem
-                st.session_state["_pending_persist_auth"] = {"u": tem, "t": kt}
-                try:
-                    st.query_params.pop("t", None)
-                except Exception:
-                    pass
-                st.rerun()
-            else:
-                st.warning("⚠️ この端末は未登録です。初回は下のフォームから専用コードでログインしてください。")
-        else:
-            is_b, _ = check_and_log_ban_spoof("", "未認証端末", cfp, rhfp, "", "ワンタップ試行")
-            if is_b:
-                st.error("💀 この端末は永久BAN（アクセス禁止）されています。")
-            else:
-                st.warning("⚠️ この端末は未登録です。初回は下のフォームから専用コードでログインしてください。")
-
 def inject_css():
     font_links = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Plus+Jakarta+Sans:wght@400;600;800&family=JetBrains+Mono:wght@500;700;800&display=swap" media="print" onload="this.media=\'all\'">'
     css = """
@@ -1752,21 +1542,6 @@ def check_auth():
     db, cfp, rhfp = load_mem(deepcopy_result=False), get_client_fp(), get_raw_header_fp()
     adm_c = ADMIN_EMAIL.strip().lower()
 
-    # ワンタップ専用URL（ot_u / ot_e / ot_s）による自動検証
-    ot_u = str(st.query_params.get("ot_u") or "").strip()
-    ot_e = str(st.query_params.get("ot_e") or "").strip()
-    ot_s = str(st.query_params.get("ot_s") or "").strip()
-    if not st.session_state["authenticated_user"] and ot_u and ot_e and ot_s:
-        ot_em = verify_onetap_magic_params(ot_u, ot_e, ot_s, rhfp)
-        if ot_em:
-            urec_ot = db.get(ot_em, {})
-            is_b_ot, _ = check_and_log_ban_spoof(ot_em, urec_ot.get("name", ""), cfp, rhfp, urec_ot.get("pin_hash", ""), "ワンタップURL")
-            if not is_b_ot and urec_ot.get("status") not in ("banned", "suspended"):
-                if (urec_ot.get("status") == "approved") or (adm_c and ot_em == adm_c):
-                    kt_ot = gen_tok(ot_em, "session_keep")
-                    st.session_state["authenticated_user"] = ot_em
-                    st.session_state["_pending_persist_auth"] = {"u": ot_em, "t": kt_ot}
-
     if not st.session_state["authenticated_user"] and qu and qt:
         if verify_tok(qu, "session_keep", qt, valid_days=7) and ((db.get(qu) and db[qu].get("status") == "approved") or (adm_c and qu == adm_c)):
             st.session_state["authenticated_user"] = qu
@@ -1808,7 +1583,6 @@ def check_auth():
         return True
     st.markdown('<style>section[data-testid="stSidebar"]{display:none!important;transform:translateX(-150%)!important;}#yamashishi-floating-sidebar-btn{display:none!important;}</style>', unsafe_allow_html=True)
     st.markdown('<div class="glass-header" style="text-align:center;padding:18px 12px;"><div class="brand-luxury">YAMASHISHI LAB</div><div class="brand-sub" style="margin-top:4px;">5-MIN 60D × DAILY 2Y × WEEKLY 10Y 3-TIER MTF QUANTITATIVE TERMINAL</div><div style="display:flex;justify-content:center;gap:8px;margin-top:10px;flex-wrap:wrap;"><span class="quantum-badge">⚛️ 3階層MTF融合 (週足10Y×日足2Y×5分足60D)</span><span class="inst-badge">🏛️ 5分足需給×日足トレンド×10年大局</span><span class="pill-badge" style="color:#10b981;border-color:rgba(16,185,129,0.3);">🔑 環境ハッシュ＆HMACトークン認証</span></div></div>', unsafe_allow_html=True)
-    render_biometric_bridge(mode="login")
     tab_login, tab_apply, tab_vault = st.tabs(["🔑 コードログイン", "📩 新規会員登録申請", "🔐 承認確認・暗号化コード照会"])
     with tab_login:
         if not ADMIN_PASS:
@@ -1834,7 +1608,6 @@ def check_auth():
                         with _LOGIN_LOCK:
                             _LOGIN_FAIL_MAP.pop(cm, None)
                         kt = gen_tok(cm, "session_keep")
-                        register_biometric_device_db(cm, kt)
                         st.session_state["authenticated_user"] = cm
                         st.session_state["_pending_persist_auth"] = {"u": cm, "t": kt}
                         st.session_state["_last_persisted_auth_tok"] = f"{cm}:{kt}"
@@ -2001,15 +1774,11 @@ is_overlay_page_active = (st.session_state.get("navigation_page") in ("ADMIN", "
 force_close_trig = int(st.session_state.get("force_close_sidebar_trig", 0))
 force_close_js = "window.parent.sessionStorage.setItem('yamashishi_sb_state','closed');closeCustomSidebar();" if is_overlay_page_active else (f"if(window.parent._lastForceCloseTrig!=={force_close_trig}){{window.parent._lastForceCloseTrig={force_close_trig};window.parent.sessionStorage.setItem('yamashishi_sb_state','closed');closeCustomSidebar();}}" if force_close_trig > 0 else "")
 _pending_clear_sb = bool(st.session_state.get("_pending_clear_auth"))
-_pending_dtok_sb = str(st.session_state.get("_pending_persist_dtok") or "").strip()
 _pending_auth_sb = st.session_state.get("_pending_persist_auth")
 _persist_dtok_js = ""
 if _pending_clear_sb:
-    _persist_dtok_js += "try{window.parent.localStorage.removeItem('yamashishi_auth_u');window.parent.localStorage.removeItem('yamashishi_auth_t');window.parent.sessionStorage.removeItem('yamashishi_dtok_tried');window.parent.sessionStorage.removeItem('yamashishi_auth_tried');const _cf=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_auth_u=; path=/; max-age=0; SameSite=Lax'+_cf;window.parent.document.cookie='yamashishi_auth_t=; path=/; max-age=0; SameSite=Lax'+_cf;}catch(e){}"
+    _persist_dtok_js += "try{window.parent.localStorage.removeItem('yamashishi_auth_u');window.parent.localStorage.removeItem('yamashishi_auth_t');window.parent.sessionStorage.removeItem('yamashishi_auth_tried');const _cf=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_auth_u=; path=/; max-age=0; SameSite=Lax'+_cf;window.parent.document.cookie='yamashishi_auth_t=; path=/; max-age=0; SameSite=Lax'+_cf;}catch(e){}"
     st.session_state["_pending_clear_auth"] = False
-if _pending_dtok_sb:
-    _persist_dtok_js += f"try{{const _tok={json.dumps(_pending_dtok_sb)};window.parent.localStorage.setItem('yamashishi_dtok',_tok);const _sf=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_dtok='+encodeURIComponent(_tok)+'; path=/; max-age=7776000; SameSite=Lax'+_sf;window.parent.sessionStorage.removeItem('yamashishi_dtok_tried');}}catch(e){{}}"
-    st.session_state["_pending_persist_dtok"] = ""
 if isinstance(_pending_auth_sb, dict) and _pending_auth_sb.get("u") and _pending_auth_sb.get("t"):
     _persist_dtok_js += f"try{{const _au={json.dumps(str(_pending_auth_sb['u']))},_at={json.dumps(str(_pending_auth_sb['t']))};window.parent.localStorage.setItem('yamashishi_auth_u',_au);window.parent.localStorage.setItem('yamashishi_auth_t',_at);const _sf2=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_auth_u='+encodeURIComponent(_au)+'; path=/; max-age=604800; SameSite=Lax'+_sf2;window.parent.document.cookie='yamashishi_auth_t='+encodeURIComponent(_at)+'; path=/; max-age=604800; SameSite=Lax'+_sf2;window.parent.sessionStorage.removeItem('yamashishi_auth_tried');}}catch(e){{}}"
     st.session_state["_pending_persist_auth"] = None
@@ -2165,7 +1934,6 @@ with st.sidebar:
     if cu:
         role_badge = "👑 MASTER ADMIN" if is_admin_user else "⚛️ MEMBER SESSION ACTIVE"
         st.markdown(f'<div class="sidebar-section-card"><div class="sidebar-header-badge">{role_badge}</div><div style="color:#f8fafc;font-size:12px;font-weight:700;">会員: {html.escape(cu)}</div></div>', unsafe_allow_html=True)
-        render_biometric_bridge(mode="register", user_email=cu, bio_token=gen_tok(cu, "session_keep"))
     st.button("📖 説明書・用語＆アルゴリズム辞典を開く", key="sidebar_open_manual_btn", use_container_width=True, type="primary", on_click=_cb_open_page, args=("MANUAL",))
     if is_admin_user:
         st.button("🖥️ 統合管理コントロールセンター起動", use_container_width=True, on_click=_cb_open_page, args=("ADMIN",))
@@ -2211,18 +1979,11 @@ with st.sidebar:
     if st.button("🚪 ログアウト", use_container_width=True):
         cu_l, db_l = st.session_state.get("authenticated_user"), load_mem()
         if cu_l in db_l: db_l[cu_l]["last_seen_ts"] = 0; db_set("mem", db_l)
-        cur_dtok_keep = _read_dtok_from_request()
-        ot_keep = {k: str(st.query_params.get(k) or "").strip() for k in ("ot_u", "ot_e", "ot_s")}
         st.session_state["authenticated_user"] = None
         st.session_state["_pending_clear_auth"] = True
         st.session_state["_pending_persist_auth"] = None
         st.session_state["_last_persisted_auth_tok"] = ""
-        for _qk in ("u", "t", "page", "code", "style"): st.query_params.pop(_qk, None)
-        if cur_dtok_keep:
-            st.query_params["dtok"] = cur_dtok_keep
-        if all(ot_keep.values()):
-            for _ok, _ov in ot_keep.items():
-                st.query_params[_ok] = _ov
+        for _qk in ("u", "t", "page", "code", "style", "dtok", "ot_u", "ot_e", "ot_s"): st.query_params.pop(_qk, None)
         st.rerun()
 
 def _render_factor_ablation_audit_expander():
