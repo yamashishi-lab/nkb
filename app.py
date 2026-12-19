@@ -1270,6 +1270,33 @@ def _read_dtok_from_request() -> str:
         pass
     return ""
 
+def build_onetap_magic_url(em: str, rhfp: str, valid_days: int = 90) -> tuple:
+    em_c = str(em or "").strip().lower()
+    exp_ts = int(time.time()) + int(valid_days) * 86400
+    payload = f"{em_c}:{rhfp}:{exp_ts}"
+    sig = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()[:24]
+    u_b64 = base64.urlsafe_b64encode(em_c.encode("utf-8")).decode("ascii").rstrip("=")
+    q = urllib.parse.urlencode({"ot_u": u_b64, "ot_e": str(exp_ts), "ot_s": sig})
+    return f"?{q}", exp_ts
+
+def verify_onetap_magic_params(ot_u: str, ot_e: str, ot_s: str, rhfp: str) -> str:
+    try:
+        if not (ot_u and ot_e and ot_s):
+            return ""
+        exp_ts = int(str(ot_e).strip())
+        if exp_ts <= int(time.time()):
+            return ""
+        u_raw = str(ot_u).strip()
+        pad = "=" * ((4 - len(u_raw) % 4) % 4)
+        em_c = base64.urlsafe_b64decode((u_raw + pad).encode("ascii")).decode("utf-8").strip().lower()
+        payload = f"{em_c}:{rhfp}:{exp_ts}"
+        expected = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()[:24]
+        if hmac.compare_digest(str(ot_s).strip(), expected):
+            return em_c
+    except Exception:
+        pass
+    return ""
+
 def register_biometric_device_db(user_email: str, bio_token: str = "") -> bool:
     em_c = user_email.strip().lower()
     if not em_c: return False
@@ -1346,18 +1373,49 @@ def render_biometric_bridge(mode="login", user_email="", bio_token=""):
     dtok_hash = hashlib.sha256(dtok.encode("utf-8")).hexdigest()[:24] if dtok else ""
     mp = bio_map.get(dtok_hash) if dtok_hash else None
     now_ts = int(time.time())
+
     if mode == "register":
-        is_dev_valid = bool(mp and str(mp.get("email", "")).strip().lower() == user_email.strip().lower() and int(mp.get("expires_ts", 0)) > now_ts)
-        lbl = "✅ この端末環境をワンタップ登録済" if is_dev_valid else "🔑 この端末環境をワンタップ登録"
-        if st.button(lbl, key=f"bio_{user_email}", use_container_width=True):
-            if register_biometric_device_db(user_email, bio_token):
-                st.success("✅ この端末のHTTPヘッダー環境ハッシュ＆90日端末トークン認証を永続登録しました")
+        rel_url, exp_ts = build_onetap_magic_url(user_email, rhfp, valid_days=90)
+        exp_str = datetime.fromtimestamp(exp_ts, tz=JST).strftime("%Y-%m-%d")
+        if st.button("🔑 この端末のワンタップ専用URLを発行", key=f"bio_{user_email}", use_container_width=True):
+            register_biometric_device_db(user_email, bio_token)
+            qp_dict = urllib.parse.parse_qs(rel_url.lstrip("?"))
+            st.query_params["ot_u"] = qp_dict["ot_u"][0]
+            st.query_params["ot_e"] = qp_dict["ot_e"][0]
+            st.query_params["ot_s"] = qp_dict["ot_s"][0]
+            st.session_state["_onetap_issued_url"] = rel_url
+            st.session_state["_onetap_issued_exp"] = exp_str
+        issued_url = st.session_state.get("_onetap_issued_url", "")
+        if issued_url:
+            st.caption(f"有効期限: {st.session_state.get('_onetap_issued_exp', '')}（同一ブラウザ環境限定）")
+            st.code(issued_url, language="text")
+            st.caption("アドレスバーに反映されたURLをブックマーク／ホーム画面に追加してください。")
+        return
+
+    if st.button("🔑 登録済み端末：環境ハッシュ / ワンタップで即ログイン", use_container_width=True, type="primary"):
+        ot_u = str(st.query_params.get("ot_u") or "").strip()
+        ot_e = str(st.query_params.get("ot_e") or "").strip()
+        ot_s = str(st.query_params.get("ot_s") or "").strip()
+        ot_em = verify_onetap_magic_params(ot_u, ot_e, ot_s, rhfp) if (ot_u and ot_e and ot_s) else ""
+        if ot_em:
+            urec = db.get(ot_em, {})
+            is_b, _ = check_and_log_ban_spoof(ot_em, urec.get("name", ""), cfp, rhfp, urec.get("pin_hash", ""), "ワンタップURLログイン")
+            if is_b or urec.get("status") == "banned":
+                st.error("💀 このアカウントまたは端末は永久BAN（アクセス禁止）されています。")
+            elif urec.get("status") == "suspended":
+                st.error("🚫 アカウント一時停止中です。")
+            elif (urec and urec.get("status") == "approved") or (ADMIN_EMAIL and ot_em == ADMIN_EMAIL.strip().lower()):
+                kt = gen_tok(ot_em, "session_keep")
+                st.session_state["authenticated_user"] = ot_em
+                st.session_state["_pending_persist_auth"] = {"u": ot_em, "t": kt}
+                try:
+                    st.query_params.pop("t", None)
+                except Exception:
+                    pass
                 st.rerun()
             else:
-                st.error("端末情報の永続保存に失敗しました（DB接続を確認してください）")
-        return
-    if st.button("🔑 登録済み端末：環境ハッシュ / ワンタップで即ログイン", use_container_width=True, type="primary"):
-        if mp and mp.get("email"):
+                st.warning("⚠️ このアカウントは承認されていません。")
+        elif mp and mp.get("email"):
             tem = mp["email"].strip().lower(); urec = db.get(tem, {})
             dtok_matched = bool(dtok_hash and mp.get("dtok_hash") and hmac.compare_digest(str(mp.get("dtok_hash", "")), dtok_hash))
             stored_rhfp = str(mp.get("raw_hfp") or "").strip()
@@ -1677,6 +1735,22 @@ def check_auth():
     if "authenticated_user" not in st.session_state: st.session_state["authenticated_user"] = None
     db, cfp, rhfp = load_mem(deepcopy_result=False), get_client_fp(), get_raw_header_fp()
     adm_c = ADMIN_EMAIL.strip().lower()
+
+    # ワンタップ専用URL（ot_u / ot_e / ot_s）による自動検証
+    ot_u = str(st.query_params.get("ot_u") or "").strip()
+    ot_e = str(st.query_params.get("ot_e") or "").strip()
+    ot_s = str(st.query_params.get("ot_s") or "").strip()
+    if not st.session_state["authenticated_user"] and ot_u and ot_e and ot_s:
+        ot_em = verify_onetap_magic_params(ot_u, ot_e, ot_s, rhfp)
+        if ot_em:
+            urec_ot = db.get(ot_em, {})
+            is_b_ot, _ = check_and_log_ban_spoof(ot_em, urec_ot.get("name", ""), cfp, rhfp, urec_ot.get("pin_hash", ""), "ワンタップURL")
+            if not is_b_ot and urec_ot.get("status") not in ("banned", "suspended"):
+                if (urec_ot.get("status") == "approved") or (adm_c and ot_em == adm_c):
+                    kt_ot = gen_tok(ot_em, "session_keep")
+                    st.session_state["authenticated_user"] = ot_em
+                    st.session_state["_pending_persist_auth"] = {"u": ot_em, "t": kt_ot}
+
     if not st.session_state["authenticated_user"] and qu and qt:
         if verify_tok(qu, "session_keep", qt, valid_days=7) and ((db.get(qu) and db[qu].get("status") == "approved") or (adm_c and qu == adm_c)):
             st.session_state["authenticated_user"] = qu
@@ -2122,6 +2196,7 @@ with st.sidebar:
         cu_l, db_l = st.session_state.get("authenticated_user"), load_mem()
         if cu_l in db_l: db_l[cu_l]["last_seen_ts"] = 0; db_set("mem", db_l)
         cur_dtok_keep = _read_dtok_from_request()
+        ot_keep = {k: str(st.query_params.get(k) or "").strip() for k in ("ot_u", "ot_e", "ot_s")}
         st.session_state["authenticated_user"] = None
         st.session_state["_pending_clear_auth"] = True
         st.session_state["_pending_persist_auth"] = None
@@ -2129,6 +2204,9 @@ with st.sidebar:
         for _qk in ("u", "t", "page", "code", "style"): st.query_params.pop(_qk, None)
         if cur_dtok_keep:
             st.query_params["dtok"] = cur_dtok_keep
+        if all(ot_keep.values()):
+            for _ok, _ov in ot_keep.items():
+                st.query_params[_ok] = _ov
         st.rerun()
 
 def _render_factor_ablation_audit_expander():
