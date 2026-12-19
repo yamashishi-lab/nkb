@@ -1270,14 +1270,30 @@ def _read_dtok_from_request() -> str:
         pass
     return ""
 
+def _get_app_base_url() -> str:
+    env_url = _safe_get_env_or_secret("APP_BASE_URL").strip().rstrip("/")
+    if env_url:
+        return env_url
+    try:
+        h = {str(k).lower(): str(v) for k, v in dict(getattr(st.context, "headers", {}) or {}).items()}
+        host = h.get("x-forwarded-host") or h.get("host") or ""
+        proto = h.get("x-forwarded-proto") or "https"
+        if host:
+            return f"{proto}://{host}".rstrip("/")
+    except Exception:
+        pass
+    return ""
+
 def build_onetap_magic_url(em: str, rhfp: str, valid_days: int = 90) -> tuple:
     em_c = str(em or "").strip().lower()
     exp_ts = int(time.time()) + int(valid_days) * 86400
-    payload = f"{em_c}:{rhfp}:{exp_ts}"
+    payload = f"{em_c}:{exp_ts}"
     sig = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()[:24]
     u_b64 = base64.urlsafe_b64encode(em_c.encode("utf-8")).decode("ascii").rstrip("=")
     q = urllib.parse.urlencode({"ot_u": u_b64, "ot_e": str(exp_ts), "ot_s": sig})
-    return f"?{q}", exp_ts
+    base_url = _get_app_base_url()
+    full_url = f"{base_url}/?{q}" if base_url else f"?{q}"
+    return full_url, exp_ts
 
 def verify_onetap_magic_params(ot_u: str, ot_e: str, ot_s: str, rhfp: str) -> str:
     try:
@@ -1289,7 +1305,7 @@ def verify_onetap_magic_params(ot_u: str, ot_e: str, ot_s: str, rhfp: str) -> st
         u_raw = str(ot_u).strip()
         pad = "=" * ((4 - len(u_raw) % 4) % 4)
         em_c = base64.urlsafe_b64decode((u_raw + pad).encode("ascii")).decode("utf-8").strip().lower()
-        payload = f"{em_c}:{rhfp}:{exp_ts}"
+        payload = f"{em_c}:{exp_ts}"
         expected = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()[:24]
         if hmac.compare_digest(str(ot_s).strip(), expected):
             return em_c
@@ -1379,7 +1395,7 @@ def render_biometric_bridge(mode="login", user_email="", bio_token=""):
         exp_str = datetime.fromtimestamp(exp_ts, tz=JST).strftime("%Y-%m-%d")
         if st.button("🔑 この端末のワンタップ専用URLを発行", key=f"bio_{user_email}", use_container_width=True):
             register_biometric_device_db(user_email, bio_token)
-            qp_dict = urllib.parse.parse_qs(rel_url.lstrip("?"))
+            qp_dict = urllib.parse.parse_qs(urllib.parse.urlparse(rel_url).query)
             st.query_params["ot_u"] = qp_dict["ot_u"][0]
             st.query_params["ot_e"] = qp_dict["ot_e"][0]
             st.query_params["ot_s"] = qp_dict["ot_s"][0]
@@ -1389,7 +1405,7 @@ def render_biometric_bridge(mode="login", user_email="", bio_token=""):
         if issued_url:
             st.caption(f"有効期限: {st.session_state.get('_onetap_issued_exp', '')}（同一ブラウザ環境限定）")
             st.code(issued_url, language="text")
-            st.caption("アドレスバーに反映されたURLをブックマーク／ホーム画面に追加してください。")
+            st.caption("上のフルURLをコピーしてブックマーク／ホーム画面に追加してください。")
         return
 
     if st.button("🔑 登録済み端末：環境ハッシュ / ワンタップで即ログイン", use_container_width=True, type="primary"):
