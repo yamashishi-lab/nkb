@@ -2426,7 +2426,7 @@ def _render_echarts(
             return;
           }}
           if(el){{
-            el.innerHTML='<div style="display:flex;align-items:center;justify-content:center;height:100%;padding:16px;text-align:center;color:#fca5a5;font-family:\'JetBrains Mono\',monospace;font-size:11.5px;background:#0b1120;border:1px solid rgba(239,68,68,0.35);border-radius:8px;box-sizing:border-box;">EChartsライブラリの読み込みに失敗しました（ネットワークまたはCDNを確認してください）</div>';
+            el.innerHTML='<div style="display:flex;align-items:center;justify-content:center;height:100%;padding:16px;text-align:center;color:#fca5a5;font-family:JetBrains Mono,monospace;font-size:11.5px;background:#0b1120;border:1px solid rgba(239,68,68,0.35);border-radius:8px;box-sizing:border-box;">EChartsライブラリの読み込みに失敗しました（ネットワークまたはCDNを確認してください）</div>';
           }}
           return;
         }}
