@@ -1305,7 +1305,7 @@ def register_biometric_device_db(user_email: str, bio_token: str = "") -> bool:
         st.session_state["_pending_persist_dtok"] = dtok
         st.session_state["_pending_persist_auth"] = {"u": em_c, "t": tok}
         try:
-            st.query_params.pop("dtok", None)
+            st.query_params["dtok"] = dtok
         except Exception:
             pass
     return bool(ok_mem and ok_sec)
@@ -1339,11 +1339,6 @@ def render_biometric_bridge(mode="login", user_email="", bio_token=""):
     dtok_req = _read_dtok_from_request()
     if dtok_req:
         st.session_state["client_dtok"] = dtok_req
-        if "dtok" in st.query_params:
-            try:
-                st.query_params.pop("dtok", None)
-            except Exception:
-                pass
     _inject_dtok_bridge_js(mode=mode)
     db, sec, rhfp, cfp = load_mem(deepcopy_result=False), load_sec(deepcopy_result=False), get_raw_header_fp(), get_client_fp()
     bio_map = sec.get("device_bio_map", {})
@@ -1365,15 +1360,20 @@ def render_biometric_bridge(mode="login", user_email="", bio_token=""):
         if mp and mp.get("email"):
             tem = mp["email"].strip().lower(); urec = db.get(tem, {})
             dtok_matched = bool(dtok_hash and mp.get("dtok_hash") and hmac.compare_digest(str(mp.get("dtok_hash", "")), dtok_hash))
+            stored_rhfp = str(mp.get("raw_hfp") or "").strip()
+            rhfp_matched = (not stored_rhfp or stored_rhfp == "-" or hmac.compare_digest(stored_rhfp, str(rhfp)))
             exp_ts = mp.get("expires_ts")
             if exp_ts is not None:
                 tok_valid = int(exp_ts) > now_ts
             else:
                 tok_valid = bool(mp.get("token")) and verify_tok(tem, "session_keep", str(mp.get("token")), valid_days=7)
             is_b, _ = check_and_log_ban_spoof(tem, urec.get("name", ""), cfp, rhfp, urec.get("pin_hash", ""), "ワンタップログイン")
-            if is_b or urec.get("status") == "banned": st.error("💀 このアカウントまたは端末は永久BAN（アクセス禁止）されています。")
-            elif urec.get("status") == "suspended": st.error("🚫 アカウント一時停止中です。")
-            elif not dtok_matched or not tok_valid: st.warning("⚠️ 端末トークンの有効期限切れ、または端末トークンが一致しません。下のフォームから専用コードで再認証してください。")
+            if is_b or urec.get("status") == "banned":
+                st.error("💀 このアカウントまたは端末は永久BAN（アクセス禁止）されています。")
+            elif urec.get("status") == "suspended":
+                st.error("🚫 アカウント一時停止中です。")
+            elif not dtok_matched or not rhfp_matched or not tok_valid:
+                st.warning("⚠️ 端末トークンの有効期限切れ、または端末環境が一致しません。下のフォームから専用コードで再認証してください。")
             elif (urec and urec.get("status") == "approved" and urec.get("bio_enabled")) or (ADMIN_EMAIL and tem == ADMIN_EMAIL.strip().lower()):
                 kt = gen_tok(tem, "session_keep")
                 register_biometric_device_db(tem, kt)
@@ -1384,11 +1384,14 @@ def render_biometric_bridge(mode="login", user_email="", bio_token=""):
                 except Exception:
                     pass
                 st.rerun()
-            else: st.warning("⚠️ この端末は未登録です。初回は下のフォームから専用コードでログインしてください。")
+            else:
+                st.warning("⚠️ この端末は未登録です。初回は下のフォームから専用コードでログインしてください。")
         else:
             is_b, _ = check_and_log_ban_spoof("", "未認証端末", cfp, rhfp, "", "ワンタップ試行")
-            if is_b: st.error("💀 この端末は永久BAN（アクセス禁止）されています。")
-            else: st.warning("⚠️ この端末は未登録です。初回は下のフォームから専用コードでログインしてください。")
+            if is_b:
+                st.error("💀 この端末は永久BAN（アクセス禁止）されています。")
+            else:
+                st.warning("⚠️ この端末は未登録です。初回は下のフォームから専用コードでログインしてください。")
 
 def inject_css():
     font_links = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Plus+Jakarta+Sans:wght@400;600;800&family=JetBrains+Mono:wght@500;700;800&display=swap" media="print" onload="this.media=\'all\'">'
@@ -2118,11 +2121,14 @@ with st.sidebar:
     if st.button("🚪 ログアウト", use_container_width=True):
         cu_l, db_l = st.session_state.get("authenticated_user"), load_mem()
         if cu_l in db_l: db_l[cu_l]["last_seen_ts"] = 0; db_set("mem", db_l)
+        cur_dtok_keep = _read_dtok_from_request()
         st.session_state["authenticated_user"] = None
         st.session_state["_pending_clear_auth"] = True
         st.session_state["_pending_persist_auth"] = None
         st.session_state["_last_persisted_auth_tok"] = ""
         for _qk in ("u", "t", "page", "code", "style"): st.query_params.pop(_qk, None)
+        if cur_dtok_keep:
+            st.query_params["dtok"] = cur_dtok_keep
         st.rerun()
 
 def _render_factor_ablation_audit_expander():
