@@ -673,7 +673,7 @@ def parse_moomoo_news_pub(pub_raw, out_format: str = "jst"):
 
 def _query_moomoo_news_once(kw_str: str, max_items: int, diag_key: str = "news", as_dd_items: bool = False) -> tuple:
     q_str = f"keyword={urllib.parse.quote(str(kw_str))}&limit={int(max_items)}"
-    data = moomoo_rest_get("/api/v1.0/news/search", query_str=q_str, timeout=3.8, diag_key=diag_key)
+    data = moomoo_rest_get("/api/v1.0/news/search", query_str=q_str, timeout=7.0, diag_key=diag_key)
     if not isinstance(data, dict) or data.get("_mm_error"):
         return [], True
     d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
