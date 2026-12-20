@@ -1,0 +1,65 @@
+# -------------------------------------------------------------------------
+# File 2: .github/workflows/premarket_lock.yml
+# -------------------------------------------------------------------------
+name: Premarket Auto Lock (JP / US)
+
+on:
+  schedule:
+    # JP 市場寄り前 (08:00 JST = 23:00 UTC 前日 / 月-金相当: 日-木 UTC)
+    - cron: '0 23 * * 0-4'
+    # US 市場寄り前 (DST 夏時間 08:30 EDT = 12:30 UTC / 冬時間 08:30 EST = 13:30 UTC)
+    - cron: '30 12 * * 1-5'
+    - cron: '30 13 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      target_market:
+        description: 'Target market to lock (JP or US)'
+        required: true
+        default: 'JP'
+        type: choice
+        options:
+          - JP
+          - US
+
+jobs:
+  premarket-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install streamlit yfinance pandas numpy requests cryptography
+
+      - name: Determine target market
+        id: mkt
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "target=${{ github.event.inputs.target_market }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "0 23 * * 0-4" ]; then
+            echo "target=JP" >> "$GITHUB_OUTPUT"
+          else
+            echo "target=US" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run premarket_lock.py
+        env:
+          TARGET_MARKET: ${{ steps.mkt.outputs.target }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          MOOMOO_APP_KEY: ${{ secrets.MOOMOO_APP_KEY }}
+          MOOMOO_PRIVATE_KEY: ${{ secrets.MOOMOO_PRIVATE_KEY }}
+          MOOMOO_BASE_URL: ${{ secrets.MOOMOO_BASE_URL }}
+          MOOMOO_JP_REALTIME: ${{ secrets.MOOMOO_JP_REALTIME }}
+        run: |
+          python scripts/premarket_lock.py
+# === scripts/premarket_lock.py + .github/workflows/premarket_lock.yml PART 1/1 END ===
