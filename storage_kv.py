@@ -2,7 +2,9 @@
 import copy
 import hashlib
 import hmac
+import http.cookiejar
 import json
+import math
 import os
 import secrets
 import sqlite3
@@ -40,12 +42,20 @@ def _now_jst() -> datetime:
 
 DB_SQLITE_PATH = "yamashishi_core.db"
 
+LOCAL_ONLY_KEYS = {
+    "last_bg_pool_cache",
+    "last_bg_news_cache",
+    "last_bg_macro_cache",
+    "system_error_logs",
+}
+
 _DB_LOCK = threading.RLock()
 _INDEX_LOCK = threading.RLock()
 _MEM_CACHE = {}
 _MEM_HASH_CACHE = {}
 _SB_WRITE_SEQ = {}
 _CONN_LOCAL = threading.local()
+_HTTP_LOCAL = threading.local()
 
 _SECRET_CACHE_LOCK = threading.RLock()
 _DECRYPT_CACHE = {}
@@ -60,10 +70,22 @@ _ERROR_LOGGER_FN = None
 _FALLBACK_ERR_LOGS = []
 _MAX_FALLBACK_ERR_LOGS = 300
 
-_HTTP_SESSION_LOCK = threading.RLock()
-_HTTP_SESSION_SINGLETON = None
-
 _SB_WRITER_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="kv_sb_writer")
+_BG_TASK_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="kv_bg_task")
+
+
+def _sanitize_json_obj(obj):
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {str(k): _sanitize_json_obj(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json_obj(v) for v in obj]
+    return obj
+
+
+def _escape_like_prefix(prefix: str) -> str:
+    return str(prefix).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def set_error_logger(fn) -> None:
@@ -119,35 +141,29 @@ def _build_http_session():
     if not _HAS_REQUESTS:
         return None
     sess = requests.Session()
-    adapter = HTTPAdapter(pool_connections=32, pool_maxsize=32, max_retries=0)
+    adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16, max_retries=0)
     sess.mount("https://", adapter)
     sess.mount("http://", adapter)
     sess.headers.update({"Accept-Encoding": "gzip, deflate", "Connection": "keep-alive"})
+    try:
+        sess.cookies.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+    except Exception:
+        pass
     return sess
 
 
 def get_http_session():
-    global _HTTP_SESSION_SINGLETON
     if not _HAS_REQUESTS:
         return None
-    if st is not None and hasattr(st, "cache_resource"):
-        try:
-            return _get_st_cached_http_session()
-        except Exception:
-            pass
-    with _HTTP_SESSION_LOCK:
-        if _HTTP_SESSION_SINGLETON is None:
-            _HTTP_SESSION_SINGLETON = _build_http_session()
-        return _HTTP_SESSION_SINGLETON
+    sess = getattr(_HTTP_LOCAL, "session", None)
+    if sess is None:
+        sess = _build_http_session()
+        _HTTP_LOCAL.session = sess
+    return sess
 
 
-if st is not None and hasattr(st, "cache_resource"):
-    @st.cache_resource
-    def _get_st_cached_http_session():
-        return _build_http_session()
-else:
-    def _get_st_cached_http_session():
-        return _build_http_session()
+def _get_st_cached_http_session():
+    return get_http_session()
 
 
 def http_get_bytes(url: str, headers: dict = None, timeout: float = 4.5, max_bytes: int = 0) -> bytes:
@@ -216,7 +232,7 @@ def http_post_raw(url: str, body_bytes: bytes, headers: dict = None, timeout: fl
 
 
 def http_post_json(url: str, payload: dict, headers: dict = None, timeout: float = 10.0) -> tuple:
-    body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    body_bytes = json.dumps(_sanitize_json_obj(payload), ensure_ascii=False, allow_nan=False).encode("utf-8")
     return http_post_raw(url, body_bytes, headers=headers, timeout=timeout)
 
 
@@ -244,6 +260,10 @@ def get_sec_val(env_k: str, fpath: str, gen_fn):
     if not val:
         if os.path.exists(fpath):
             try:
+                os.chmod(fpath, 0o600)
+            except Exception:
+                pass
+            try:
                 with open(fpath, "r", encoding="utf-8") as f:
                     val = f.read().strip()
             except Exception:
@@ -253,6 +273,10 @@ def get_sec_val(env_k: str, fpath: str, gen_fn):
             try:
                 with open(fpath, "w", encoding="utf-8") as f:
                     f.write(val)
+                try:
+                    os.chmod(fpath, 0o600)
+                except Exception:
+                    pass
             except Exception:
                 pass
     return str(val or "").strip()
@@ -394,7 +418,11 @@ def supabase_rest_get(key: str) -> tuple:
         _record_sb_ok()
         if isinstance(rows, list) and len(rows) > 0:
             raw_val = rows[0].get("val")
-            parsed = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
+            try:
+                parsed = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
+            except Exception as je:
+                _record_sb_error(f"json:{key}", je)
+                return False, None
             return True, parsed
     except Exception as e:
         _record_sb_error(f"get:{key}", e)
@@ -427,15 +455,15 @@ def supabase_rest_batch_get(keys: list):
     return None
 
 
-def supabase_rest_upsert(key: str, val) -> bool:
+def _supabase_rest_upsert_internal(key: str, val) -> tuple:
     sb_url, sb_key = get_supabase_config()
     if not sb_url or not sb_key:
-        return False
+        return False, False
     try:
         u_url = f"{sb_url}/rest/v1/kv_store?on_conflict=key"
         payload = {
             "key": str(key),
-            "val": json.dumps(val, ensure_ascii=False),
+            "val": json.dumps(_sanitize_json_obj(val), ensure_ascii=False, allow_nan=False),
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
         status_c, _ = http_post_json(
@@ -452,12 +480,20 @@ def supabase_rest_upsert(key: str, val) -> bool:
         ok_res = 200 <= int(status_c) < 300
         if ok_res:
             _record_sb_ok()
-        else:
-            _record_sb_error(f"upsert:{key}", RuntimeError(f"HTTP status={status_c}"))
-        return ok_res
+            return True, False
+        _record_sb_error(f"upsert:{key}", RuntimeError(f"HTTP status={status_c}"))
+        return False, bool(int(status_c) == 400)
+    except HttpResponseError as he:
+        _record_sb_error(f"upsert:{key}", he)
+        return False, bool(he.code == 400)
     except Exception as e:
         _record_sb_error(f"upsert:{key}", e)
-        return False
+        return False, False
+
+
+def supabase_rest_upsert(key: str, val) -> bool:
+    ok_res, _ = _supabase_rest_upsert_internal(key, val)
+    return bool(ok_res)
 
 
 def supabase_rest_list_prefix(prefix: str) -> list:
@@ -465,7 +501,8 @@ def supabase_rest_list_prefix(prefix: str) -> list:
     if not sb_url or not sb_key or not prefix:
         return []
     try:
-        q_url = f"{sb_url}/rest/v1/kv_store?key=like.{urllib.parse.quote(str(prefix), safe='')}%25&select=key,val"
+        esc_p = _escape_like_prefix(prefix)
+        q_url = f"{sb_url}/rest/v1/kv_store?key=like.{urllib.parse.quote(esc_p, safe='')}%25&select=key,val"
         raw_bytes = http_get_bytes(
             q_url,
             headers={
@@ -479,14 +516,73 @@ def supabase_rest_list_prefix(prefix: str) -> list:
         rows = json.loads(raw_bytes.decode("utf-8"))
         _record_sb_ok()
         if isinstance(rows, list):
-            return rows
+            return [r for r in rows if isinstance(r, dict) and str(r.get("key") or "").startswith(prefix)]
     except Exception as e:
         _record_sb_error(f"list_prefix:{prefix}", e)
     return []
 
 
+def supabase_rest_list_keys_prefix(prefix: str) -> list:
+    sb_url, sb_key = get_supabase_config()
+    if not sb_url or not sb_key or not prefix:
+        return []
+    try:
+        esc_p = _escape_like_prefix(prefix)
+        q_url = f"{sb_url}/rest/v1/kv_store?key=like.{urllib.parse.quote(esc_p, safe='')}%25&select=key"
+        raw_bytes = http_get_bytes(
+            q_url,
+            headers={
+                "apikey": sb_key,
+                "Authorization": f"Bearer {sb_key}",
+                "Accept": "application/json",
+                "User-Agent": "YamashishiLab/3.0",
+            },
+            timeout=5.0,
+        )
+        rows = json.loads(raw_bytes.decode("utf-8"))
+        _record_sb_ok()
+        if isinstance(rows, list):
+            return [
+                str(r.get("key"))
+                for r in rows
+                if isinstance(r, dict) and r.get("key") is not None and str(r.get("key")).startswith(prefix)
+            ]
+    except Exception as e:
+        _record_sb_error(f"list_keys_prefix:{prefix}", e)
+    return []
+
+
+def supabase_rest_count_prefix(prefix: str) -> int:
+    sb_url, sb_key = get_supabase_config()
+    if not sb_url or not sb_key or not prefix:
+        return -1
+    try:
+        esc_p = _escape_like_prefix(prefix)
+        q_url = f"{sb_url}/rest/v1/kv_store?key=like.{urllib.parse.quote(esc_p, safe='')}%25&select=key"
+        raw_bytes = http_get_bytes(
+            q_url,
+            headers={
+                "apikey": sb_key,
+                "Authorization": f"Bearer {sb_key}",
+                "Accept": "application/json",
+                "User-Agent": "YamashishiLab/3.0",
+            },
+            timeout=5.0,
+        )
+        rows = json.loads(raw_bytes.decode("utf-8"))
+        _record_sb_ok()
+        if isinstance(rows, list):
+            return sum(
+                1 for r in rows
+                if isinstance(r, dict) and r.get("key") is not None and str(r.get("key")).startswith(prefix)
+            )
+    except Exception as e:
+        _record_sb_error(f"count_prefix:{prefix}", e)
+    return -1
+
+
 def submit_async_task(fn, *args, **kwargs):
-    """共有ThreadPoolExecutor(max_workers=2)へ非同期タスクを投入し、スレッド乱立を防ぐ。"""
+    """共有ThreadPoolExecutor(max_workers=3)へ非同期タスクを投入し、スレッド乱立を防ぐ。"""
     def _runner():
         try:
             return fn(*args, **kwargs)
@@ -494,7 +590,7 @@ def submit_async_task(fn, *args, **kwargs):
             record_err(f"async:{getattr(fn, '__name__', 'task')}", e)
             return None
     try:
-        return _SB_WRITER_POOL.submit(_runner)
+        return _BG_TASK_POOL.submit(_runner)
     except Exception as e:
         record_err("storage_kv:submit_async_task", e)
         return None
@@ -504,7 +600,14 @@ def _supabase_async_upsert_worker(key: str, val, seq: int) -> None:
     with _DB_LOCK:
         if _SB_WRITE_SEQ.get(key) != seq:
             return
-    supabase_rest_upsert(key, val)
+    ok_res, is_perm_err = _supabase_rest_upsert_internal(key, val)
+    if ok_res or is_perm_err:
+        return
+    time.sleep(0.8)
+    with _DB_LOCK:
+        if _SB_WRITE_SEQ.get(key) != seq:
+            return
+    _supabase_rest_upsert_internal(key, val)
 
 
 def schedule_supabase_upsert(key: str, val) -> None:
@@ -513,7 +616,11 @@ def schedule_supabase_upsert(key: str, val) -> None:
     with _DB_LOCK:
         seq = _SB_WRITE_SEQ.get(key, 0) + 1
         _SB_WRITE_SEQ[key] = seq
-    submit_async_task(_supabase_async_upsert_worker, key, copy.deepcopy(val), seq)
+    val_copy = copy.deepcopy(val)
+    try:
+        _SB_WRITER_POOL.submit(_supabase_async_upsert_worker, key, val_copy, seq)
+    except Exception as e:
+        record_err("storage_kv:schedule_supabase_upsert", e)
 
 
 @contextmanager
@@ -527,7 +634,10 @@ def get_db_cursor():
             "PRAGMA busy_timeout=10000;",
             "PRAGMA temp_store=MEMORY;",
         ):
-            conn.execute(q)
+            try:
+                conn.execute(q)
+            except sqlite3.OperationalError:
+                pass
         _CONN_LOCAL.conn = conn
     cur = conn.cursor()
     try:
@@ -568,7 +678,7 @@ def db_get(key: str, default_val, deepcopy_result: bool = False):
         if key in _MEM_CACHE:
             val_cached = _MEM_CACHE[key]
             return copy.deepcopy(val_cached) if deepcopy_result else val_cached
-    sb_ok, sb_val = supabase_rest_get(key)
+    sb_ok, sb_val = (False, None) if str(key) in LOCAL_ONLY_KEYS else supabase_rest_get(key)
     with _DB_LOCK:
         if key in _MEM_CACHE:
             val_cached = _MEM_CACHE[key]
@@ -576,7 +686,7 @@ def db_get(key: str, default_val, deepcopy_result: bool = False):
         if sb_ok:
             _MEM_CACHE[key] = copy.deepcopy(sb_val)
             try:
-                serialized_sb = json.dumps(sb_val, ensure_ascii=False)
+                serialized_sb = json.dumps(_sanitize_json_obj(sb_val), ensure_ascii=False, allow_nan=False)
                 _MEM_HASH_CACHE[key] = hashlib.md5(serialized_sb.encode("utf-8")).hexdigest()
                 with get_db_cursor() as cur:
                     cur.execute(
@@ -595,7 +705,7 @@ def db_get(key: str, default_val, deepcopy_result: bool = False):
                     val = json.loads(row[0])
                     _MEM_CACHE[key] = copy.deepcopy(val)
                     _MEM_HASH_CACHE[key] = hashlib.md5(str(row[0]).encode("utf-8")).hexdigest()
-                    if get_supabase_config()[0]:
+                    if get_supabase_config()[0] and str(key) not in LOCAL_ONLY_KEYS:
                         schedule_supabase_upsert(key, val)
                     return copy.deepcopy(_MEM_CACHE[key]) if deepcopy_result else _MEM_CACHE[key]
         except Exception as e:
@@ -604,8 +714,23 @@ def db_get(key: str, default_val, deepcopy_result: bool = False):
         return copy.deepcopy(default_val)
 
 
-def db_get_fresh(key: str, default_val):
-    """_MEM_CACHE をバイパスし、SQLite（なければ Supabase）から最新値を直接取得する。"""
+def db_get_fresh(key: str, default_val, prefer_supabase: bool = False):
+    """_MEM_CACHE をバイパスし、SQLite（または prefer_supabase=True 時は Supabase）から最新値を直接取得する。"""
+    if prefer_supabase and str(key) not in LOCAL_ONLY_KEYS:
+        sb_ok, sb_val = supabase_rest_get(key)
+        if sb_ok and sb_val is not None:
+            return copy.deepcopy(sb_val)
+        with _DB_LOCK:
+            try:
+                with get_db_cursor() as cur:
+                    cur.execute("SELECT val FROM kv_store WHERE key = ?", (key,))
+                    row = cur.fetchone()
+                    if row:
+                        return json.loads(row[0])
+            except Exception as e:
+                record_err(f"db_get_fresh:{key}", e)
+        return copy.deepcopy(default_val)
+
     with _DB_LOCK:
         try:
             with get_db_cursor() as cur:
@@ -615,21 +740,22 @@ def db_get_fresh(key: str, default_val):
                     return json.loads(row[0])
         except Exception as e:
             record_err(f"db_get_fresh:{key}", e)
-    sb_ok, sb_val = supabase_rest_get(key)
-    if sb_ok and sb_val is not None:
-        return copy.deepcopy(sb_val)
+    if str(key) not in LOCAL_ONLY_KEYS:
+        sb_ok, sb_val = supabase_rest_get(key)
+        if sb_ok and sb_val is not None:
+            return copy.deepcopy(sb_val)
     return copy.deepcopy(default_val)
 
 
-def db_set(key: str, val, sync_supabase: bool = False) -> bool:
+def db_set(key: str, val, sync_supabase: bool = False, persist_supabase: bool = True) -> bool:
+    effective_persist_sb = bool(persist_supabase) and (str(key) not in LOCAL_ONLY_KEYS)
     with _DB_LOCK:
         try:
-            serialized = json.dumps(val, ensure_ascii=False)
+            serialized = json.dumps(_sanitize_json_obj(val), ensure_ascii=False, allow_nan=False)
             new_hash = hashlib.md5(serialized.encode("utf-8")).hexdigest()
         except Exception:
             serialized = None
             new_hash = ""
-        # ハッシュ一致時は既存キャッシュ参照を書き換えずそのまま返す（呼び出し元の後変更による汚染を防止）
         if (not sync_supabase) and new_hash and _MEM_HASH_CACHE.get(key) == new_hash:
             return True
         val_copy = copy.deepcopy(val)
@@ -638,7 +764,11 @@ def db_set(key: str, val, sync_supabase: bool = False) -> bool:
             _MEM_HASH_CACHE[key] = new_hash
         sqlite_ok = True
         try:
-            payload_str = serialized if serialized is not None else json.dumps(val_copy, ensure_ascii=False)
+            payload_str = (
+                serialized
+                if serialized is not None
+                else json.dumps(_sanitize_json_obj(val_copy), ensure_ascii=False, allow_nan=False)
+            )
             with get_db_cursor() as cur:
                 cur.execute(
                     "INSERT INTO kv_store (key, val, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) "
@@ -648,6 +778,8 @@ def db_set(key: str, val, sync_supabase: bool = False) -> bool:
         except Exception as e:
             sqlite_ok = False
             record_err(f"db_set:{key}", e)
+        if not effective_persist_sb:
+            return sqlite_ok
         has_sb = bool(get_supabase_config()[0])
         if has_sb:
             if sync_supabase:
@@ -660,10 +792,11 @@ def db_set(key: str, val, sync_supabase: bool = False) -> bool:
 def db_list_keys_prefix(prefix: str) -> list:
     if not prefix:
         return []
+    esc_p = _escape_like_prefix(prefix)
     with _DB_LOCK:
         try:
             with get_db_cursor() as cur:
-                cur.execute("SELECT key FROM kv_store WHERE key LIKE ?", (f"{prefix}%",))
+                cur.execute("SELECT key FROM kv_store WHERE key LIKE ? ESCAPE '\\'", (f"{esc_p}%",))
                 return [str(r[0]) for r in cur.fetchall() if r and r[0] is not None]
         except Exception as e:
             record_err(f"db_list_keys_prefix:{prefix}", e)
@@ -673,10 +806,11 @@ def db_list_keys_prefix(prefix: str) -> list:
 def count_kv_keys_prefix(prefix: str) -> int:
     if not prefix:
         return 0
+    esc_p = _escape_like_prefix(prefix)
     with _DB_LOCK:
         try:
             with get_db_cursor() as cur:
-                cur.execute("SELECT COUNT(*) FROM kv_store WHERE key LIKE ?", (f"{prefix}%",))
+                cur.execute("SELECT COUNT(*) FROM kv_store WHERE key LIKE ? ESCAPE '\\'", (f"{esc_p}%",))
                 row = cur.fetchone()
                 return int(row[0]) if row else 0
         except Exception as e:
@@ -685,18 +819,40 @@ def count_kv_keys_prefix(prefix: str) -> int:
 
 
 def upsert_intel_index(fc_u: str) -> None:
-    """_INDEX_LOCK と _DB_LOCK 下で dd_intel_index をアトミック更新し Lost Update を防止する。"""
+    """_INDEX_LOCK 下で dd_intel_index をアトミック更新し、ネットワークI/O中に _DB_LOCK を保持しない。"""
     fc_clean = str(fc_u or "").strip().upper()
     if not fc_clean:
         return
     with _INDEX_LOCK:
-        with _DB_LOCK:
-            cur_list = db_get_fresh("dd_intel_index", [])
-            if not isinstance(cur_list, list):
-                cur_list = []
-            if fc_clean not in cur_list:
-                cur_list.append(fc_clean)
-                db_set("dd_intel_index", cur_list)
+        cur_list = db_get_fresh("dd_intel_index", [])
+        if not isinstance(cur_list, list):
+            cur_list = []
+        if fc_clean not in cur_list:
+            cur_list.append(fc_clean)
+            db_set("dd_intel_index", cur_list)
+
+
+def upsert_verify_index_atomic(
+    new_rec: dict,
+    key: str = "dd_ledger_verify_index",
+    max_items: int = 120,
+) -> list:
+    if not isinstance(new_rec, dict):
+        return []
+    rec_id = str(new_rec.get("id") or f"{str(new_rec.get('code') or '').strip().upper()}:{str(new_rec.get('date') or '')[:10]}")
+    with _INDEX_LOCK:
+        idx_list = db_get_fresh(key, [], prefer_supabase=True)
+        if not isinstance(idx_list, list):
+            idx_list = []
+        filtered = [
+            r for r in idx_list
+            if isinstance(r, dict) and str(r.get("id") or f"{r.get('code', '')}:{r.get('date', '')}") != rec_id
+        ]
+        filtered.append(new_rec)
+        filtered.sort(key=lambda x: str(x.get("date") or ""))
+        trimmed = filtered[-int(max_items):]
+        db_set(key, trimmed)
+        return trimmed
 
 
 def get_mem_cache_dict() -> dict:
@@ -706,6 +862,7 @@ def get_mem_cache_dict() -> dict:
 def pop_mem_cache(key: str) -> None:
     with _DB_LOCK:
         _MEM_CACHE.pop(key, None)
+        _MEM_HASH_CACHE.pop(key, None)
 
 
 # === storage_kv.py PART 1/1 END ===
