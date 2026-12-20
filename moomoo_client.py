@@ -4,6 +4,7 @@ import email.utils
 import hashlib
 import json
 import math
+import os
 import re
 import secrets
 import threading
@@ -45,8 +46,22 @@ def now_market(is_jp: bool) -> datetime:
     return datetime.now(timezone(timedelta(hours=-5)))
 
 
+def _safe_float(val, default=None):
+    if val is None:
+        return default
+    s = str(val).strip()
+    if not s:
+        return default
+    try:
+        fv = float(s)
+        return fv if math.isfinite(fv) else default
+    except Exception:
+        return default
+
+
 _MM_DIAG_LOCK = threading.RLock()
 _MM_DIAG_LOG = {}
+_NAIVE_NEWS_TZ_LOGGED = False
 
 _MM_CB_LOCK = threading.RLock()
 _MM_CB_UNTIL = {}
@@ -84,21 +99,23 @@ def normalize_mm_cb_key(path: str) -> str:
 
 
 def mm_cb_is_open(path: str) -> bool:
-    p_key = normalize_mm_cb_key(path)
-    if not p_key:
-        return False
+    raw_p = str(path or "").strip()
+    norm_p = normalize_mm_cb_key(raw_p)
     now_t = time.time()
     with _MM_CB_LOCK:
-        until_t = float(_MM_CB_UNTIL.get(p_key, 0.0))
-        if until_t > now_t:
-            return True
-        if p_key in _MM_CB_UNTIL:
-            del _MM_CB_UNTIL[p_key]
+        for k_chk in (raw_p, norm_p):
+            if not k_chk:
+                continue
+            until_t = float(_MM_CB_UNTIL.get(k_chk, 0.0))
+            if until_t > now_t:
+                return True
+            if k_chk in _MM_CB_UNTIL:
+                del _MM_CB_UNTIL[k_chk]
     return False
 
 
-def mm_cb_trip(path: str, seconds: float) -> None:
-    p_key = normalize_mm_cb_key(path)
+def mm_cb_trip(path: str, seconds: float, per_symbol: bool = False) -> None:
+    p_key = str(path or "").strip() if per_symbol else normalize_mm_cb_key(path)
     if not p_key:
         return
     with _MM_CB_LOCK:
@@ -110,6 +127,19 @@ def mm_cb_clear() -> None:
         _MM_CB_UNTIL.clear()
 
 
+def mm_cb_clear_paths(paths: list) -> None:
+    if not paths:
+        return
+    with _MM_CB_LOCK:
+        for p in paths:
+            raw_p = str(p or "").strip()
+            norm_p = normalize_mm_cb_key(raw_p)
+            if raw_p:
+                _MM_CB_UNTIL.pop(raw_p, None)
+            if norm_p:
+                _MM_CB_UNTIL.pop(norm_p, None)
+
+
 def get_moomoo_cb_snapshot() -> dict:
     now_t = time.time()
     with _MM_CB_LOCK:
@@ -117,11 +147,23 @@ def get_moomoo_cb_snapshot() -> dict:
 
 
 def record_moomoo_diag(key: str, ok: bool, detail: str) -> None:
+    k_str = str(key)
+    now_s = now_jst().strftime("%H:%M:%S")
+    det_s = str(detail or "")[:180]
     with _MM_DIAG_LOCK:
-        _MM_DIAG_LOG[str(key)] = {
+        prev = _MM_DIAG_LOG.get(k_str) if isinstance(_MM_DIAG_LOG.get(k_str), dict) else {}
+        ok_cnt = int(prev.get("ok_cnt", 0)) + (1 if ok else 0)
+        err_cnt = int(prev.get("err_cnt", 0)) + (0 if ok else 1)
+        last_err_detail = str(prev.get("last_err_detail", "")) if ok else det_s
+        last_err_time = str(prev.get("last_err_time", "")) if ok else now_s
+        _MM_DIAG_LOG[k_str] = {
             "ok": bool(ok),
-            "detail": str(detail or "")[:180],
-            "time": now_jst().strftime("%H:%M:%S"),
+            "detail": det_s,
+            "time": now_s,
+            "ok_cnt": ok_cnt,
+            "err_cnt": err_cnt,
+            "last_err_detail": last_err_detail,
+            "last_err_time": last_err_time,
         }
 
 
@@ -161,8 +203,9 @@ def load_moomoo_cfg(force_fresh: bool = False) -> dict:
     if not priv_key:
         priv_key = storage_kv.safe_get_env_or_secret("MOOMOO_PRIVATE_KEY")
     priv_key = str(priv_key or "").replace("\\n", "\n").strip()
-    jp_rt = bool(raw.get("jp_realtime_enabled", False))
-    if not jp_rt:
+    if "jp_realtime_enabled" in raw:
+        jp_rt = bool(raw.get("jp_realtime_enabled"))
+    else:
         env_jp = storage_kv.safe_get_env_or_secret("MOOMOO_JP_REALTIME").lower()
         jp_rt = env_jp in ("1", "true", "yes", "on")
     base_url = str(raw.get("base_url") or storage_kv.safe_get_env_or_secret("MOOMOO_BASE_URL") or "https://webapi.moomoo.com").strip().rstrip("/")
@@ -194,7 +237,7 @@ def clear_all_moomoo_caches() -> None:
         fetch_moomoo_capital_distribution,
         fetch_moomoo_orderbook,
         fetch_moomoo_ticker_cvd,
-        fetch_moomoo_option_summary,
+        _fetch_moomoo_option_chain_raw,
         fetch_moomoo_market_state,
         fetch_moomoo_screener_movers,
         fetch_moomoo_market_earnings_days_map,
@@ -218,11 +261,11 @@ def save_moomoo_encrypted(
     private_key: str,
     jp_realtime_enabled: bool,
     base_url: str = "https://webapi.moomoo.com",
-) -> None:
+) -> bool:
     clean_ak = str(app_key or "").strip()
     clean_pk = str(private_key or "").replace("\\n", "\n").strip()
     clean_u = str(base_url or "https://webapi.moomoo.com").strip().rstrip("/") or "https://webapi.moomoo.com"
-    storage_kv.db_set(
+    ok = storage_kv.db_set(
         "moomoo_cfg",
         {
             "enc_app_key": storage_kv.encrypt_secret_str(clean_ak) if clean_ak else "",
@@ -231,9 +274,10 @@ def save_moomoo_encrypted(
             "base_url": clean_u,
             "auto_trade_reserved": True,
         },
-        sync_supabase=False,
+        sync_supabase=True,
     )
     clear_all_moomoo_caches()
+    return bool(ok)
 
 
 def to_moomoo_symbol(full_code: str) -> str:
@@ -374,10 +418,12 @@ def moomoo_rest_get(
     try:
         raw_b = storage_kv.http_get_bytes(full_url, headers=hdrs, timeout=timeout)
     except storage_kv.HttpResponseError as he:
-        if he.code in (401, 403, 404):
-            mm_cb_trip(path, 600.0)
+        if he.code in (401, 403):
+            mm_cb_trip(path, 600.0, per_symbol=False)
         elif he.code == 429:
-            mm_cb_trip(path, 60.0)
+            mm_cb_trip(path, 60.0, per_symbol=False)
+        elif he.code == 404:
+            mm_cb_trip(path, 180.0, per_symbol=True)
         record_moomoo_diag(d_key, False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
         raise
     data = json.loads(raw_b.decode("utf-8", errors="ignore"))
@@ -417,10 +463,12 @@ def moomoo_rest_post(
     try:
         _, raw_b = storage_kv.http_post_raw(full_url, body_bytes, headers=hdrs, timeout=timeout)
     except storage_kv.HttpResponseError as he:
-        if he.code in (401, 403, 404):
-            mm_cb_trip(path, 600.0)
+        if he.code in (401, 403):
+            mm_cb_trip(path, 600.0, per_symbol=False)
         elif he.code == 429:
-            mm_cb_trip(path, 60.0)
+            mm_cb_trip(path, 60.0, per_symbol=False)
+        elif he.code == 404:
+            mm_cb_trip(path, 180.0, per_symbol=True)
         record_moomoo_diag(d_key, False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
         raise
     data = json.loads(raw_b.decode("utf-8", errors="ignore"))
@@ -439,7 +487,7 @@ def test_moomoo_readonly_api(app_key: str, private_key: str, base_url: str = "ht
     pk = str(private_key or "").replace("\\n", "\n").strip()
     if not ak or not pk:
         return False, "AppKey ID と Private Key（PEM全文）の両方を入力してください。"
-    if "BEGIN PRIVATE KEY" not in pk:
+    if "PRIVATE KEY" not in pk:
         return False, "Private Key は -----BEGIN PRIVATE KEY----- から -----END PRIVATE KEY----- まで全文を貼り付けてください。"
     mm_cb_clear()
     today_d = now_market(False).date()
@@ -474,7 +522,7 @@ def parse_moomoo_ts_to_market_tz(ts_raw, is_jp: bool):
     dt_obj = None
     if isinstance(ts_raw, (int, float)):
         num_v = float(ts_raw)
-        if num_v <= 0:
+        if not math.isfinite(num_v) or num_v <= 0:
             return None
         unit_s = "ms" if num_v > 1e12 else "s"
         dt_obj = pd.to_datetime(int(num_v), unit=unit_s, utc=True, errors="coerce")
@@ -484,7 +532,7 @@ def parse_moomoo_ts_to_market_tz(ts_raw, is_jp: bool):
             return None
         if re.fullmatch(r"\d+(\.\d+)?", s_val):
             num_v = float(s_val)
-            if num_v <= 0:
+            if not math.isfinite(num_v) or num_v <= 0:
                 return None
             unit_s = "ms" if num_v > 1e12 else "s"
             dt_obj = pd.to_datetime(int(num_v), unit=unit_s, utc=True, errors="coerce")
@@ -497,7 +545,13 @@ def parse_moomoo_ts_to_market_tz(ts_raw, is_jp: bool):
     return dt_obj.tz_convert(tz_t)
 
 
-def normalize_5m_df_to_naive_market_tz(df_in, is_jp: bool, is_mm_source: bool = False, ref_yf_df=None):
+def normalize_5m_df_to_naive_market_tz(
+    df_in,
+    is_jp: bool,
+    is_mm_source: bool = False,
+    ref_yf_df=None,
+    keep_extended_hours: bool = False,
+):
     if df_in is None or not isinstance(df_in, pd.DataFrame) or df_in.empty:
         return None
     req_cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df_in.columns]
@@ -506,17 +560,50 @@ def normalize_5m_df_to_naive_market_tz(df_in, is_jp: bool, is_mm_source: bool = 
     d_sub = df_in[req_cols].dropna(subset=["Open", "High", "Low", "Close", "Volume"]).copy()
     if d_sub.empty:
         return None
-    idx = d_sub.index if isinstance(d_sub.index, pd.DatetimeIndex) else pd.to_datetime(d_sub.index, errors="coerce")
-    valid_mask = ~pd.isna(idx)
+    tz_t = JST if is_jp else (ZoneInfo("America/New_York") if ZoneInfo is not None else timezone(timedelta(hours=-5)))
+    raw_idx = d_sub.index
+    if isinstance(raw_idx, pd.DatetimeIndex):
+        idx = raw_idx
+        if idx.tz is None:
+            idx_naive = idx
+        else:
+            idx_naive = idx.tz_convert(tz_t).tz_localize(None)
+    else:
+        has_tz_str = False
+        try:
+            sample_vals = [str(x) for x in raw_idx[:10]]
+            has_tz_str = any(bool(re.search(r"(Z|[+-]\d{2}:?\d{2})$", s.strip(), re.IGNORECASE)) for s in sample_vals)
+        except Exception:
+            has_tz_str = False
+        idx = pd.to_datetime(raw_idx, utc=has_tz_str, errors="coerce")
+        valid_mask = ~pd.isna(idx)
+        d_sub = d_sub.loc[valid_mask]
+        idx = idx[valid_mask]
+        if len(d_sub) == 0:
+            return None
+        if getattr(idx, "tz", None) is None:
+            idx_naive = idx
+        else:
+            idx_naive = idx.tz_convert(tz_t).tz_localize(None)
+
+    valid_mask = ~pd.isna(idx_naive)
     d_sub = d_sub.loc[valid_mask]
-    idx = idx[valid_mask]
+    idx_naive = idx_naive[valid_mask]
     if len(d_sub) == 0:
         return None
-    tz_t = JST if is_jp else (ZoneInfo("America/New_York") if ZoneInfo is not None else timezone(timedelta(hours=-5)))
-    if idx.tz is None:
-        idx_naive = idx
-    else:
-        idx_naive = idx.tz_convert(tz_t).tz_localize(None)
+
+    was_naive = not (isinstance(raw_idx, pd.DatetimeIndex) and raw_idx.tz is not None)
+    if (not is_mm_source) and was_naive and len(idx_naive) >= 10:
+        hrs = idx_naive.hour
+        if is_jp:
+            if int(((hrs >= 0) & (hrs <= 6)).sum()) == len(idx_naive):
+                idx_naive = idx_naive + pd.Timedelta(hours=9)
+                record_moomoo_diag("tz_auto_fix", True, "JP tz-naive UTCを+9h補正")
+        else:
+            if int(((hrs >= 13) & (hrs <= 21)).sum()) == len(idx_naive) and int(((hrs >= 9) & (hrs <= 12)).sum()) == 0:
+                idx_naive = idx_naive.tz_localize(timezone.utc).tz_convert(tz_t).tz_localize(None)
+                record_moomoo_diag("tz_auto_fix", True, "US tz-naive UTCをNY時刻へ補正")
+
     if is_mm_source:
         idx_floored = idx_naive.floor("5min")
         shift_min = None
@@ -528,28 +615,43 @@ def normalize_5m_df_to_naive_market_tz(df_in, is_jp: bool, is_mm_source: bool = 
                 s_mm_c = s_mm_c[~s_mm_c.index.duplicated(keep="last")]
                 common_idx = s_mm_c.index.intersection(ref_yf_df.index)
                 if len(common_idx) >= 3:
-                    maes[cand_s] = float(np.mean(np.abs(s_mm_c.loc[common_idx].values - ref_yf_df.loc[common_idx, "Close"].values.astype(float))))
+                    yf_vals = np.maximum(ref_yf_df.loc[common_idx, "Close"].values.astype(float), 1e-6)
+                    mm_vals = s_mm_c.loc[common_idx].values.astype(float)
+                    maes[cand_s] = float(np.mean(np.abs(mm_vals / yf_vals - 1.0)))
             if len(maes) == 2:
                 shift_min = -5 if maes[-5] < maes[0] else 0
         if shift_min is None:
             hm_set = set((idx_floored.hour * 60 + idx_floored.minute).tolist())
-            if is_jp:
-                has_end = (690 in hm_set) or (930 in hm_set)
-                has_start = (540 in hm_set) or (750 in hm_set)
-            else:
-                has_end = (960 in hm_set)
-                has_start = (570 in hm_set)
-            if has_end and not has_start:
-                shift_min = -5
-            elif has_start and not has_end:
-                shift_min = 0
+            if len(hm_set) >= 20 and (max(hm_set) - min(hm_set)) >= 180:
+                if is_jp:
+                    has_end = (690 in hm_set) or (930 in hm_set)
+                    has_start = (540 in hm_set) or (750 in hm_set)
+                else:
+                    has_end = (960 in hm_set)
+                    has_start = (570 in hm_set)
+                if has_end and not has_start:
+                    shift_min = -5
+                elif has_start and not has_end:
+                    shift_min = 0
+                else:
+                    shift_min = 0
             else:
                 shift_min = 0
         idx_naive = idx_floored + pd.Timedelta(minutes=shift_min)
     else:
         idx_naive = idx_naive.floor("5min")
+
     d_sub.index = idx_naive
-    return d_sub[~d_sub.index.duplicated(keep="last")].sort_index()
+    d_sub = d_sub[~d_sub.index.duplicated(keep="last")].sort_index()
+    if keep_extended_hours:
+        return d_sub
+    mins = d_sub.index.hour * 60 + d_sub.index.minute
+    if is_jp:
+        rth_mask = ((mins >= 540) & (mins <= 690)) | ((mins >= 750) & (mins <= 930))
+    else:
+        rth_mask = (mins >= 570) & (mins <= 960)
+    d_rth = d_sub.loc[rth_mask]
+    return d_rth if not d_rth.empty else None
 
 
 def merge_5m_with_moomoo(df_yf, df_mm, full_code: str, snap_last_price: float = 0.0, is_market_open: bool = False):
@@ -561,13 +663,34 @@ def merge_5m_with_moomoo(df_yf, df_mm, full_code: str, snap_last_price: float = 
     elif df_mm_norm is None:
         merged = df_yf_norm
     else:
-        merged = pd.concat([df_yf_norm, df_mm_norm])
-        merged = merged[~merged.index.duplicated(keep="last")].sort_index()
+        use_mm = True
+        common_idx = df_yf_norm.index.intersection(df_mm_norm.index)
+        if len(common_idx) >= 3:
+            yf_c = df_yf_norm.loc[common_idx, "Close"].values.astype(float)
+            mm_c = np.maximum(df_mm_norm.loc[common_idx, "Close"].values.astype(float), 1e-6)
+            ratios = yf_c / mm_c
+            med_r = float(np.median(ratios))
+            cv_r = float(np.std(ratios) / max(med_r, 1e-6))
+            if abs(med_r - 1.0) > 0.005:
+                if cv_r < 0.005:
+                    df_mm_norm = df_mm_norm.copy()
+                    for pcol in ("Open", "High", "Low", "Close"):
+                        df_mm_norm[pcol] = df_mm_norm[pcol].astype(float) * med_r
+                    if abs(med_r - 1.0) > 0.05:
+                        df_mm_norm["Volume"] = df_mm_norm["Volume"].astype(float) / max(med_r, 1e-6)
+                else:
+                    use_mm = False
+                    record_moomoo_diag("kline_merge_conflict", False, f"{full_code}: ratio_med={med_r:.4f}, cv={cv_r:.4f}")
+        if use_mm:
+            merged = pd.concat([df_yf_norm, df_mm_norm])
+            merged = merged[~merged.index.duplicated(keep="last")].sort_index()
+        else:
+            merged = df_yf_norm
 
     if merged is not None and not merged.empty and snap_last_price and float(snap_last_price) > 0:
         if is_market_open and merged.index[-1].strftime("%Y-%m-%d") == now_market(is_jp).strftime("%Y-%m-%d"):
-            sp = float(snap_last_price)
-            if math.isfinite(sp):
+            sp = _safe_float(snap_last_price)
+            if sp is not None and sp > 0:
                 merged = merged.copy()
                 merged.iloc[-1, merged.columns.get_loc("Close")] = sp
                 merged.iloc[-1, merged.columns.get_loc("High")] = max(float(merged.iloc[-1]["High"]), sp)
@@ -589,7 +712,10 @@ def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int =
     num_clamped = min(max(int(count), 10), 370)
     end_s = (now_market(is_jp) + timedelta(days=1)).strftime("%Y-%m-%d")
     path = f"/api/v1.0/quote/{sym}/history-kline"
+    autype_env = storage_kv.safe_get_env_or_secret("MOOMOO_KLINE_AUTYPE").strip()
     q_str = f"end={end_s}&ktype={ktype}&num={num_clamped}"
+    if autype_env:
+        q_str = f"{q_str}&autype={urllib.parse.quote(autype_env)}"
     try:
         data = moomoo_rest_get(path, query_str=q_str, timeout=4.5, diag_key=f"kline_{interval}")
         if not isinstance(data, dict) or data.get("_mm_error"):
@@ -599,7 +725,8 @@ def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int =
         if not isinstance(klist, list) or len(klist) < 5:
             record_moomoo_diag(f"kline_{interval}", False, f"データ不足 ({sym}: {len(klist) if isinstance(klist, list) else 0}本)")
             return None
-        vol_prec = int(d_obj.get("volume_precision") or d_obj.get("volumePrecision") or 0)
+        vp_raw = _safe_float(d_obj.get("volume_precision") or d_obj.get("volumePrecision"), 0.0)
+        vol_prec = int(vp_raw) if vp_raw is not None else 0
         vol_div = float(10 ** vol_prec) if vol_prec > 0 else 1.0
         rows, idx_list = [], []
         for item in klist:
@@ -617,13 +744,14 @@ def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int =
             dt_obj = parse_moomoo_ts_to_market_tz(ts_raw, is_jp)
             if dt_obj is None or pd.isna(dt_obj):
                 continue
-            c_v = float(item.get("close") or 0.0)
-            if c_v <= 0:
+            c_v = _safe_float(item.get("close"), 0.0)
+            if c_v is None or c_v <= 0:
                 continue
-            o_v = float(item.get("open") or c_v)
-            h_v = float(item.get("high") or c_v)
-            l_v = float(item.get("low") or c_v)
-            v_v = max(float(item.get("volume") or 0.0) / vol_div, 0.0)
+            o_v = _safe_float(item.get("open"), c_v)
+            h_v = _safe_float(item.get("high"), c_v)
+            l_v = _safe_float(item.get("low"), c_v)
+            v_raw = _safe_float(item.get("volume"), 0.0)
+            v_v = max((v_raw if v_raw is not None else 0.0) / vol_div, 0.0)
             idx_list.append(dt_obj)
             rows.append({"Open": o_v, "High": h_v, "Low": l_v, "Close": c_v, "Volume": v_v})
         if len(rows) < 5:
@@ -643,26 +771,43 @@ def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int =
 
 
 def parse_moomoo_news_pub(pub_raw, out_format: str = "jst"):
+    global _NAIVE_NEWS_TZ_LOGGED
     if pub_raw is None or pub_raw == "":
         return ("", "") if out_format == "rfc2822" else ""
+    naive_tz_name = storage_kv.safe_get_env_or_secret("MOOMOO_NEWS_NAIVE_TZ").strip().upper() or "UTC"
+    if naive_tz_name == "JST":
+        naive_tz = JST
+    elif naive_tz_name == "ET":
+        naive_tz = ZoneInfo("America/New_York") if ZoneInfo is not None else timezone(timedelta(hours=-5))
+    else:
+        naive_tz_name = "UTC"
+        naive_tz = timezone.utc
     try:
         dt_obj = None
         if isinstance(pub_raw, (int, float)):
             nv = float(pub_raw)
-            if nv > 1e9:
+            if math.isfinite(nv) and nv > 1e9:
                 unit_s = "ms" if nv > 1e12 else "s"
                 dt_obj = pd.to_datetime(int(nv), unit=unit_s, utc=True, errors="coerce")
         else:
             s_val = str(pub_raw).strip()
             if re.fullmatch(r"\d+(\.\d+)?", s_val):
                 nv = float(s_val)
-                if nv > 1e9:
+                if math.isfinite(nv) and nv > 1e9:
                     unit_s = "ms" if nv > 1e12 else "s"
                     dt_obj = pd.to_datetime(int(nv), unit=unit_s, utc=True, errors="coerce")
             else:
                 dt_obj = pd.to_datetime(s_val, errors="coerce")
+                if dt_obj is not None and not pd.isna(dt_obj) and getattr(dt_obj, "tzinfo", None) is None:
+                    if not _NAIVE_NEWS_TZ_LOGGED:
+                        _NAIVE_NEWS_TZ_LOGGED = True
+                        record_moomoo_diag("news_naive_tz", True, f"naive解釈={naive_tz_name}, sample={s_val[:28]}")
         if dt_obj is not None and not pd.isna(dt_obj):
-            dp_utc = dt_obj.tz_localize(timezone.utc) if getattr(dt_obj, "tzinfo", None) is None else dt_obj.tz_convert(timezone.utc)
+            dp_utc = (
+                dt_obj.tz_localize(naive_tz).tz_convert(timezone.utc)
+                if getattr(dt_obj, "tzinfo", None) is None
+                else dt_obj.tz_convert(timezone.utc)
+            )
             if out_format == "rfc2822":
                 return email.utils.format_datetime(dp_utc.to_pydatetime()), dp_utc.strftime("%m/%d %H:%M")
             return dp_utc.tz_convert(JST).strftime("%Y-%m-%d %H:%M")
@@ -744,7 +889,7 @@ def fetch_moomoo_search_news(keyword: str, max_items: int = 8, fallback_kw: str 
 
 @_st_cache_data(ttl=3600)
 def fetch_moomoo_market_earnings_days_map(market: str, horizon_days: int = 7) -> dict:
-    """UTCズレ防止のため now_market(mkt == 'JP').date() を基準に決算日残日数を算出する。"""
+    """UTCズレ防止のため now_market(mkt == 'JP').date() を基準に決算日残営業日数を算出する。"""
     cfg = load_moomoo_cfg()
     if not cfg.get("app_key") or not cfg.get("private_key"):
         return {}
@@ -781,7 +926,7 @@ def fetch_moomoo_market_earnings_days_map(market: str, horizon_days: int = 7) ->
             dt_obj = ts.date()
             diff_d = (dt_obj - today_d).days
             if 0 <= diff_d <= h_days:
-                val_days = int(np.busday_count(today_d.isoformat(), dt_obj.isoformat())) if h_days <= 14 else int(diff_d)
+                val_days = int(np.busday_count(today_d.isoformat(), dt_obj.isoformat()))
                 for k_s in (fc_key, ev_sym, ev_sym.replace("US.", "").replace("JP.", "")):
                     if k_s not in out_map or val_days < out_map[k_s]:
                         out_map[k_s] = val_days
@@ -812,14 +957,9 @@ def _parse_single_snapshot_item(s0: dict, fallback_sym: str = "") -> dict:
 
     def _f(k_list):
         for k in k_list:
-            v = s0.get(k)
-            if v is not None and str(v).strip() != "":
-                try:
-                    fv = float(v)
-                    if math.isfinite(fv):
-                        return fv
-                except Exception:
-                    pass
+            fv = _safe_float(s0.get(k))
+            if fv is not None:
+                return fv
         return None
 
     out = {
@@ -926,11 +1066,9 @@ def fetch_moomoo_capital_distribution(full_code: str) -> dict:
 
         def _fv(keys):
             for k in keys:
-                if d_obj.get(k) is not None and str(d_obj.get(k)).strip() != "":
-                    try:
-                        return float(d_obj[k])
-                    except Exception:
-                        pass
+                fv = _safe_float(d_obj.get(k))
+                if fv is not None:
+                    return fv
             return 0.0
 
         sup_in = _fv(["capital_in_super", "capitalInSuper", "super_in", "superIn"])
@@ -975,7 +1113,8 @@ def fetch_moomoo_orderbook(full_code: str) -> dict:
     sym = to_moomoo_symbol(full_code)
     try:
         data = moomoo_rest_post("/api/v1.0/quote/order-book", {"code": sym, "num": 10}, timeout=3.5, diag_key="orderbook")
-    except Exception:
+    except Exception as e:
+        record_moomoo_diag("orderbook", False, f"{type(e).__name__}: {str(e)[:120]}")
         return {}
     if not isinstance(data, dict) or data.get("_mm_error"):
         return {}
@@ -992,18 +1131,20 @@ def fetch_moomoo_orderbook(full_code: str) -> dict:
         for it in raw_list[:20]:
             if not isinstance(it, dict):
                 continue
-            ap = it.get("ask_price", it.get("askPrice"))
-            bp = it.get("bid_price", it.get("bidPrice"))
+            ap = _safe_float(it.get("ask_price", it.get("askPrice")))
+            bp = _safe_float(it.get("bid_price", it.get("bidPrice")))
             if ap is not None or bp is not None:
-                if ap is not None and float(ap or 0.0) > 0:
-                    asks.append({"price": float(ap), "volume": max(float(it.get("ask_volume") or it.get("askVolume") or it.get("ask_vol") or 0.0), 0.0), "count": int(it.get("ask_order_count") or it.get("ask_num") or 0)})
-                if bp is not None and float(bp or 0.0) > 0:
-                    bids.append({"price": float(bp), "volume": max(float(it.get("bid_volume") or it.get("bidVolume") or it.get("bid_vol") or 0.0), 0.0), "count": int(it.get("bid_order_count") or it.get("bid_num") or 0)})
+                if ap is not None and ap > 0:
+                    av = _safe_float(it.get("ask_volume") or it.get("askVolume") or it.get("ask_vol"), 0.0)
+                    asks.append({"price": ap, "volume": max(av or 0.0, 0.0), "count": int(_safe_float(it.get("ask_order_count") or it.get("ask_num"), 0.0) or 0)})
+                if bp is not None and bp > 0:
+                    bv = _safe_float(it.get("bid_volume") or it.get("bidVolume") or it.get("bid_vol"), 0.0)
+                    bids.append({"price": bp, "volume": max(bv or 0.0, 0.0), "count": int(_safe_float(it.get("bid_order_count") or it.get("bid_num"), 0.0) or 0)})
                 continue
-            px = float(it.get("price") or 0.0)
-            vol = max(float(it.get("volume") or it.get("vol") or 0.0), 0.0)
-            cnt = int(it.get("order_count") or it.get("orderCount") or it.get("num") or 0)
-            if px <= 0:
+            px = _safe_float(it.get("price"), 0.0)
+            vol = max(_safe_float(it.get("volume") or it.get("vol"), 0.0) or 0.0, 0.0)
+            cnt = int(_safe_float(it.get("order_count") or it.get("orderCount") or it.get("num"), 0.0) or 0)
+            if px is None or px <= 0:
                 continue
             side_s = str(it.get("side") or it.get("direction") or it.get("type") or "").upper().strip()
             if side_s in ("ASK", "SELL", "1", "S"):
@@ -1013,29 +1154,24 @@ def fetch_moomoo_orderbook(full_code: str) -> dict:
             else:
                 unclassified.append({"price": px, "volume": vol, "count": cnt})
         if not asks and not bids and unclassified:
-            px_vals = sorted([x["price"] for x in unclassified])
-            mid_px = (px_vals[0] + px_vals[-1]) * 0.5
-            for uc in unclassified:
-                if uc["price"] >= mid_px:
-                    asks.append(uc)
-                else:
-                    bids.append(uc)
+            record_moomoo_diag("orderbook", False, f"スキーマ不一致(side欠落 {len(unclassified)}件)")
+            return {}
     else:
         for a in (asks_raw if isinstance(asks_raw, list) else [])[:10]:
             if not isinstance(a, dict):
                 continue
-            px = float(a.get("price") or 0.0)
-            vol = max(float(a.get("volume") or a.get("vol") or 0.0), 0.0)
-            cnt = int(a.get("order_count") or a.get("orderCount") or a.get("num") or 0)
-            if px > 0:
+            px = _safe_float(a.get("price"), 0.0)
+            vol = max(_safe_float(a.get("volume") or a.get("vol"), 0.0) or 0.0, 0.0)
+            cnt = int(_safe_float(a.get("order_count") or a.get("orderCount") or a.get("num"), 0.0) or 0)
+            if px is not None and px > 0:
                 asks.append({"price": px, "volume": vol, "count": cnt})
         for b in (bids_raw if isinstance(bids_raw, list) else [])[:10]:
             if not isinstance(b, dict):
                 continue
-            px = float(b.get("price") or 0.0)
-            vol = max(float(b.get("volume") or b.get("vol") or 0.0), 0.0)
-            cnt = int(b.get("order_count") or b.get("orderCount") or b.get("num") or 0)
-            if px > 0:
+            px = _safe_float(b.get("price"), 0.0)
+            vol = max(_safe_float(b.get("volume") or b.get("vol"), 0.0) or 0.0, 0.0)
+            cnt = int(_safe_float(b.get("order_count") or b.get("orderCount") or b.get("num"), 0.0) or 0)
+            if px is not None and px > 0:
                 bids.append({"price": px, "volume": vol, "count": cnt})
 
     if not asks and not bids:
@@ -1087,7 +1223,8 @@ def fetch_moomoo_ticker_cvd(full_code: str) -> dict:
     sym = to_moomoo_symbol(full_code)
     try:
         data = moomoo_rest_get(f"/api/v1.0/quote/{sym}/rt-ticker", query_str="num=300", timeout=3.5, diag_key="ticker_cvd")
-    except Exception:
+    except Exception as e:
+        record_moomoo_diag("ticker_cvd", False, f"{type(e).__name__}: {str(e)[:120]}")
         return {}
     if not isinstance(data, dict) or data.get("_mm_error"):
         return {}
@@ -1104,7 +1241,7 @@ def fetch_moomoo_ticker_cvd(full_code: str) -> dict:
     for it in tlist:
         if not isinstance(it, dict):
             continue
-        vol = max(float(it.get("volume") or it.get("vol") or 0.0), 0.0)
+        vol = max(_safe_float(it.get("volume") or it.get("vol"), 0.0) or 0.0, 0.0)
         if vol <= 0:
             continue
         vols_arr.append(vol)
@@ -1175,44 +1312,87 @@ def flatten_option_chain_obj(raw_oc) -> list:
 
 
 @_st_cache_data(ttl=600)
+def _fetch_moomoo_option_chain_raw(fc_u: str) -> list:
+    sym = to_moomoo_symbol(fc_u)
+    try:
+        data = moomoo_rest_get(f"/api/v1.0/quote/{sym}/option-chain", query_str="", timeout=4.2, diag_key="option_chain")
+    except Exception as e:
+        record_moomoo_diag("option_chain", False, f"{type(e).__name__}: {str(e)[:120]}")
+        return []
+    if not isinstance(data, dict) or data.get("_mm_error"):
+        return []
+    d_obj = data.get("data") if isinstance(data.get("data"), dict) else data
+    raw_oc = d_obj.get("option_chain")
+    if raw_oc is None:
+        raw_oc = d_obj.get("optionChain") or d_obj.get("option_list") or d_obj.get("optionList") or d_obj.get("list") or d_obj.get("items") or []
+    return flatten_option_chain_obj(raw_oc)
+
+
 def fetch_moomoo_option_summary(full_code: str, spot_px: float = 0.0) -> dict:
     fc_u = str(full_code or "").strip().upper()
     if fc_u.endswith(".T") or not can_use_moomoo_rt(fc_u):
         return {}
     sym = to_moomoo_symbol(fc_u)
-    try:
-        data = moomoo_rest_get(f"/api/v1.0/quote/{sym}/option-chain", query_str="", timeout=4.2, diag_key="option_chain")
-    except Exception:
-        return {}
-    if not isinstance(data, dict) or data.get("_mm_error"):
-        return {}
-    d_obj = data.get("data") if isinstance(data.get("data"), dict) else data
-    raw_oc = d_obj.get("option_chain")
-    if raw_oc is None:
-        raw_oc = d_obj.get("optionChain") or d_obj.get("option_list") or d_obj.get("optionList") or d_obj.get("list") or d_obj.get("items") or []
-    olist = flatten_option_chain_obj(raw_oc)
+    olist = _fetch_moomoo_option_chain_raw(fc_u)
     if not olist:
         return {}
 
-    exp_dates = sorted({str(o.get("strike_time") or o.get("expire_time") or o.get("expiration") or "")[:10] for o in olist if isinstance(o, dict) and (o.get("strike_time") or o.get("expire_time") or o.get("expiration"))})
-    nearest_exp = exp_dates[0] if exp_dates else ""
-    filtered_opts = [o for o in olist if isinstance(o, dict) and (not nearest_exp or str(o.get("strike_time") or o.get("expire_time") or o.get("expiration") or "").startswith(nearest_exp))]
+    today_us_s = now_market(False).strftime("%Y-%m-%d")
+    all_exps = {
+        str(o.get("strike_time") or o.get("expire_time") or o.get("expiration") or "")[:10]
+        for o in olist
+        if isinstance(o, dict) and (o.get("strike_time") or o.get("expire_time") or o.get("expiration"))
+    }
+    exp_dates = sorted({d for d in all_exps if d >= today_us_s})
+    if not exp_dates:
+        return {}
+    nearest_exp = exp_dates[0]
+    filtered_opts = [
+        o for o in olist
+        if isinstance(o, dict) and str(o.get("strike_time") or o.get("expire_time") or o.get("expiration") or "").startswith(nearest_exp)
+    ]
     if not filtered_opts:
         return {}
+
+    raw_ivs = []
+    parsed_opts = []
+    for o in filtered_opts:
+        t_str = str(o.get("option_type") or o.get("optionType") or o.get("type") or o.get("side") or "").upper()
+        is_put = ("PUT" in t_str or t_str == "P")
+        is_call = ("CALL" in t_str or t_str == "C")
+        if not (is_put or is_call):
+            continue
+        v_o = max(_safe_float(o.get("volume") or o.get("vol"), 0.0) or 0.0, 0.0)
+        oi_o = max(_safe_float(o.get("open_interest") or o.get("openInterest") or o.get("oi"), 0.0) or 0.0, 0.0)
+        iv_o = _safe_float(o.get("implied_volatility") or o.get("impliedVolatility") or o.get("iv"), 0.0) or 0.0
+        st_o = _safe_float(o.get("strike_price") or o.get("strikePrice") or o.get("strike"), 0.0) or 0.0
+        if iv_o > 0:
+            raw_ivs.append(iv_o)
+        parsed_opts.append((is_put, v_o, oi_o, iv_o, st_o))
+
+    iv_unit_env = storage_kv.safe_get_env_or_secret("MOOMOO_IV_UNIT").strip().lower() or "auto"
+    if iv_unit_env == "decimal":
+        iv_scale = 100.0
+        iv_unit_assumed = "decimal->pct"
+    elif iv_unit_env == "pct":
+        iv_scale = 1.0
+        iv_unit_assumed = "pct"
+    else:
+        med_iv = float(np.median(raw_ivs)) if raw_ivs else 0.0
+        if 0 < med_iv < 3.0:
+            iv_scale = 100.0
+            iv_unit_assumed = "decimal->pct"
+        else:
+            iv_scale = 1.0
+            iv_unit_assumed = "pct"
 
     put_vol, call_vol, put_oi, call_oi = 0.0, 0.0, 0.0, 0.0
     atm_ivs, all_ivs, strike_ivs = [], [], []
     strikes_map = {}
 
-    for o in filtered_opts:
-        t_str = str(o.get("option_type") or o.get("optionType") or o.get("type") or o.get("side") or "").upper()
-        is_put = ("PUT" in t_str or t_str == "P")
-        v_o = max(float(o.get("volume") or o.get("vol") or 0.0), 0.0)
-        oi_o = max(float(o.get("open_interest") or o.get("openInterest") or o.get("oi") or 0.0), 0.0)
-        iv_o = float(o.get("implied_volatility") or o.get("impliedVolatility") or o.get("iv") or 0.0)
-        st_o = float(o.get("strike_price") or o.get("strikePrice") or o.get("strike") or 0.0)
+    for is_put, v_o, oi_o, iv_o, st_o in parsed_opts:
         if iv_o > 0:
-            iv_pct = iv_o * 100.0 if iv_o <= 3.0 else iv_o
+            iv_pct = iv_o * iv_scale
             all_ivs.append(iv_pct)
             if st_o > 0:
                 strike_ivs.append((abs(st_o - spot_px), iv_pct))
@@ -1270,6 +1450,7 @@ def fetch_moomoo_option_summary(full_code: str, spot_px: float = 0.0) -> dict:
         "pcr_oi": pcr_oi,
         "atm_iv": atm_iv,
         "atm_iv_is_atm": bool(atm_iv_is_atm),
+        "iv_unit_assumed": iv_unit_assumed,
         "max_pain_px": round(max_pain_px, 2),
     }
 
@@ -1279,13 +1460,22 @@ def fetch_moomoo_market_state() -> dict:
     cfg = load_moomoo_cfg()
     if not cfg.get("app_key") or not cfg.get("private_key"):
         return {}
+    jp_ok = bool(cfg.get("jp_realtime_enabled", False))
+    code_list = ["US.NVDA", "JP.7203"] if jp_ok else ["US.NVDA"]
     try:
         data = moomoo_rest_post(
             "/api/v1.0/quote/market-state",
-            {"code_list": ["US.NVDA", "JP.7203"]},
+            {"code_list": code_list},
             timeout=3.5,
             diag_key="market_state",
         )
+        if (not isinstance(data, dict) or data.get("_mm_error")) and jp_ok:
+            data = moomoo_rest_post(
+                "/api/v1.0/quote/market-state",
+                {"code_list": ["US.NVDA"]},
+                timeout=3.5,
+                diag_key="market_state",
+            )
         if not isinstance(data, dict) or data.get("_mm_error"):
             return {}
         d_obj = data.get("data") if isinstance(data.get("data"), dict) else data
@@ -1328,6 +1518,12 @@ def fetch_moomoo_screener_movers(seed_items_for_fallback: tuple = (), excluded_c
     us_screener_failed = False
     for mkt in markets:
         try:
+            m_now = now_market(mkt == "JP")
+            m_mins = m_now.hour * 60 + m_now.minute
+            if mkt == "JP":
+                vol_min = 20000 if (540 <= m_mins <= 570) else 100000
+            else:
+                vol_min = 50000 if (570 <= m_mins <= 600) else 500000
             payload = {
                 "market": mkt,
                 "begin": 0,
@@ -1336,7 +1532,7 @@ def fetch_moomoo_screener_movers(seed_items_for_fallback: tuple = (), excluded_c
                 "ascend": False,
                 "filter_list": [
                     {"field": "CUR_PRICE", "min": 5.0 if mkt == "US" else 200.0, "max": 100000.0, "is_no_filter": False},
-                    {"field": "VOLUME", "min": 500000 if mkt == "US" else 100000, "max": 1e12, "is_no_filter": False},
+                    {"field": "VOLUME", "min": vol_min, "max": 1e12, "is_no_filter": False},
                 ],
             }
             data = moomoo_rest_post("/api/v1.0/quote/stock-screen", payload, timeout=4.2, diag_key=f"stock_screen_{mkt}")
@@ -1367,11 +1563,7 @@ def fetch_moomoo_screener_movers(seed_items_for_fallback: tuple = (), excluded_c
                     continue
                 seen.add(fc)
                 nm = str(it.get("name") or "").strip() or fc
-                mcap_raw = it.get("market_cap") or it.get("total_market_val") or 0.0
-                try:
-                    mcap_val = float(mcap_raw) if math.isfinite(float(mcap_raw)) else 0.0
-                except Exception:
-                    mcap_val = 0.0
+                mcap_val = _safe_float(it.get("market_cap") or it.get("total_market_val"), 0.0) or 0.0
                 genre = "半導体・前工程・検査" if any(k in nm.upper() for k in ("NVDA", "AMD", "AVGO", "TSM", "SEMI", "CHIP")) else ""
                 out.append((fc, nm, genre, "moomooスクリーナー急動意発掘", "🐂 moomooスクリーナー", mcap_val))
                 added_mkt += 1
@@ -1398,17 +1590,17 @@ def fetch_moomoo_screener_movers(seed_items_for_fallback: tuple = (), excluded_c
                 sp = snap_map.get(c_u)
                 if not isinstance(sp, dict):
                     continue
-                px_v = float(sp.get("last_price") or 0.0)
+                px_v = _safe_float(sp.get("last_price"), 0.0) or 0.0
                 if px_v <= 0:
                     continue
-                tr_v = float(sp.get("turnover_rate") or 0.0)
-                vol_v = float(sp.get("volume") or 0.0)
-                chg_v = float(sp.get("change_rate") or 0.0)
-                if chg_v == 0.0 and float(sp.get("prev_close") or 0.0) > 0:
-                    pc_v = float(sp["prev_close"])
+                tr_v = _safe_float(sp.get("turnover_rate"), 0.0) or 0.0
+                vol_v = _safe_float(sp.get("volume"), 0.0) or 0.0
+                chg_v = _safe_float(sp.get("change_rate"), 0.0) or 0.0
+                pc_v = _safe_float(sp.get("prev_close"), 0.0) or 0.0
+                if chg_v == 0.0 and pc_v > 0:
                     chg_v = ((px_v - pc_v) / pc_v) * 100.0
                 rank_sc = tr_v * 12.0 + abs(chg_v) * 4.0 + math.log10(max(vol_v, 1.0)) * 1.5
-                scored_snaps.append((rank_sc, (c_u, n_u, g_u, t_u, "🐂 moomooスナップショット選抜", float(sp.get("market_cap") or 0.0))))
+                scored_snaps.append((rank_sc, (c_u, n_u, g_u, t_u, "🐂 moomooスナップショット選抜", _safe_float(sp.get("market_cap"), 0.0) or 0.0)))
             scored_snaps.sort(key=lambda x: x[0], reverse=True)
             fb_added = 0
             for _, tup_item in scored_snaps[:8]:
@@ -1422,7 +1614,6 @@ def fetch_moomoo_screener_movers(seed_items_for_fallback: tuple = (), excluded_c
 
 
 def probe_moomoo_v1_capabilities(app_key: str = "", private_key: str = "", base_url: str = "") -> list:
-    mm_cb_clear()
     cfg = load_moomoo_cfg()
     ak = (app_key or cfg.get("app_key", "")).strip()
     pk = (private_key or cfg.get("private_key", "")).strip()
@@ -1444,6 +1635,7 @@ def probe_moomoo_v1_capabilities(app_key: str = "", private_key: str = "", base_
         ("歩み値(Ticker/CVD)", "GET", "/api/v1.0/quote/US.NVDA/rt-ticker", "num=20", None),
         ("米国株オプションチェーン", "GET", "/api/v1.0/quote/US.NVDA/option-chain", "", None),
     ]
+    mm_cb_clear_paths([p[2] for p in probes])
     results = []
 
     def _run_one(p_item):
