@@ -8970,41 +8970,31 @@ ribbon_chips = "".join([
 ]) + mm_state_chip
 manual_pdf_bytes = _load_practice_manual_pdf_bytes()
 manual_dl_fname = "YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf"
-
+manual_btn_html = ""
 if manual_pdf_bytes:
-    st.markdown('<div class="lab-hdr-row-marker"></div>', unsafe_allow_html=True)
-    hdr_c1, hdr_c2 = st.columns([3.2, 1.0])
-    with hdr_c1:
-        st.markdown(
-            f'<div class="glass-header">'
-            f'<div style="display:flex;align-items:center;justify-content:space-between;width:100%;min-width:0;">'
-            f'<div class="brand-luxury" style="width:auto;flex-shrink:1;overflow:hidden;text-overflow:ellipsis;">YAMASHISHI LAB</div>'
-            f'</div>'
-            f'<div style="font-size:10px;color:#94a3b8;font-family:\'JetBrains Mono\',monospace;margin-top:2px;">3-TIER MTF × DEEP DIVE FUSION × 5-AUDITOR COUNCIL</div>'
-            f'<div class="lab-thin-ribbon" style="margin-top:6px;margin-bottom:0;">{ribbon_chips}</div>'
-            f'</div>',
-            unsafe_allow_html=True
-        )
-    with hdr_c2:
-        st.download_button(
-            "実践マニュアルPDF",
-            data=manual_pdf_bytes,
-            file_name=manual_dl_fname,
-            mime="application/pdf",
-            use_container_width=False,
-            key="btn_dl_practice_manual_pdf",
-        )
-else:
-    st.markdown(
-        f'<div class="glass-header">'
-        f'<div style="display:flex;align-items:center;justify-content:space-between;width:100%;min-width:0;">'
-        f'<div class="brand-luxury" style="width:auto;flex-shrink:1;overflow:hidden;text-overflow:ellipsis;">YAMASHISHI LAB</div>'
-        f'</div>'
-        f'<div style="font-size:10px;color:#94a3b8;font-family:\'JetBrains Mono\',monospace;margin-top:2px;">3-TIER MTF × DEEP DIVE FUSION × 5-AUDITOR COUNCIL</div>'
-        f'<div class="lab-thin-ribbon" style="margin-top:6px;margin-bottom:0;">{ribbon_chips}</div>'
-        f'</div>',
-        unsafe_allow_html=True
+    pdf_b64 = base64.b64encode(manual_pdf_bytes).decode("ascii")
+    manual_btn_html = (
+        f'<a href="data:application/pdf;base64,{pdf_b64}" '
+        f'download="{html.escape(manual_dl_fname)}" '
+        f'style="flex-shrink:0;display:inline-flex;align-items:center;height:26px;padding:0 9px;'
+        f'border-radius:6px;background:linear-gradient(135deg,rgba(14,165,233,0.18),rgba(168,85,247,0.16));'
+        f'border:1px solid rgba(56,189,248,0.55);color:#7dd3fc;text-decoration:none;'
+        f'font-family:\'JetBrains Mono\',sans-serif;font-size:10px;font-weight:800;letter-spacing:0.2px;'
+        f'white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.45),0 0 8px rgba(56,189,248,0.16);">'
+        f'実践マニュアルPDF</a>'
     )
+
+st.markdown(
+    f'<div class="glass-header">'
+    f'<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-width:0;">'
+    f'<div class="brand-luxury" style="width:auto;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;">YAMASHISHI LAB</div>'
+    f'{manual_btn_html}'
+    f'</div>'
+    f'<div style="font-size:10px;color:#94a3b8;font-family:\'JetBrains Mono\',monospace;margin-top:2px;">3-TIER MTF × DEEP DIVE FUSION × 5-AUDITOR COUNCIL</div>'
+    f'<div class="lab-thin-ribbon" style="margin-top:6px;margin-bottom:0;">{ribbon_chips}</div>'
+    f'</div>',
+    unsafe_allow_html=True
+)
 
 if active_nav_page == "TOP":
     render_top_breaking_news_bar()
