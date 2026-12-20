@@ -3136,8 +3136,8 @@ def _fetch_moomoo_impact_news(max_age_hours: float = 18.0) -> list:
         mm_items = []
         had_mm_err = False
         with ThreadPoolExecutor(max_workers=2) as ex_mm:
-            f1 = ex_mm.submit(fetch_moomoo_search_news, "NVDA OR semiconductor OR AI", 6, "AI", "news_AI")
-            f2 = ex_mm.submit(fetch_moomoo_search_news, "earnings OR guidance OR upgrade", 6, "earnings", "news_earnings")
+            f1 = ex_mm.submit(fetch_moomoo_search_news, "NVDA", 6, "AI", "news_AI")
+            f2 = ex_mm.submit(fetch_moomoo_search_news, "earnings", 6, "earnings", "news_earnings")
             for f_res in (f1, f2):
                 try:
                     mm_items.extend(f_res.result())
