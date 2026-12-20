@@ -2347,7 +2347,7 @@ TICKER_ALIAS_MAP = {
     "マイクロソフト": "MSFT", "MICROSOFT": "MSFT",
     "アルファベット": "GOOGL", "GOOGLE": "GOOGL",
     "メタ": "META", "META": "META",
-    "TSMC": "TSM", "ARM": "ARM", "AMD": "AMD", "SMCI": "SMCI", "IONQ", "RKLB", "ASTS"
+    "TSMC": "TSM", "ARM": "ARM", "AMD": "AMD", "SMCI": "SMCI", "IONQ": "IONQ", "RKLB": "RKLB", "ASTS": "ASTS"
 }
 
 @st.cache_data(ttl=60)
