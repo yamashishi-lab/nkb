@@ -516,6 +516,14 @@ def _update_weights_two_stage(w_evo: dict, fc_code: str, df_1d: pd.DataFrame, st
     day_map = {d: (o, c) for d, o, c in rows_1d}
     prev_close_map = {rows_1d[i][0]: rows_1d[i - 1][2] for i in range(1, len(rows_1d))}
     idx_pos_map = {rows_1d[i][0]: i for i in range(len(rows_1d))}
+    # 【改善⑮】配当落ち日（権利落ち日）によるSGD open_gap 重みの汚染を防止
+    div_dates_set = set()
+    try:
+        divs = yf.Ticker(fc_code).dividends
+        if divs is not None and len(divs) > 0:
+            div_dates_set = {d.strftime("%Y-%m-%d") if hasattr(d, "strftime") else str(d)[:10] for d in divs.index}
+    except Exception:
+        pass
     learned_set = set(updated.get("learned_keys", []))
     lr = float(np.clip(updated.get("lr", 0.035), 0.005, 0.15))
     l2_decay = float(np.clip(updated.get("l2_decay", 0.015), 0.001, 0.08))
@@ -550,6 +558,10 @@ def _update_weights_two_stage(w_evo: dict, fc_code: str, df_1d: pd.DataFrame, st
     for dt_k in sorted(stock_hist.keys()):
         learn_id = f"{fc_code}:{dt_k}"
         if dt_k >= market_today_str or learn_id in learned_set or dt_k not in day_map or dt_k not in prev_close_map:
+            continue
+        if dt_k in div_dates_set:
+            learned_set.add(learn_id)
+            changed = True
             continue
         snap = stock_hist[dt_k]
         p50_arr = snap.get("p50") or []
@@ -1084,8 +1096,9 @@ def _run_vectorized_mc_sim(
         ovh_pct = float(vp.get("overhead_pct", 0.0)) if isinstance(vp, dict) else 0.0
 
         for t in range(n_rem):
-            ret_t = drifts_rem[t] + stds_rem[t] * z_t[:, t]
-            nxt_p = cur_p * (1.0 + np.clip(ret_t, -0.15, 0.15))
+            # 【改善⑥】対数リターン（伊藤補正 -0.5 * sigma^2）へ変更し期待パスの上振れバイアスを除去
+            log_ret = drifts_rem[t] - 0.5 * (stds_rem[t] ** 2) + stds_rem[t] * z_t[:, t]
+            nxt_p = cur_p * np.exp(np.clip(log_ret, -0.15, 0.15))
             if exp_dir == "NONE":
                 if res_w > 0:
                     damp = 0.35 if is_hvn else (0.45 if ovh_pct >= 35.0 else 1.0)
@@ -4709,10 +4722,12 @@ def _build_dual_5m_trajectory(fc_code: str, curr_px: float, prev_px: float, df_1
     mm_d_obj = mm_intel if isinstance(mm_intel, dict) else {}
     mm_snap_d = mm_d_obj.get("snapshot") if isinstance(mm_d_obj.get("snapshot"), dict) else {}
     mm_last_px = float(mm_snap_d.get("last_price") or 0.0)
+    # 【改善③】リアルタイムフィード(moomoo等)稼働時のみ carry_forward / stale_trading を判定し、yfinance遅延データでの誤爆停止を防止
+    is_rt_feed = bool(mm_last_px > 0 and math.isfinite(mm_last_px))
 
-    if has_actual and last_act_idx >= 0 and market_phase == "INTRADAY" and (not is_review_closed):
+    if is_rt_feed and has_actual and last_act_idx >= 0 and market_phase == "INTRADAY" and (not is_review_closed):
         if clock_slot_idx > last_act_idx:
-            cf_px = round(mm_last_px, 2) if (mm_last_px > 0 and math.isfinite(mm_last_px)) else float(actual_arr[last_act_idx])
+            cf_px = round(mm_last_px, 2)
             for k_cf in range(last_act_idx, min(clock_slot_idx + 1, n_slots)):
                 carry_forward_arr[k_cf] = cf_px
             anchor_idx = min(clock_slot_idx, n_slots - 1)
