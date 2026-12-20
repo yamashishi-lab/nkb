@@ -1538,6 +1538,51 @@ div[data-testid="stPills"] button, div[data-testid="stRadio"] label{
 .disclaimer-banner{background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.15);border-radius:8px;padding:10px 14px;margin-top:25px;margin-bottom:15px;font-size:11px;line-height:1.6;color:#94a3b8;}
 .svg-chart-wrap{background:#020617;border:1px solid rgba(56,189,248,0.32);border-radius:10px;padding:8px 10px;margin-top:8px;margin-bottom:8px;overflow-x:auto;}
 .manual-card{background:#0f172a;border:1px solid rgba(56,189,248,0.28);border-left:4px solid #38bdf8;border-radius:10px;padding:12px 14px;margin-bottom:10px;}
+/* ヘッダー（YAMASHISHI LAB ＋ 実践マニュアルPDF 横並び＆スタイリッシュボタン） */
+div[data-testid="stElementContainer"]:has(div.lab-hdr-row-marker),div.element-container:has(div.lab-hdr-row-marker){display:none!important;height:0!important;margin:0!important;padding:0!important;}
+div[data-testid="stElementContainer"]:has(div.lab-hdr-row-marker) + div[data-testid="stHorizontalBlock"]{
+    display:flex!important;
+    flex-direction:row!important;
+    flex-wrap:nowrap!important;
+    align-items:flex-start!important;
+    justify-content:space-between!important;
+    gap:8px!important;
+    width:100%!important;
+}
+div[data-testid="stElementContainer"]:has(div.lab-hdr-row-marker) + div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:first-child{
+    flex:1 1 auto!important;
+    min-width:0!important;
+}
+div[data-testid="stElementContainer"]:has(div.lab-hdr-row-marker) + div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:last-child{
+    flex:0 0 auto!important;
+    width:auto!important;
+    min-width:0!important;
+}
+div[data-testid="stElementContainer"]:has(div.lab-hdr-row-marker) + div[data-testid="stHorizontalBlock"] .stDownloadButton > button,
+.st-key-btn_dl_practice_manual_pdf button{
+    height:26px!important;
+    min-height:26px!important;
+    max-height:26px!important;
+    width:auto!important;
+    padding:0 9px!important;
+    margin-top:0!important;
+    border-radius:6px!important;
+    background:linear-gradient(135deg,rgba(14,165,233,0.18),rgba(168,85,247,0.16))!important;
+    border:1px solid rgba(56,189,248,0.55)!important;
+    color:#7dd3fc!important;
+    font-family:'JetBrains Mono',sans-serif!important;
+    font-size:10px!important;
+    font-weight:800!important;
+    letter-spacing:0.2px!important;
+    white-space:nowrap!important;
+    box-shadow:0 2px 8px rgba(0,0,0,0.45),0 0 8px rgba(56,189,248,0.16)!important;
+}
+div[data-testid="stElementContainer"]:has(div.lab-hdr-row-marker) + div[data-testid="stHorizontalBlock"] .stDownloadButton > button:hover,
+.st-key-btn_dl_practice_manual_pdf button:hover{
+    border-color:#38bdf8!important;
+    color:#ffffff!important;
+    background:linear-gradient(135deg,rgba(14,165,233,0.34),rgba(168,85,247,0.28))!important;
+}
 @keyframes alert-pulse{0%{box-shadow:0 0 0 0 rgba(239,68,68,0.8);}70%{box-shadow:0 0 0 10px rgba(239,68,68,0);}100%{box-shadow:0 0 0 0 rgba(239,68,68,0);}}"""
     st.markdown(f'<div id="page_top_anchor"></div>{font_links}<style>{css}</style>', unsafe_allow_html=True)
 
@@ -8925,8 +8970,31 @@ ribbon_chips = "".join([
 ]) + mm_state_chip
 manual_pdf_bytes = _load_practice_manual_pdf_bytes()
 manual_dl_fname = "YAMASHISHI LAB & DEEP DIVE 完全実践マニュアル（高密度・実戦アドバイス付）.pdf"
-hdr_c1, hdr_c2 = st.columns([3.2, 1.0]) if manual_pdf_bytes else (st.container(), None)
-with hdr_c1:
+
+if manual_pdf_bytes:
+    st.markdown('<div class="lab-hdr-row-marker"></div>', unsafe_allow_html=True)
+    hdr_c1, hdr_c2 = st.columns([3.2, 1.0])
+    with hdr_c1:
+        st.markdown(
+            f'<div class="glass-header">'
+            f'<div style="display:flex;align-items:center;justify-content:space-between;width:100%;min-width:0;">'
+            f'<div class="brand-luxury" style="width:auto;flex-shrink:1;overflow:hidden;text-overflow:ellipsis;">YAMASHISHI LAB</div>'
+            f'</div>'
+            f'<div style="font-size:10px;color:#94a3b8;font-family:\'JetBrains Mono\',monospace;margin-top:2px;">3-TIER MTF × DEEP DIVE FUSION × 5-AUDITOR COUNCIL</div>'
+            f'<div class="lab-thin-ribbon" style="margin-top:6px;margin-bottom:0;">{ribbon_chips}</div>'
+            f'</div>',
+            unsafe_allow_html=True
+        )
+    with hdr_c2:
+        st.download_button(
+            "実践マニュアルPDF",
+            data=manual_pdf_bytes,
+            file_name=manual_dl_fname,
+            mime="application/pdf",
+            use_container_width=False,
+            key="btn_dl_practice_manual_pdf",
+        )
+else:
     st.markdown(
         f'<div class="glass-header">'
         f'<div style="display:flex;align-items:center;justify-content:space-between;width:100%;min-width:0;">'
@@ -8937,16 +9005,6 @@ with hdr_c1:
         f'</div>',
         unsafe_allow_html=True
     )
-if hdr_c2 is not None and manual_pdf_bytes:
-    with hdr_c2:
-        st.download_button(
-            "実践マニュアルPDF",
-            data=manual_pdf_bytes,
-            file_name=manual_dl_fname,
-            mime="application/pdf",
-            use_container_width=True,
-            key="btn_dl_practice_manual_pdf",
-        )
 
 if active_nav_page == "TOP":
     render_top_breaking_news_bar()
