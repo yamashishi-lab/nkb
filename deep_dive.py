@@ -7653,193 +7653,7 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                 else:
                     st.caption("ℹ️ 事前ロック後に大引け確定された検証データが蓄積されると、ここに収束率・平均誤差・3本並列検証が表示されます。")
 
-        init_snap = _compute_live_snapshot(is_patch_tick=False)
-        _render_full_ui(init_snap)
-
-        if auto_sync and mkt_phase["phase"] == "INTRADAY" and hasattr(st, "fragment"):
-            @st.fragment(run_every=15)
-            def _live_patch_runner():
-                if st.session_state.get(f"dd_main_sec_{fc}", "1日軌道") != "1日軌道":
-                    return
-                run_cnt = int(st.session_state.get(frag_run_key, 0)) + 1
-                st.session_state[frag_run_key] = run_cnt
-                if run_cnt <= 1:
-                    st.session_state[last_poll_ts_key] = time.time()
-                    return
-                now_p = time.time()
-                if (now_p - float(st.session_state.get(last_poll_ts_key, 0.0))) < 14.0:
-                    return
-                st.session_state[last_poll_ts_key] = now_p
-
-                p_snap = _compute_live_snapshot(is_patch_tick=True)
-                p_traj, p_z1 = p_snap["traj"], p_snap["z1_pay"]
-                p_s3w, p_exp = p_snap["short_3way"], p_snap["exp_reg"]
-                p_sc, p_ev = p_snap["scen_probs"], p_snap["ev_pulse"]
-                p_cur_px, p_chg = float(p_snap["curr_px"]), float(p_snap["chg_pct"])
-                p_aura = "#10b981" if p_snap["active_close_chg"] >= 0 else "#ef4444"
-                p_chg_col = "#10b981" if p_chg >= 0 else "#ef4444"
-                p_news_r = p_snap.get("news_res") or cached_st["news_res"]
-
-                pos_upd = {"active": False}
-                if st.session_state.get(f"dd_pos_active_{fc}", False):
-                    ep = float(st.session_state.get(f"dd_pos_entry_{fc}", p_cur_px) or p_cur_px)
-                    sh = int(st.session_state.get(f"dd_pos_shares_{fc}", 100 if is_jp else 10) or (100 if is_jp else 10))
-                    sl = float(st.session_state.get(f"dd_pos_sl_{fc}", p_snap["ev_sl_ref"]) or p_snap["ev_sl_ref"])
-                    sd = str(st.session_state.get(f"dd_pos_side_{fc}", "LONG" if p_snap["ev_is_long"] else "SHORT"))
-                    pm = _compute_position_metrics(p_cur_px, ep, sh, sl, sd, p_snap["cur_vwap_now"], p_z1.get("last_ema9") if p_z1.get("valid") else None)
-                    pos_upd = {"active": True, "side": pm["side"], "entry": pm["entry"], "shares": pm["shares"], "sl": pm["init_sl"], "trail_sl": pm["trail_sl"]}
-
-                nid_p, nkw_p, ndir_p = _build_news_alert_meta(p_news_r)
-                alert_upd = {
-                    "symbol": short_code, "market_date": market_today_str, "curr_px": p_cur_px, "is_long": p_snap["ev_is_long"],
-                    "entry_lo": p_snap["fusion"]["entry_zone_lo"] if p_snap["fusion"].get("has_lab") else round(p_snap["active_dip_px"] * 0.998, 2),
-                    "entry_hi": p_snap["fusion"]["entry_zone_hi"] if p_snap["fusion"].get("has_lab") else round(p_snap["active_dip_px"] * 1.002, 2),
-                    "half_r": p_snap["fusion"]["fusion_half_r_px"] if p_snap["fusion"].get("has_lab") else 0.0,
-                    "tp": p_snap["ev_tp_ref"], "sl": p_snap["ev_sl_ref"], "cvd_state": p_traj["cvd_div"].get("state", "NEUTRAL"), "exp_dir": p_snap["exp_dir"],
-                    "news_id": nid_p, "news_kw": nkw_p, "news_dir": ndir_p,
-                }
-
-                is_1m_now = bool(st.session_state.get("dd_tf_mode", "5分足(1日全体)") == "1分足(直近90分ズーム)" and p_z1.get("valid"))
-                target_ck = f"dd_1m_{fc}" if is_1m_now else f"dd_5m_{fc}"
-
-                p_bp = (p_snap["active_bull_tgt"] - p_cur_px) / max(p_cur_px, 1e-4) * 100.0
-                p_sp = (p_snap["active_bear_tgt"] - p_cur_px) / max(p_cur_px, 1e-4) * 100.0
-                p_mp = round(p_sc["range"] + p_sc["fade"], 1)
-                p_ed_sgn = "+" if p_ev["edge_pct"] >= 0 else ""
-
-                _, p_b_txt = _build_trans_banner_info(p_traj, p_exp, p_snap["active_dip_time"], p_snap["active_peak_time"], p_snap["cur_vwap_now"], p_cur_px, is_jp, is_1m_now, p_z1, p_snap["open_anchor_info"], p_snap["disp_locked_p15"], p_snap["disp_locked_p85"])
-                dom_updates = {
-                    "dd-hero-card": {"borderColor": p_aura},
-                    "dd-live-px": {"text": _fmt_cur(p_cur_px, is_jp)},
-                    "dd-live-chg": {"text": f"{p_chg:+.2f}%", "color": p_chg_col},
-                    "dd-live-close": {"text": f"{_fmt_cur(p_snap['active_close_px'], is_jp)} ({p_snap['active_close_chg']:+.2f}%)", "color": p_aura},
-                    "dd-ev-card": {"borderColor": p_ev["color"]},
-                    "dd-ev-st": {"text": p_ev["status"], "color": p_ev["color"]},
-                    "dd-ev-fpt": {"text": f"{p_ev['tb_fpt']:.1f}%", "color": p_ev["color"]},
-                    "dd-ev-bewr": {"text": f"{p_ev['be_wr']:.1f}%"},
-                    "dd-ev-rr": {"text": f"1:{p_ev['rr']:.2f}"},
-                    "dd-ev-edge": {"text": f"{p_ed_sgn}{p_ev['edge_pct']:.1f}%", "color": p_ev["color"]},
-                    "dd-prob-bar-bull": {"width": f"{p_sc['bull']:.1f}%"},
-                    "dd-prob-bar-range": {"width": f"{p_sc['range']:.1f}%"},
-                    "dd-prob-bar-fade": {"width": f"{p_sc['fade']:.1f}%"},
-                    "dd-prob-bar-bear": {"width": f"{p_sc['bear']:.1f}%"},
-                    "dd-prob-txt-bull": {"text": f"{p_sc['bull']:.1f}%"},
-                    "dd-prob-txt-range": {"text": f"{p_sc['range']:.1f}%"},
-                    "dd-prob-txt-fade": {"text": f"{p_sc['fade']:.1f}%"},
-                    "dd-prob-txt-bear": {"text": f"{p_sc['bear']:.1f}%"},
-                    "dd-sc-bull-pct": {"text": f"{p_sc['bull']:.1f}%"},
-                    "dd-sc-bull-trig": {"text": _fmt_cur(p_snap["active_bull_trig"], is_jp)},
-                    "dd-sc-bull-fpt": {"text": f"{p_sc['fpt_bull_pct']:.1f}%"},
-                    "dd-sc-bull-px": {"text": _fmt_cur(p_snap["active_bull_tgt"], is_jp)},
-                    "dd-sc-bull-chg": {"text": f"{p_bp:+.2f}%"},
-                    "dd-sc-bull-bar": {"width": f"{p_sc['bull']:.1f}%"},
-                    "dd-sc-mid-pct": {"text": f"{p_mp:.1f}%"},
-                    "dd-sc-dip-t": {"text": p_snap["active_dip_time"]},
-                    "dd-sc-dip-px": {"text": _fmt_cur(p_snap["active_dip_px"], is_jp)},
-                    "dd-sc-peak-t": {"text": p_snap["active_peak_time"]},
-                    "dd-sc-mid-px": {"text": _fmt_cur(p_snap["active_close_px"], is_jp)},
-                    "dd-sc-mid-chg": {"text": f"{p_snap['active_close_chg']:+.2f}%"},
-                    "dd-sc-mid-bar": {"width": f"{p_mp:.1f}%"},
-                    "dd-sc-bear-pct": {"text": f"{p_sc['bear']:.1f}%"},
-                    "dd-sc-bear-trig": {"text": _fmt_cur(p_snap["active_bear_trig"], is_jp)},
-                    "dd-sc-bear-fpt": {"text": f"{p_sc['fpt_bear_pct']:.1f}%"},
-                    "dd-sc-bear-px": {"text": _fmt_cur(p_snap["active_bear_tgt"], is_jp)},
-                    "dd-sc-bear-chg": {"text": f"{p_sp:+.2f}%"},
-                    "dd-sc-bear-bar": {"width": f"{p_sc['bear']:.1f}%"},
-                    "dd-trans-banner": {"text": p_b_txt},
-                }
-
-                p_cat_t = p_news_r.get("catalyst_alert") if isinstance(p_news_r, dict) else None
-                p_brk_t = p_news_r.get("breaking_news") if isinstance(p_news_r, dict) else None
-                if isinstance(p_cat_t, dict) and p_cat_t.get("active") and p_cat_t.get("title"):
-                    dom_updates["dd-breaking-ticker"] = {"display": "flex", "className": "dd-breaking-ticker bull" if p_cat_t.get("dir") == "POS" else "dd-breaking-ticker"}
-                    dom_updates["dd-brk-tag"] = {"text": f"速報材料:{p_cat_t.get('kw') or '重要'} [{p_cat_t.get('age_min', 1)}分前]"}
-                    dom_updates["dd-brk-link"] = {"text": str(p_cat_t.get("title")), "href": ""}
-                elif isinstance(p_brk_t, dict) and p_brk_t.get("title"):
-                    dom_updates["dd-breaking-ticker"] = {"display": "flex", "className": "dd-breaking-ticker bull" if p_brk_t.get("sent") == "POS" else "dd-breaking-ticker"}
-                    dom_updates["dd-brk-tag"] = {"text": f"{'速報(買い)' if p_brk_t.get('sent')=='POS' else ('速報(売り)' if p_brk_t.get('sent')=='NEG' else '速報')} [{p_brk_t.get('age_min',1)}分前]"}
-                    dom_updates["dd-brk-link"] = {"text": f"{p_brk_t['title']} ({p_brk_t.get('source') or '速報'})", "href": str(p_brk_t.get("link") or "")}
-                else:
-                    dom_updates["dd-breaking-ticker"] = {"display": "none"}
-
-                p_mac = p_snap.get("macro_data") or {}
-                for mk_dom in ["SOX", "SP500", "NQ_FUT", "ES_FUT", "NK_FUT", "USDJPY", "US10Y", "OIL", "VIX"]:
-                    if mk_dom in p_mac:
-                        mv = float(p_mac[mk_dom]["diff_pct"])
-                        dom_updates[f"dd-mac-{mk_dom}"] = {"text": f"{mv:+.2f}%", "color": "#10b981" if mv >= 0 else "#ef4444"}
-
-                if pos_upd.get("active"):
-                    pm_d = _compute_position_metrics(p_cur_px, pos_upd["entry"], pos_upd["shares"], pos_upd["sl"], pos_upd["side"], p_snap["cur_vwap_now"], p_z1.get("last_ema9") if p_z1.get("valid") else None)
-                    p_pnl_c = "#10b981" if pm_d["pnl"] >= 0 else "#ef4444"
-                    p_pnl_s = "+" if pm_d["pnl"] >= 0 else ""
-                    p_r_c = "#fde047" if pm_d["r_mult"] >= 1.0 else ("#10b981" if pm_d["r_mult"] >= 0 else "#ef4444")
-                    dom_updates["dd-pos-card"] = {"borderColor": "#10b981" if pm_d["pnl"] >= 0 else "#ef4444"}
-                    dom_updates["dd-pos-badge"] = {"text": pm_d["status_badge"], "color": pm_d["badge_col"]}
-                    dom_updates["dd-pos-pnl"] = {"text": f"{p_pnl_s}{_fmt_cur(pm_d['pnl'], is_jp)} ({pm_d['pnl_pct']:+.2f}%)", "color": p_pnl_c}
-                    dom_updates["dd-pos-rmult"] = {"text": f"{pm_d['r_mult']:+.2f}R", "color": p_r_c}
-                    dom_updates["dd-pos-sldist"] = {"text": f"{pm_d['sl_dist_pct']:+.2f}%"}
-                    dom_updates["dd-pos-trailsl"] = {"text": _fmt_cur(pm_d["trail_sl"], is_jp)}
-                    dom_updates["dd-pos-remloss"] = {"text": "SL超過済（要撤退）" if pm_d["sl_breached"] else _fmt_cur(pm_d["rem_loss"], is_jp), "color": "#ef4444" if pm_d["sl_breached"] else "#cbd5e1"}
-
-                if is_1m_now:
-                    dom_updates["dd-3w-up"] = {"text": f"▲上昇 {p_z1['p_up']}%"}
-                    dom_updates["dd-3w-fl"] = {"text": f"▶横ばい {p_z1['p_flat']}%"}
-                    dom_updates["dd-3w-dn"] = {"text": f"▼下落 {p_z1['p_down']}%"}
-                    s1_styles = _build_3way_branch_styles(p_z1["p_up"], p_z1["p_flat"], p_z1["p_down"])
-                    patch_payload = {
-                        "curr_px": p_cur_px, "chg_pct": p_chg, "x_times": p_z1["times"],
-                        "series_map": {
-                            "1分足": p_z1["ohlc"], "9EMA": p_z1["ema9"], "20EMA": p_z1["ema20"], "VWAP": p_z1["vwap"],
-                            "上昇分岐": p_z1["up_path"], "横ばい分岐": p_z1["flat_path"], "下落分岐": p_z1["down_path"],
-                            "1分出来高": p_z1["vol_bars"], "疑似CVD": p_z1["cvd"],
-                        },
-                        "end_labels": {"上昇分岐": s1_styles[0][3], "横ばい分岐": s1_styles[1][3], "下落分岐": s1_styles[2][3]},
-                        "line_styles": {"上昇分岐": s1_styles[0][2], "横ばい分岐": s1_styles[1][2], "下落分岐": s1_styles[2][2]},
-                        "pos_ctx": pos_upd, "alert_ctx": alert_upd, "dom_updates": dom_updates,
-                    }
-                else:
-                    s_map_5m = {
-                        "当日実測": p_traj["actual"], "ライブ修正": p_snap["disp_live_p50"], "VWAP": p_traj["vwap"],
-                        "VWAP+1σ": p_traj["vwap_p1"], "VWAP-1σ": p_traj["vwap_m1"], "VWAP+2σ": p_traj["vwap_p2"], "VWAP-2σ": p_traj["vwap_m2"],
-                        "上昇分岐": p_s3w["up_path"], "横ばい分岐": p_s3w["flat_path"], "下落分岐": p_s3w["down_path"],
-                        "DD単独線": p_traj.get("dd_only_p50") or [], "LAB単独線": p_traj.get("lab_only_p50") or [],
-                        "約定待機(補完)": p_traj.get("carry_forward") or [],
-                        "当日出来高": [{"value": 0, "itemStyle": {"color": "transparent"}} if vi is None else {"value": vi, "itemStyle": {"color": "rgba(16,185,129,.48)" if di > 0 else "rgba(239,68,68,.48)"}} for vi, di in zip(p_traj["actual_vols"], p_traj["actual_dirs"])],
-                        "疑似CVD": p_traj["cvd_arr"],
-                    }
-                    p_cf_a = p_traj.get("carry_forward") or []
-                    p_now_y = p_cf_a[p_snap["la_idx"]] if (0 <= p_snap["la_idx"] < len(p_cf_a) and p_cf_a[p_snap["la_idx"]] is not None) else (p_traj["actual"][p_traj["last_act_idx"]] if p_traj["last_act_idx"] >= 0 else p_cur_px)
-                    p_is_nc = bool(p_traj["has_actual"] and p_snap["la_idx"] >= 0 and (p_snap["n_sl_tot"] - 1 - p_snap["la_idx"]) < 6)
-                    p_skip_dp = bool(p_traj.get("is_review_closed") or (p_is_nc and p_snap["use_live_basis"]))
-                    p_rpts = []
-                    if not p_skip_dp:
-                        p_rpts.extend([
-                            {"name": "押目", "value": [p_snap["active_dip_time"], p_snap["active_dip_px"]], "itemStyle": {"color": "#10b981", "borderColor": "#050811", "borderWidth": 1}},
-                            {"name": "高値", "value": [p_snap["active_peak_time"], p_snap["active_peak_px"]], "itemStyle": {"color": "#f43f5e", "borderColor": "#050811", "borderWidth": 1}},
-                        ])
-                    if p_traj["has_actual"] and (not p_traj.get("is_review_closed")) and p_snap["la_idx"] >= 0:
-                        p_rpts.append({"name": "NOW", "value": [p_traj["slots"][p_snap["la_idx"]], p_now_y], "itemStyle": {"color": "#ffffff"}})
-                    if p_traj["cvd_div"].get("marker"):
-                        p_rpts.append({"name": p_traj["cvd_div"]["marker"]["name"], "value": [p_traj["cvd_div"]["marker"]["time"], p_traj["cvd_div"]["marker"]["price"]], "itemStyle": {"color": p_traj["cvd_div"]["marker"]["color"], "borderColor": "#050811", "borderWidth": 1}})
-                    p_dec = _declutter_pulse_points(p_rpts, p_traj["slots"])
-                    s_map_5m["重要ピン"] = [pt for pt in p_dec if str(pt.get("name", "")) != "NOW"]
-                    s_map_5m["重要点"] = [pt for pt in p_dec if str(pt.get("name", "")) == "NOW"]
-
-                    end_lbls_5m, lstyles_5m = {}, {}
-                    if p_s3w.get("active"):
-                        dom_updates["dd-3w-up"] = {"text": f"▲上昇 {p_s3w['p_up']}%"}
-                        dom_updates["dd-3w-fl"] = {"text": f"▶横ばい {p_s3w['p_flat']}%"}
-                        dom_updates["dd-3w-dn"] = {"text": f"▼下落 {p_s3w['p_down']}%"}
-                        s5_styles = _build_3way_branch_styles(p_s3w["p_up"], p_s3w["p_flat"], p_s3w["p_down"])
-                        end_lbls_5m = {"上昇分岐": s5_styles[0][3], "横ばい分岐": s5_styles[1][3], "下落分岐": s5_styles[2][3]}
-                        lstyles_5m = {"上昇分岐": s5_styles[0][2], "横ばい分岐": s5_styles[1][2], "下落分岐": s5_styles[2][2]}
-                    patch_payload = {
-                        "curr_px": p_cur_px, "chg_pct": p_chg, "series_map": s_map_5m, "end_labels": end_lbls_5m, "line_styles": lstyles_5m,
-                        "pos_ctx": pos_upd, "alert_ctx": alert_upd, "dom_updates": dom_updates,
-                    }
-                _dispatch_live_patch(target_ck, patch_payload)
-
-            _live_patch_runner()
+        _render_tabs_body(snap)
 
         # 【F-1】LABへ書き戻す共有知能データ（単一銘柄キー dd_intel::{fc} で保存）
         # 【E】JST統一
@@ -7872,4 +7686,192 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
 
     render_dd_content = _render_full_ui
     _ = render_dd_content
+
+    init_snap = _compute_live_snapshot(is_patch_tick=False)
+    _render_full_ui(init_snap)
+
+    if auto_sync and mkt_phase["phase"] == "INTRADAY" and hasattr(st, "fragment"):
+        @st.fragment(run_every=15)
+        def _live_patch_runner():
+            if st.session_state.get(f"dd_main_sec_{fc}", "1日軌道") != "1日軌道":
+                return
+            run_cnt = int(st.session_state.get(frag_run_key, 0)) + 1
+            st.session_state[frag_run_key] = run_cnt
+            if run_cnt <= 1:
+                st.session_state[last_poll_ts_key] = time.time()
+                return
+            now_p = time.time()
+            if (now_p - float(st.session_state.get(last_poll_ts_key, 0.0))) < 14.0:
+                return
+            st.session_state[last_poll_ts_key] = now_p
+
+            p_snap = _compute_live_snapshot(is_patch_tick=True)
+            p_traj, p_z1 = p_snap["traj"], p_snap["z1_pay"]
+            p_s3w, p_exp = p_snap["short_3way"], p_snap["exp_reg"]
+            p_sc, p_ev = p_snap["scen_probs"], p_snap["ev_pulse"]
+            p_cur_px, p_chg = float(p_snap["curr_px"]), float(p_snap["chg_pct"])
+            p_aura = "#10b981" if p_snap["active_close_chg"] >= 0 else "#ef4444"
+            p_chg_col = "#10b981" if p_chg >= 0 else "#ef4444"
+            p_news_r = p_snap.get("news_res") or cached_st["news_res"]
+
+            pos_upd = {"active": False}
+            if st.session_state.get(f"dd_pos_active_{fc}", False):
+                ep = float(st.session_state.get(f"dd_pos_entry_{fc}", p_cur_px) or p_cur_px)
+                sh = int(st.session_state.get(f"dd_pos_shares_{fc}", 100 if is_jp else 10) or (100 if is_jp else 10))
+                sl = float(st.session_state.get(f"dd_pos_sl_{fc}", p_snap["ev_sl_ref"]) or p_snap["ev_sl_ref"])
+                sd = str(st.session_state.get(f"dd_pos_side_{fc}", "LONG" if p_snap["ev_is_long"] else "SHORT"))
+                pm = _compute_position_metrics(p_cur_px, ep, sh, sl, sd, p_snap["cur_vwap_now"], p_z1.get("last_ema9") if p_z1.get("valid") else None)
+                pos_upd = {"active": True, "side": pm["side"], "entry": pm["entry"], "shares": pm["shares"], "sl": pm["init_sl"], "trail_sl": pm["trail_sl"]}
+
+            nid_p, nkw_p, ndir_p = _build_news_alert_meta(p_news_r)
+            alert_upd = {
+                "symbol": short_code, "market_date": market_today_str, "curr_px": p_cur_px, "is_long": p_snap["ev_is_long"],
+                "entry_lo": p_snap["fusion"]["entry_zone_lo"] if p_snap["fusion"].get("has_lab") else round(p_snap["active_dip_px"] * 0.998, 2),
+                "entry_hi": p_snap["fusion"]["entry_zone_hi"] if p_snap["fusion"].get("has_lab") else round(p_snap["active_dip_px"] * 1.002, 2),
+                "half_r": p_snap["fusion"]["fusion_half_r_px"] if p_snap["fusion"].get("has_lab") else 0.0,
+                "tp": p_snap["ev_tp_ref"], "sl": p_snap["ev_sl_ref"], "cvd_state": p_traj["cvd_div"].get("state", "NEUTRAL"), "exp_dir": p_snap["exp_dir"],
+                "news_id": nid_p, "news_kw": nkw_p, "news_dir": ndir_p,
+            }
+
+            is_1m_now = bool(st.session_state.get("dd_tf_mode", "5分足(1日全体)") == "1分足(直近90分ズーム)" and p_z1.get("valid"))
+            target_ck = f"dd_1m_{fc}" if is_1m_now else f"dd_5m_{fc}"
+
+            p_bp = (p_snap["active_bull_tgt"] - p_cur_px) / max(p_cur_px, 1e-4) * 100.0
+            p_sp = (p_snap["active_bear_tgt"] - p_cur_px) / max(p_cur_px, 1e-4) * 100.0
+            p_mp = round(p_sc["range"] + p_sc["fade"], 1)
+            p_ed_sgn = "+" if p_ev["edge_pct"] >= 0 else ""
+
+            _, p_b_txt = _build_trans_banner_info(p_traj, p_exp, p_snap["active_dip_time"], p_snap["active_peak_time"], p_snap["cur_vwap_now"], p_cur_px, is_jp, is_1m_now, p_z1, p_snap["open_anchor_info"], p_snap["disp_locked_p15"], p_snap["disp_locked_p85"])
+            dom_updates = {
+                "dd-hero-card": {"borderColor": p_aura},
+                "dd-live-px": {"text": _fmt_cur(p_cur_px, is_jp)},
+                "dd-live-chg": {"text": f"{p_chg:+.2f}%", "color": p_chg_col},
+                "dd-live-close": {"text": f"{_fmt_cur(p_snap['active_close_px'], is_jp)} ({p_snap['active_close_chg']:+.2f}%)", "color": p_aura},
+                "dd-ev-card": {"borderColor": p_ev["color"]},
+                "dd-ev-st": {"text": p_ev["status"], "color": p_ev["color"]},
+                "dd-ev-fpt": {"text": f"{p_ev['tb_fpt']:.1f}%", "color": p_ev["color"]},
+                "dd-ev-bewr": {"text": f"{p_ev['be_wr']:.1f}%"},
+                "dd-ev-rr": {"text": f"1:{p_ev['rr']:.2f}"},
+                "dd-ev-edge": {"text": f"{p_ed_sgn}{p_ev['edge_pct']:.1f}%", "color": p_ev["color"]},
+                "dd-prob-bar-bull": {"width": f"{p_sc['bull']:.1f}%"},
+                "dd-prob-bar-range": {"width": f"{p_sc['range']:.1f}%"},
+                "dd-prob-bar-fade": {"width": f"{p_sc['fade']:.1f}%"},
+                "dd-prob-bar-bear": {"width": f"{p_sc['bear']:.1f}%"},
+                "dd-prob-txt-bull": {"text": f"{p_sc['bull']:.1f}%"},
+                "dd-prob-txt-range": {"text": f"{p_sc['range']:.1f}%"},
+                "dd-prob-txt-fade": {"text": f"{p_sc['fade']:.1f}%"},
+                "dd-prob-txt-bear": {"text": f"{p_sc['bear']:.1f}%"},
+                "dd-sc-bull-pct": {"text": f"{p_sc['bull']:.1f}%"},
+                "dd-sc-bull-trig": {"text": _fmt_cur(p_snap["active_bull_trig"], is_jp)},
+                "dd-sc-bull-fpt": {"text": f"{p_sc['fpt_bull_pct']:.1f}%"},
+                "dd-sc-bull-px": {"text": _fmt_cur(p_snap["active_bull_tgt"], is_jp)},
+                "dd-sc-bull-chg": {"text": f"{p_bp:+.2f}%"},
+                "dd-sc-bull-bar": {"width": f"{p_sc['bull']:.1f}%"},
+                "dd-sc-mid-pct": {"text": f"{p_mp:.1f}%"},
+                "dd-sc-dip-t": {"text": p_snap["active_dip_time"]},
+                "dd-sc-dip-px": {"text": _fmt_cur(p_snap["active_dip_px"], is_jp)},
+                "dd-sc-peak-t": {"text": p_snap["active_peak_time"]},
+                "dd-sc-mid-px": {"text": _fmt_cur(p_snap["active_close_px"], is_jp)},
+                "dd-sc-mid-chg": {"text": f"{p_snap['active_close_chg']:+.2f}%"},
+                "dd-sc-mid-bar": {"width": f"{p_mp:.1f}%"},
+                "dd-sc-bear-pct": {"text": f"{p_sc['bear']:.1f}%"},
+                "dd-sc-bear-trig": {"text": _fmt_cur(p_snap["active_bear_trig"], is_jp)},
+                "dd-sc-bear-fpt": {"text": f"{p_sc['fpt_bear_pct']:.1f}%"},
+                "dd-sc-bear-px": {"text": _fmt_cur(p_snap["active_bear_tgt"], is_jp)},
+                "dd-sc-bear-chg": {"text": f"{p_sp:+.2f}%"},
+                "dd-sc-bear-bar": {"width": f"{p_sc['bear']:.1f}%"},
+                "dd-trans-banner": {"text": p_b_txt},
+            }
+
+            p_cat_t = p_news_r.get("catalyst_alert") if isinstance(p_news_r, dict) else None
+            p_brk_t = p_news_r.get("breaking_news") if isinstance(p_news_r, dict) else None
+            if isinstance(p_cat_t, dict) and p_cat_t.get("active") and p_cat_t.get("title"):
+                dom_updates["dd-breaking-ticker"] = {"display": "flex", "className": "dd-breaking-ticker bull" if p_cat_t.get("dir") == "POS" else "dd-breaking-ticker"}
+                dom_updates["dd-brk-tag"] = {"text": f"速報材料:{p_cat_t.get('kw') or '重要'} [{p_cat_t.get('age_min', 1)}分前]"}
+                dom_updates["dd-brk-link"] = {"text": str(p_cat_t.get("title")), "href": ""}
+            elif isinstance(p_brk_t, dict) and p_brk_t.get("title"):
+                dom_updates["dd-breaking-ticker"] = {"display": "flex", "className": "dd-breaking-ticker bull" if p_brk_t.get("sent") == "POS" else "dd-breaking-ticker"}
+                dom_updates["dd-brk-tag"] = {"text": f"{'速報(買い)' if p_brk_t.get('sent')=='POS' else ('速報(売り)' if p_brk_t.get('sent')=='NEG' else '速報')} [{p_brk_t.get('age_min',1)}分前]"}
+                dom_updates["dd-brk-link"] = {"text": f"{p_brk_t['title']} ({p_brk_t.get('source') or '速報'})", "href": str(p_brk_t.get("link") or "")}
+            else:
+                dom_updates["dd-breaking-ticker"] = {"display": "none"}
+
+            p_mac = p_snap.get("macro_data") or {}
+            for mk_dom in ["SOX", "SP500", "NQ_FUT", "ES_FUT", "NK_FUT", "USDJPY", "US10Y", "OIL", "VIX"]:
+                if mk_dom in p_mac:
+                    mv = float(p_mac[mk_dom]["diff_pct"])
+                    dom_updates[f"dd-mac-{mk_dom}"] = {"text": f"{mv:+.2f}%", "color": "#10b981" if mv >= 0 else "#ef4444"}
+
+            if pos_upd.get("active"):
+                pm_d = _compute_position_metrics(p_cur_px, pos_upd["entry"], pos_upd["shares"], pos_upd["sl"], pos_upd["side"], p_snap["cur_vwap_now"], p_z1.get("last_ema9") if p_z1.get("valid") else None)
+                p_pnl_c = "#10b981" if pm_d["pnl"] >= 0 else "#ef4444"
+                p_pnl_s = "+" if pm_d["pnl"] >= 0 else ""
+                p_r_c = "#fde047" if pm_d["r_mult"] >= 1.0 else ("#10b981" if pm_d["r_mult"] >= 0 else "#ef4444")
+                dom_updates["dd-pos-card"] = {"borderColor": "#10b981" if pm_d["pnl"] >= 0 else "#ef4444"}
+                dom_updates["dd-pos-badge"] = {"text": pm_d["status_badge"], "color": pm_d["badge_col"]}
+                dom_updates["dd-pos-pnl"] = {"text": f"{p_pnl_s}{_fmt_cur(pm_d['pnl'], is_jp)} ({pm_d['pnl_pct']:+.2f}%)", "color": p_pnl_c}
+                dom_updates["dd-pos-rmult"] = {"text": f"{pm_d['r_mult']:+.2f}R", "color": p_r_c}
+                dom_updates["dd-pos-sldist"] = {"text": f"{pm_d['sl_dist_pct']:+.2f}%"}
+                dom_updates["dd-pos-trailsl"] = {"text": _fmt_cur(pm_d["trail_sl"], is_jp)}
+                dom_updates["dd-pos-remloss"] = {"text": "SL超過済（要撤退）" if pm_d["sl_breached"] else _fmt_cur(pm_d["rem_loss"], is_jp), "color": "#ef4444" if pm_d["sl_breached"] else "#cbd5e1"}
+
+            if is_1m_now:
+                dom_updates["dd-3w-up"] = {"text": f"▲上昇 {p_z1['p_up']}%"}
+                dom_updates["dd-3w-fl"] = {"text": f"▶横ばい {p_z1['p_flat']}%"}
+                dom_updates["dd-3w-dn"] = {"text": f"▼下落 {p_z1['p_down']}%"}
+                s1_styles = _build_3way_branch_styles(p_z1["p_up"], p_z1["p_flat"], p_z1["p_down"])
+                patch_payload = {
+                    "curr_px": p_cur_px, "chg_pct": p_chg, "x_times": p_z1["times"],
+                    "series_map": {
+                        "1分足": p_z1["ohlc"], "9EMA": p_z1["ema9"], "20EMA": p_z1["ema20"], "VWAP": p_z1["vwap"],
+                        "上昇分岐": p_z1["up_path"], "横ばい分岐": p_z1["flat_path"], "下落分岐": p_z1["down_path"],
+                        "1分出来高": p_z1["vol_bars"], "疑似CVD": p_z1["cvd"],
+                    },
+                    "end_labels": {"上昇分岐": s1_styles[0][3], "横ばい分岐": s1_styles[1][3], "下落分岐": s1_styles[2][3]},
+                    "line_styles": {"上昇分岐": s1_styles[0][2], "横ばい分岐": s1_styles[1][2], "下落分岐": s1_styles[2][2]},
+                    "pos_ctx": pos_upd, "alert_ctx": alert_upd, "dom_updates": dom_updates,
+                }
+            else:
+                s_map_5m = {
+                    "当日実測": p_traj["actual"], "ライブ修正": p_snap["disp_live_p50"], "VWAP": p_traj["vwap"],
+                    "VWAP+1σ": p_traj["vwap_p1"], "VWAP-1σ": p_traj["vwap_m1"], "VWAP+2σ": p_traj["vwap_p2"], "VWAP-2σ": p_traj["vwap_m2"],
+                    "上昇分岐": p_s3w["up_path"], "横ばい分岐": p_s3w["flat_path"], "下落分岐": p_s3w["down_path"],
+                    "DD単独線": p_traj.get("dd_only_p50") or [], "LAB単独線": p_traj.get("lab_only_p50") or [],
+                    "約定待機(補完)": p_traj.get("carry_forward") or [],
+                    "当日出来高": [{"value": 0, "itemStyle": {"color": "transparent"}} if vi is None else {"value": vi, "itemStyle": {"color": "rgba(16,185,129,.48)" if di > 0 else "rgba(239,68,68,.48)"}} for vi, di in zip(p_traj["actual_vols"], p_traj["actual_dirs"])],
+                    "疑似CVD": p_traj["cvd_arr"],
+                }
+                p_cf_a = p_traj.get("carry_forward") or []
+                p_now_y = p_cf_a[p_snap["la_idx"]] if (0 <= p_snap["la_idx"] < len(p_cf_a) and p_cf_a[p_snap["la_idx"]] is not None) else (p_traj["actual"][p_traj["last_act_idx"]] if p_traj["last_act_idx"] >= 0 else p_cur_px)
+                p_is_nc = bool(p_traj["has_actual"] and p_snap["la_idx"] >= 0 and (p_snap["n_sl_tot"] - 1 - p_snap["la_idx"]) < 6)
+                p_skip_dp = bool(p_traj.get("is_review_closed") or (p_is_nc and p_snap["use_live_basis"]))
+                p_rpts = []
+                if not p_skip_dp:
+                    p_rpts.extend([
+                        {"name": "押目", "value": [p_snap["active_dip_time"], p_snap["active_dip_px"]], "itemStyle": {"color": "#10b981", "borderColor": "#050811", "borderWidth": 1}},
+                        {"name": "高値", "value": [p_snap["active_peak_time"], p_snap["active_peak_px"]], "itemStyle": {"color": "#f43f5e", "borderColor": "#050811", "borderWidth": 1}},
+                    ])
+                if p_traj["has_actual"] and (not p_traj.get("is_review_closed")) and p_snap["la_idx"] >= 0:
+                    p_rpts.append({"name": "NOW", "value": [p_traj["slots"][p_snap["la_idx"]], p_now_y], "itemStyle": {"color": "#ffffff"}})
+                if p_traj["cvd_div"].get("marker"):
+                    p_rpts.append({"name": p_traj["cvd_div"]["marker"]["name"], "value": [p_traj["cvd_div"]["marker"]["time"], p_traj["cvd_div"]["marker"]["price"]], "itemStyle": {"color": p_traj["cvd_div"]["marker"]["color"], "borderColor": "#050811", "borderWidth": 1}})
+                p_dec = _declutter_pulse_points(p_rpts, p_traj["slots"])
+                s_map_5m["重要ピン"] = [pt for pt in p_dec if str(pt.get("name", "")) != "NOW"]
+                s_map_5m["重要点"] = [pt for pt in p_dec if str(pt.get("name", "")) == "NOW"]
+
+                end_lbls_5m, lstyles_5m = {}, {}
+                if p_s3w.get("active"):
+                    dom_updates["dd-3w-up"] = {"text": f"▲上昇 {p_s3w['p_up']}%"}
+                    dom_updates["dd-3w-fl"] = {"text": f"▶横ばい {p_s3w['p_flat']}%"}
+                    dom_updates["dd-3w-dn"] = {"text": f"▼下落 {p_s3w['p_down']}%"}
+                    s5_styles = _build_3way_branch_styles(p_s3w["p_up"], p_s3w["p_flat"], p_s3w["p_down"])
+                    end_lbls_5m = {"上昇分岐": s5_styles[0][3], "横ばい分岐": s5_styles[1][3], "下落分岐": s5_styles[2][3]}
+                    lstyles_5m = {"上昇分岐": s5_styles[0][2], "横ばい分岐": s5_styles[1][2], "下落分岐": s5_styles[2][2]}
+                patch_payload = {
+                    "curr_px": p_cur_px, "chg_pct": p_chg, "series_map": s_map_5m, "end_labels": end_lbls_5m, "line_styles": lstyles_5m,
+                    "pos_ctx": pos_upd, "alert_ctx": alert_upd, "dom_updates": dom_updates,
+                }
+            _dispatch_live_patch(target_ck, patch_payload)
+
+        _live_patch_runner()
 # === deep_dive.py PART 5/5 END ===
