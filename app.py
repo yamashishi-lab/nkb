@@ -4861,6 +4861,7 @@ def _build_replay_narrative_html(hr: dict, is_jp: bool, fc: str) -> str:
     is_short = (side == "SHORT")
     ent_px = float(hr.get("entry_price", 0.0) or 0.0)
     ext_px = float(hr.get("exit_price", 0.0) or 0.0)
+    final_ext_px = float(hr.get("final_exit_px_raw") or ext_px)
     tp_px = float(hr.get("tp_price_raw", 0.0) or 0.0)
     sl_px = float(hr.get("sl_price_raw", 0.0) or 0.0)
     half_px = float(hr.get("half_px_raw", 0.0) or 0.0)
@@ -4879,7 +4880,8 @@ def _build_replay_narrative_html(hr: dict, is_jp: bool, fc: str) -> str:
     tp_s = fmt_px(tp_px, is_jp, fc) if tp_px > 0 else "-"
     sl_s = fmt_px(sl_px, is_jp, fc) if sl_px > 0 else "-"
     ent_s = fmt_px(ent_px, is_jp, fc) if ent_px > 0 else "-"
-    ext_s = fmt_px(ext_px, is_jp, fc) if ext_px > 0 else "-"
+    final_ext_s = fmt_px(final_ext_px, is_jp, fc) if final_ext_px > 0 else "-"
+    avg_ext_note = f"（50%分割加重平均: {fmt_px(ext_px, is_jp, fc)}）" if (half_px > 0 and half_hm and abs(final_ext_px - ext_px) > 1e-4) else ""
 
     step1 = (
         f"前日までの3階層MTF判定（<b>{html.escape(plan_s)}</b>）を受け、"
@@ -4895,7 +4897,7 @@ def _build_replay_narrative_html(hr: dict, is_jp: bool, fc: str) -> str:
         step2 = "＋1.0R半分利確ラインには未到達のまま、初期逆指値（SL）または時間軸・失速撤退ルールで管理を継続しました。"
 
     step3 = (
-        f"<b>{html.escape(ext_hm)}</b> に <b>{ext_s}</b> で最終決済（{html.escape(out_txt)}）。"
+        f"<b>{html.escape(ext_hm)}</b> に <b>{final_ext_s}</b>{avg_ext_note} で最終決済（{html.escape(out_txt)}）。"
         f"往復コスト差引後のネット損益は <b style='color:{res_col};'>{ret_v:+.2f}%（{r_v:+.2f}R ／ {prof_s}）</b> です。"
     )
 
@@ -4932,7 +4934,7 @@ def build_trade_replay_svg(df_hist: pd.DataFrame, hr: dict, is_jp: bool, fc: str
             sub = df_w.iloc[max(0, i_ent - 5):min(len(df_w), i_ext + 6)].copy()
             x_keys = sub[d_col].astype(str).tolist()
             ent_key, ext_key = ent_d, ext_d
-            half_key = ""
+            half_key = str(hr.get("half_hm") or "")
         else:
             if "_trade_date" not in df_hist.columns or "_bar_hm" not in df_hist.columns:
                 df_norm = normalize_ohlcv_df(df_hist, min_rows=3, full_code=fc)
@@ -4970,7 +4972,7 @@ def build_trade_replay_svg(df_hist: pd.DataFrame, hr: dict, is_jp: bool, fc: str
         idx_half = _find_idx(half_key, -1) if half_key else -1
 
         ent_px = float(hr.get("entry_price", c[idx_ent]) or c[idx_ent])
-        ext_px = float(hr.get("exit_price", c[idx_ext]) or c[idx_ext])
+        ext_px = float(hr.get("final_exit_px_raw") or hr.get("exit_price", c[idx_ext]) or c[idx_ext])
         tp_px = float(hr.get("tp_price_raw", 0.0) or 0.0)
         sl_px = float(hr.get("sl_price_raw", 0.0) or 0.0)
         half_px = float(hr.get("half_px_raw", 0.0) or 0.0)
@@ -6823,7 +6825,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
         existing_sl = load_single_fwd_ledger(ledger_key)
         stock_ledger = {"signals": dict(existing_sl.get("signals", {})), "verified": dict(existing_sl.get("verified", {})), "algo_ver": existing_sl.get("algo_ver", "")} if isinstance(existing_sl, dict) else {"signals": {}, "verified": {}, "algo_ver": ""}
 
-    ALGO_VERSION_TAG = "QWM35_100PT_LEAKFREE_FIX"
+    ALGO_VERSION_TAG = "QWM36_REPLAY_FIX_V2"
     ledger_mutated = False
     if stock_ledger.get("algo_ver") != ALGO_VERSION_TAG:
         stock_ledger["verified"], stock_ledger["algo_ver"] = {}, ALGO_VERSION_TAG
@@ -6938,7 +6940,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                 half_trig_px = round_to_tse_tick(min(raw_half_1d, entry_px + max(eff_tp - entry_px, 0.0) * 0.60) if eff_tp > entry_px else raw_half_1d, full_code, "ceil")
                 half_done, half_px, half_day_idx, half_date_act = False, 0.0, -1, ""
                 highest_high_1d = entry_px
-                pending_be, outcome, result_cat, exit_px, exit_date_act, hold_days_act, realized_ret, r_mult = None, "", "NOTRADE", 0.0, entry_d, 1, 0.0, 0.0
+                pending_be, outcome, result_cat, exit_px, final_exit_px_raw, exit_date_act, hold_days_act, realized_ret, r_mult = None, "", "NOTRADE", 0.0, 0.0, entry_d, 1, 0.0, 0.0
 
                 for d_i in range(len(span_d)):
                     row_d = span_d.iloc[d_i]
@@ -6952,6 +6954,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                         eff_sl = max(eff_sl, be_floor_1d, trail_cand_1d)
                     if d_i > 0 and do <= eff_sl:
                         sl_fill = apply_unfavorable_tick_slip(min(do, eff_sl), full_code, False)
+                        final_exit_px_raw = sl_fill
                         exit_px = (PARTIAL_RATIO * half_px + REMAINING_RATIO * sl_fill) if half_done else sl_fill
                         realized_ret = ((PARTIAL_RATIO * ((half_px - entry_px) / entry_px) + REMAINING_RATIO * ((sl_fill - entry_px) / entry_px)) - BASE_COST_RATE) if half_done else (((sl_fill - entry_px) / entry_px) - BASE_COST_RATE)
                         exit_date_act, hold_days_act = cur_d_str, d_i + 1
@@ -6960,6 +6963,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                         break
                     if dl <= eff_sl:
                         sl_fill = apply_unfavorable_tick_slip(eff_sl, full_code, False)
+                        final_exit_px_raw = sl_fill
                         exit_px = (PARTIAL_RATIO * half_px + REMAINING_RATIO * sl_fill) if half_done else sl_fill
                         realized_ret = ((PARTIAL_RATIO * ((half_px - entry_px) / entry_px) + REMAINING_RATIO * ((sl_fill - entry_px) / entry_px)) - BASE_COST_RATE) if half_done else (((sl_fill - entry_px) / entry_px) - BASE_COST_RATE)
                         exit_date_act, hold_days_act = cur_d_str, d_i + 1
@@ -6971,6 +6975,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                         if not half_done:
                             half_done = True; half_date_act = cur_d_str
                             half_px = min(max(do, half_trig_px) if (d_i > 0 and do >= half_trig_px) else half_trig_px, tp_fill)
+                        final_exit_px_raw = tp_fill
                         exit_px = PARTIAL_RATIO * half_px + REMAINING_RATIO * tp_fill
                         realized_ret = (PARTIAL_RATIO * ((half_px - entry_px) / entry_px) + REMAINING_RATIO * ((tp_fill - entry_px) / entry_px)) - BASE_COST_RATE
                         exit_date_act, hold_days_act = cur_d_str, d_i + 1
@@ -6988,6 +6993,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                         next_free_idx = max(next_free_idx, entry_idx + max_hold_days)
                         continue
                     close_fill = apply_unfavorable_tick_slip(float(span_d["Close"].iloc[-1]), full_code, False)
+                    final_exit_px_raw = close_fill
                     exit_px = (PARTIAL_RATIO * half_px + REMAINING_RATIO * close_fill) if half_done else close_fill
                     realized_ret = ((PARTIAL_RATIO * ((half_px - entry_px) / entry_px) + REMAINING_RATIO * ((close_fill - entry_px) / entry_px)) - BASE_COST_RATE) if half_done else (((close_fill - entry_px) / entry_px) - BASE_COST_RATE)
                     exit_date_act, hold_days_act = str(span_d["_d_str"].iloc[-1]), len(span_d)
@@ -6997,7 +7003,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                 next_free_idx = entry_idx + hold_days_act
                 ret_pct = realized_ret * 100.0; base_100_profit = (entry_px * BASE_LOT) * realized_ret
                 is_win_bool = True if result_cat == "WIN" else (False if result_cat == "LOSE" else None)
-                stock_ledger["verified"][entry_d] = {"date": exit_date_act, "entry_date": entry_d, "entry_hm": "09:00", "exit_date": exit_date_act, "exit_hm": exit_date_act, "half_hm": half_date_act, "half_px_raw": round(half_px, 4), "tp_price_raw": round(eff_tp, 4), "sl_price_raw": round(eff_sl, 4), "side": "LONG", "hold_days": hold_days_act, "signal_date": prev_d, "plan_short": plan_lbl, "entry_price": round(entry_px, 4), "exit_price": round(exit_px, 4), "entry_str": fmt_px(entry_px, is_jp, full_code), "exit_str": fmt_px(exit_px, is_jp, full_code), "outcome": outcome, "result_category": result_cat, "is_win": is_win_bool, "return_pct": round(ret_pct, 2), "r_mult": round(float(r_mult), 2), "base_100_profit": round(base_100_profit, 2)}
+                stock_ledger["verified"][entry_d] = {"date": exit_date_act, "entry_date": entry_d, "entry_hm": "09:00", "exit_date": exit_date_act, "exit_hm": exit_date_act, "half_hm": half_date_act, "half_px_raw": round(half_px, 4), "final_exit_px_raw": round(final_exit_px_raw, 4), "tp_price_raw": round(eff_tp, 4), "sl_price_raw": round(eff_sl, 4), "side": "LONG", "hold_days": hold_days_act, "signal_date": prev_d, "plan_short": plan_lbl, "entry_price": round(entry_px, 4), "exit_price": round(exit_px, 4), "entry_str": fmt_px(entry_px, is_jp, full_code), "exit_str": fmt_px(exit_px, is_jp, full_code), "outcome": outcome, "result_category": result_cat, "is_win": is_win_bool, "return_pct": round(ret_pct, 2), "r_mult": round(float(r_mult), 2), "base_100_profit": round(base_100_profit, 2)}
                 ledger_mutated = True
         except Exception as e_1d: record_system_error("record_and_verify_daily_Forward_test:1d", e_1d, f"Code: {full_code}")
     else:
@@ -7168,7 +7174,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                         half_tp_done, half_tp_px, half_tp_bar_idx, pending_be_sl = False, 0.0, -1, None
                         highest_high_5m, lowest_low_5m = 0.0, float("inf")
                         eff_tp, eff_sl, tp_delta, sl_delta, pullback_touched = 0.0, 0.0, 0.0, 0.0, False
-                        outcome, exit_px, result_category, realized_ret_rate, r_multiple_final = "", 0.0, "NOTRADE", 0.0, 0.0
+                        outcome, exit_px, final_exit_px_raw, result_category, realized_ret_rate, r_multiple_final = "", 0.0, 0.0, "NOTRADE", 0.0, 0.0
                         cum_pv, cum_pv2, cum_v, ema5, alpha_ema5 = 0.0, 0.0, 0.0, (float(n_bc[0]) if total_span_bars > 0 else p_close), 2.0 / 6.0
                         vwap_hist_list = []
                         saw_vol_fail, saw_slope_fail, saw_overheat_fail = False, False, False
@@ -7241,6 +7247,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                 # 1) 前バー末尾で予約された pending_exit_reason を先に当バー始値 bo で約定
                                 if pending_exit_reason and b_i > first_entry_bar:
                                     exec_out_px = apply_unfavorable_tick_slip(bo, full_code, is_long_entry_or_short_exit=is_short_sig)
+                                    final_exit_px_raw = round_to_tse_tick(exec_out_px, full_code, "nearest")
                                     realized_ret_rate, exit_px = _finalize_split_exit(exec_out_px)
                                     exit_hm_act = str(n_hms[b_i])
                                     win_lbl_p = "50%利確後EMAトレール利確" if pending_exit_reason == "TRAIL_EMA" else ("失速早期利確撤退" if pending_exit_reason == "STALL" else "時間軸プラス手仕舞い")
@@ -7263,6 +7270,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                     half_trigger_px = round_to_tse_tick(max(raw_half_s, avg_entry_px - max(avg_entry_px - eff_tp, 0.0) * 0.60) if eff_tp < avg_entry_px else raw_half_s, full_code, "floor")
                                     if (b_i > first_entry_bar and bo >= eff_sl) or bh >= eff_sl:
                                         sl_fill = apply_unfavorable_tick_slip(max(bo, eff_sl) if (b_i > first_entry_bar and bo >= eff_sl) else eff_sl, full_code, True)
+                                        final_exit_px_raw = round_to_tse_tick(sl_fill, full_code, "nearest")
                                         realized_ret_rate, exit_px = _finalize_split_exit(sl_fill)
                                         exit_hm_act = str(n_hms[b_i])
                                         outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "50%利確後トレールロック完遂", "構造的逆指値損切"); break
@@ -7271,6 +7279,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                         if not half_tp_done:
                                             half_tp_done = True; half_hm_act = str(n_hms[b_i])
                                             half_tp_px = max(min(bo, half_trigger_px) if (b_i > first_entry_bar and bo <= half_trigger_px) else half_trigger_px, tp_fill)
+                                        final_exit_px_raw = round_to_tse_tick(tp_fill, full_code, "nearest")
                                         realized_ret_rate, exit_px = _finalize_split_exit(tp_fill)
                                         exit_hm_act = str(n_hms[b_i])
                                         outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "50%分割＋下落目標到達", "目標決済"); break
@@ -7293,11 +7302,13 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                     is_limit_down_locked = bool(is_jp and lim_dn_chk > 0 and bl <= lim_dn_chk and bc <= lim_dn_chk)
                                     if (not is_limit_down_locked) and ((b_i > first_entry_bar and bo <= eff_sl) or bl <= eff_sl):
                                         sl_fill = apply_unfavorable_tick_slip(min(bo, eff_sl) if (b_i > first_entry_bar and bo <= eff_sl) else eff_sl, full_code, False)
+                                        final_exit_px_raw = round_to_tse_tick(sl_fill, full_code, "nearest")
                                         realized_ret_rate, exit_px = _finalize_split_exit(sl_fill)
                                         exit_hm_act = str(n_hms[b_i])
                                         outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "50%利確後トレールロック完遂", "構造的逆指値損切"); break
                                     elif is_limit_down_locked and b_i == total_span_bars - 1:
                                         sl_fill = max(bc * 0.97, 1.0)
+                                        final_exit_px_raw = round_to_tse_tick(sl_fill, full_code, "nearest")
                                         realized_ret_rate, exit_px = _finalize_split_exit(sl_fill)
                                         exit_hm_act = str(n_hms[b_i])
                                         outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "S安決済", "S安張り付き損切(約定不能ペナルティ)"); break
@@ -7306,6 +7317,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                         if not half_tp_done:
                                             half_tp_done = True; half_hm_act = str(n_hms[b_i])
                                             half_tp_px = min(max(bo, half_trigger_px) if (b_i > first_entry_bar and bo >= half_trigger_px) else half_trigger_px, tp_fill)
+                                        final_exit_px_raw = round_to_tse_tick(tp_fill, full_code, "nearest")
                                         realized_ret_rate, exit_px = _finalize_split_exit(tp_fill)
                                         exit_hm_act = str(n_hms[b_i])
                                         outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "50%分割＋最終目標到達", "目標決済"); break
@@ -7387,20 +7399,21 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                             else:
                                 no_trade_reason = "⚪ エントリー条件未到達・見送り (NO TRADE)"
                                 nt_code = "トリガー未達"
-                            outcome, avg_entry_px, exit_px, result_category, ret_pct, r_multiple_final, base_100_profit, entry_hm_act, exit_hm_act = no_trade_reason, sig_plan_px, sig_plan_px, "NOTRADE", 0.0, 0.0, 0.0, "-", "-"
+                            outcome, avg_entry_px, exit_px, final_exit_px_raw, result_category, ret_pct, r_multiple_final, base_100_profit, entry_hm_act, exit_hm_act = no_trade_reason, sig_plan_px, sig_plan_px, sig_plan_px, "NOTRADE", 0.0, 0.0, 0.0, "-", "-"
                         else:
                             nt_code = ""
                             if outcome == "":
                                 if entry_d in unconf_dates: continue
                                 side_tag = "[空売り]" if is_short_sig else "[買い]"
                                 close_fill = apply_unfavorable_tick_slip(float(n_bc[-1]), full_code, is_long_entry_or_short_exit=is_short_sig)
+                                final_exit_px_raw = round_to_tse_tick(close_fill, full_code, "nearest")
                                 realized_ret_rate, exit_px = _finalize_split_exit(close_fill)
                                 exit_hm_act = str(n_hms[-1]) if n_hms else "-"
                                 outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "最終大引け利確決済", "最終大引け損切決済")
                             ret_pct, base_100_profit = realized_ret_rate * 100.0, (avg_entry_px * BASE_LOT) * realized_ret_rate
 
-                        is_win_bool = True if result_cat == "WIN" else (False if result_cat == "LOSE" else None)
-                        stock_ledger["verified"][entry_d] = {"date": entry_d, "entry_date": entry_d, "entry_hm": entry_hm_act, "exit_date": entry_d, "exit_hm": exit_hm_act, "half_hm": half_hm_act, "half_px_raw": round(half_tp_px, 4), "tp_price_raw": round(eff_tp, 4), "sl_price_raw": round(eff_sl, 4), "side": "SHORT" if is_short_sig else "LONG", "hold_days": 1, "signal_date": prev_d, "plan_short": f"{sig_tactic}({sig_mode[:10]})", "entry_price": round(avg_entry_px, 4), "exit_price": round(exit_px, 4), "entry_str": fmt_px(avg_entry_px, is_jp, full_code) if result_category != "NOTRADE" else f"待機 {fmt_px(sig_plan_px, is_jp, full_code)}", "exit_str": fmt_px(exit_px, is_jp, full_code) if result_category != "NOTRADE" else "未約定", "outcome": outcome, "result_category": result_category, "notrade_reason_code": nt_code, "is_win": is_win_bool, "return_pct": round(ret_pct, 2), "r_mult": round(float(r_multiple_final), 2), "base_100_profit": round(base_100_profit, 2)}
+                        is_win_bool = True if result_category == "WIN" else (False if result_category == "LOSE" else None)
+                        stock_ledger["verified"][entry_d] = {"date": entry_d, "entry_date": entry_d, "entry_hm": entry_hm_act, "exit_date": entry_d, "exit_hm": exit_hm_act, "half_hm": half_hm_act, "half_px_raw": round(half_tp_px, 4), "final_exit_px_raw": round(final_exit_px_raw, 4), "tp_price_raw": round(eff_tp, 4), "sl_price_raw": round(eff_sl, 4), "side": "SHORT" if is_short_sig else "LONG", "hold_days": 1, "signal_date": prev_d, "plan_short": f"{sig_tactic}({sig_mode[:10]})", "entry_price": round(avg_entry_px, 4), "exit_price": round(exit_px, 4), "entry_str": fmt_px(avg_entry_px, is_jp, full_code) if result_category != "NOTRADE" else f"待機 {fmt_px(sig_plan_px, is_jp, full_code)}", "exit_str": fmt_px(exit_px, is_jp, full_code) if result_category != "NOTRADE" else "未約定", "outcome": outcome, "result_category": result_category, "notrade_reason_code": nt_code, "is_win": is_win_bool, "return_pct": round(ret_pct, 2), "r_mult": round(float(r_multiple_final), 2), "base_100_profit": round(base_100_profit, 2)}
                         ledger_mutated = True
                     except Exception as e_day: record_system_error("forward_test_day_loop", e_day, f"Code: {full_code}, Date: {prev_d}"); continue
         except Exception as e: record_system_error("record_and_verify_daily_Forward_test", e, f"Code: {full_code}")
