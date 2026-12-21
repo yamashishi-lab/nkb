@@ -7153,8 +7153,12 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                         lab_entry_ml_1m = [{"yAxis": cur_snap["fusion"]["fusion_half_r_px"], "lineStyle": {"color": "#facc15", "type": "dashed", "width": 1.1, "opacity": 0.65}, "label": _hb(f"+1.0R半分 {_fmt_cur(cur_snap['fusion']['fusion_half_r_px'], is_jp)}", "#fde047")}] if (cur_snap["fusion"].get("has_lab") and cp_c > 0 and abs(cur_snap["fusion"]["fusion_half_r_px"] - cp_c) / cp_c <= 0.08) else []
                         lab_tpsl_ml_1m = []
                         if active_lab and cp_c > 0:
-                            for lbl, ks, col, pos in (("TP", ("tp", "raw_tp"), "#10b981", "insideEndTop"), ("SL", ("sl", "raw_sl"), "#ef4444", "insideEndBottom")):
-                                v = float(active_lab.get(ks[0], active_lab.get(ks[1], 0.0)) or 0.0)
+                            is_long_1m = bool(cur_snap["fusion"]["is_long"]) if cur_snap["fusion"].get("has_lab") else (_extract_lab_side(active_lab) != "SHORT")
+                            tp_val_1m = float(cur_snap["fusion"]["fusion_tp_px"]) if cur_snap["fusion"].get("has_lab") else float(active_lab.get("tp", active_lab.get("raw_tp", 0.0)) or 0.0)
+                            sl_val_1m = float(cur_snap["fusion"]["fusion_sl_px"]) if cur_snap["fusion"].get("has_lab") else float(active_lab.get("sl", active_lab.get("raw_sl", 0.0)) or 0.0)
+                            tp_pos_1m = "insideEndTop" if is_long_1m else "insideEndBottom"
+                            sl_pos_1m = "insideEndBottom" if is_long_1m else "insideEndTop"
+                            for lbl, v, col, pos in (("TP", tp_val_1m, "#10b981", tp_pos_1m), ("SL", sl_val_1m, "#ef4444", sl_pos_1m)):
                                 if v > 0 and abs(v - cp_c) / cp_c <= 0.08:
                                     lab_tpsl_ml_1m.append({"yAxis": round(v, 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.1, "opacity": 0.68}, "label": _hb(f"{lbl} {_fmt_cur(v, is_jp)}", "#6ee7b7" if lbl == "TP" else "#fca5a5", pos)})
 
@@ -7406,8 +7410,12 @@ def render_deep_dive_page(init_code: str = "NVDA", init_style: str = "デイト�
                         lab_tpsl_ml_5m = []
                         lab_tpsl_hidden = False
                         if active_lab and cp_c > 0:
-                            for lbl, ks, col, pos in (("TP", ("tp", "raw_tp"), "#10b981", "insideEndTop"), ("SL", ("sl", "raw_sl"), "#ef4444", "insideEndBottom")):
-                                v = float(active_lab.get(ks[0], active_lab.get(ks[1], 0.0)) or 0.0)
+                            is_long_5m = bool(cur_snap["fusion"]["is_long"]) if cur_snap["fusion"].get("has_lab") else (_extract_lab_side(active_lab) != "SHORT")
+                            tp_val_5m = float(cur_snap["fusion"]["fusion_tp_px"]) if cur_snap["fusion"].get("has_lab") else float(active_lab.get("tp", active_lab.get("raw_tp", 0.0)) or 0.0)
+                            sl_val_5m = float(cur_snap["fusion"]["fusion_sl_px"]) if cur_snap["fusion"].get("has_lab") else float(active_lab.get("sl", active_lab.get("raw_sl", 0.0)) or 0.0)
+                            tp_pos_5m = "insideEndTop" if is_long_5m else "insideEndBottom"
+                            sl_pos_5m = "insideEndBottom" if is_long_5m else "insideEndTop"
+                            for lbl, v, col, pos in (("TP", tp_val_5m, "#10b981", tp_pos_5m), ("SL", sl_val_5m, "#ef4444", sl_pos_5m)):
                                 if v > 0:
                                     if abs(v - cp_c) / cp_c <= 0.12:
                                         lab_tpsl_ml_5m.append({"yAxis": round(v, 2), "lineStyle": {"color": col, "type": "dashed", "width": 1.1, "opacity": 0.68}, "label": _hb(f"{lbl} {_fmt_cur(v, is_jp)}", "#6ee7b7" if lbl == "TP" else "#fca5a5", pos)})
