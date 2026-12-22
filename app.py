@@ -252,7 +252,7 @@ UPCOMING_IPO_WATCHLIST = [
         "stage_label": "🟠 上場準備・承認監視候補（AI・クラウド）",
         "name": "Sakana AI（サカナAI）",
         "market": "東証プライム / グロース（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場検証中",
+        "listing_date_disp": "マルチソース上場実態検証中",
         "offer_info": "JPX/市場データ照合中",
         "bb_info": "JPX・Yahoo!ファイナンスIPO照合中",
         "lead_underwriter": "野村證券 / SMBC日興証券 / モルガン・スタンレー（観測）（※静的参考メモ・最新状況は公式リンク参照）",
@@ -269,7 +269,7 @@ UPCOMING_IPO_WATCHLIST = [
         "stage_label": "🟠 上場準備・承認監視候補（半導体・メモリ）",
         "name": "JSR（次世代半導体フォトレジスト再上場観測）",
         "market": "東証プライム（マルチソース再上場検証中）",
-        "listing_date_disp": "マルチソース上場検証中",
+        "listing_date_disp": "マルチソース上場実態検証中",
         "offer_info": "JPX/市場データ照合中",
         "bb_info": "JPX・Yahoo!ファイナンスIPO照合中",
         "lead_underwriter": "野村證券 / 大和証券 / みずほ証券（観測）（※静的参考メモ・最新状況は公式リンク参照）",
@@ -2242,17 +2242,15 @@ def render_admin_control_center():
                 if ok: save_llm_encrypted(in_gem_mod, in_gem_key); st.session_state["council_threads"] = {}; st.session_state["council_meta"] = {}; st.session_state["news_ai_deep_cache"] = {}; st.success(f"✅ {t_msg}")
                 else: st.error(f"❌ 接続テスト失敗:\n{t_msg}")
 
-        st.markdown("<hr style='margin:14px 0; border-color:rgba(56,189,248,0.25);'><h4>🐂 moomoo証券 API 暗号化設定（V1ハイブリッド相場・情報連携 ／ 自動売買は保留）</h4>", unsafe_allow_html=True)
+        st.markdown("<hr style='margin:14px 0; border-color:rgba(56,189,248,0.25);'><h4>🐂 moomoo証券 API 暗号化設定（日米リアルタイム優先連携 ／ 自動売買は保留）</h4>", unsafe_allow_html=True)
         mm_cur = load_moomoo_cfg()
-        st.caption("🔒 取引パスコード（暗証番号）は一切登録不要です。V1では米国株リアルタイム相場＋日米ニュース・決算情報APIが即座に稼働し、3ヶ月後のV2昇格後に下のトグルをONにすると日本株リアルタイムも有効化されます。")
+        st.caption("🔒 取引パスコード（暗証番号）は一切登録不要です。日本株・米国株ともに moomoo リアルタイム情報を優先利用し、エラーや権限不足時は yfinance へ自動フォールバックします。")
         in_mm_ak = st.text_input("🔑 moomoo AppKey ID (MOOMOO_APP_KEY)", value=mm_cur.get("app_key", ""), type="password", key="admin_mm_ak_input")
         in_mm_pk = st.text_area("🔐 moomoo Private Key PEM全文 (MOOMOO_PRIVATE_KEY)", value=mm_cur.get("private_key", ""), height=95, key="admin_mm_pk_input", placeholder="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----")
-        mc1, mc2 = st.columns([2, 1.5])
-        in_mm_url = mc1.text_input("🌐 REST Base URL", value=mm_cur.get("base_url", "https://webapi.moomoo.com"), key="admin_mm_url_input")
-        in_mm_jp = mc2.checkbox("🇯🇵 日本株リアルタイム有効化 (V2昇格後にON)", value=bool(mm_cur.get("jp_realtime_enabled", False)), key="admin_mm_jp_chk")
+        in_mm_url = st.text_input("🌐 REST Base URL", value=mm_cur.get("base_url", "https://webapi.moomoo.com"), key="admin_mm_url_input")
         mb1, mb2, mb3 = st.columns([1, 1, 1])
         if mb1.button("💾 moomoo API設定を暗号化保存", use_container_width=True):
-            ok_sv_m = save_moomoo_encrypted(in_mm_ak, in_mm_pk, in_mm_jp, in_mm_url)
+            ok_sv_m = save_moomoo_encrypted(in_mm_ak, in_mm_pk, True, in_mm_url)
             if not ok_sv_m:
                 st.warning("⚠️ Supabase同期に失敗した可能性があります（ローカルSQLiteのみ保存済）。")
             st.success("✅ moomoo AppKey / 秘密鍵を暗号化保存し、moomoo・プール関連キャッシュを即時リセットしました。")
@@ -2260,7 +2258,7 @@ def render_admin_control_center():
             with st.spinner("moomoo WebAPI (Ed25519署名) 接続テスト中..."):
                 ok_m, msg_m = test_moomoo_readonly_api(in_mm_ak, in_mm_pk, in_mm_url)
                 if ok_m:
-                    ok_sv_m = save_moomoo_encrypted(in_mm_ak, in_mm_pk, in_mm_jp, in_mm_url)
+                    ok_sv_m = save_moomoo_encrypted(in_mm_ak, in_mm_pk, True, in_mm_url)
                     if not ok_sv_m:
                         st.warning("⚠️ Supabase同期に失敗した可能性があります（ローカルSQLiteのみ保存済）。")
                     st.success(f"✅ {msg_m}")
@@ -2359,7 +2357,7 @@ def render_admin_control_center():
         audit_m = _compute_real_audit_metrics(); h_col = "#10b981" if audit_m["health_score"] >= 90 else ("#fde047" if audit_m["health_score"] >= 75 else "#ef4444")
         gem_stat_txt = "🟢 Gemini API 接続済 (AIマルチペルソナ合議稼働中)" if audit_m["gem_ok"] else "🟡 Gemini API 未接続 (統計ルールベース精密推論モード稼働中)"
         mm_cfg_e = load_moomoo_cfg()
-        mm_stat_txt = f"🟢 moomoo WebAPI 接続済 ({'日米リアルタイム' if mm_cfg_e.get('jp_realtime_enabled') else 'V1: 米国リアルタイム＋日米ニュース/決算補完'})" if (mm_cfg_e.get("app_key") and mm_cfg_e.get("private_key")) else "🟡 moomoo API 未設定 (yfinance＋RSS標準モード)"
+        mm_stat_txt = "🟢 moomoo WebAPI 接続済 (日米リアルタイム優先)" if (mm_cfg_e.get("app_key") and mm_cfg_e.get("private_key")) else "🟡 moomoo API 未設定 (yfinance＋RSS標準モード)"
         sb_stat_txt = "🟢 Supabase正常" if audit_m.get("sb_ok") else (f"🔴 Supabase異常 ({audit_m.get('sb_last_err','')})" if audit_m.get("sb_last_err") else "🟡 Supabase未設定(SQLiteのみ)")
         legacy_note = f" / 旧台帳:{audit_m.get('legacy_ledger_entries',0)}件" if audit_m.get("legacy_ledger_entries", 0) > 0 else ""
         sb_fwd_s = f"{audit_m.get('sb_ledger_entries', -1)}件" if int(audit_m.get("sb_ledger_entries", -1)) >= 0 else "未取得"
@@ -8058,36 +8056,16 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
         mm_cfg = load_moomoo_cfg()
         if not mm_cfg.get("app_key") or not mm_cfg.get("private_key"):
             return {}, {}
-        jp_ok = bool(mm_cfg.get("jp_realtime_enabled", False))
-        targets = [c for c in code_list if (not str(c).endswith(".T")) or jp_ok]
+        targets = [c for c in code_list if c]
         if not targets:
             return {}, {}
+        # 履歴クォータ枯渇(-12)とレート制限(-11)防止のため、LAB一覧スキャンは snapshot_batch のみに軽量化
         ov_map, extra_map = {}, {}
         snap_batch_map = fetch_moomoo_snapshots_batch(tuple(targets))
-
-        def _fetch_mm_single(cm: str):
-            df_m = fetch_moomoo_quote_klines(cm, "5m", 370)
-            cap_m = fetch_moomoo_capital_distribution(cm)
-            return cm, df_m, cap_m
-
-        with ThreadPoolExecutor(max_workers=min(len(targets), 6)) as ex_m:
-            fut_m = [ex_m.submit(_fetch_mm_single, c) for c in targets]
-            for fm in as_completed(fut_m):
-                try:
-                    cm, df_m, cap_m = fm.result()
-                    snap_m = snap_batch_map.get(str(cm).strip().upper(), {})
-                    has_k = bool(df_m is not None and not df_m.empty)
-                    if has_k:
-                        ov_map[cm] = df_m
-                    if has_k or cap_m or snap_m:
-                        extra_map[cm] = {"kline_active": has_k, "cap_dist": cap_m, "snapshot": snap_m}
-                except Exception:
-                    pass
         for cm in targets:
-            if cm not in extra_map:
-                snap_m = snap_batch_map.get(str(cm).strip().upper(), {})
-                if snap_m:
-                    extra_map[cm] = {"kline_active": False, "cap_dist": {}, "snapshot": snap_m}
+            snap_m = snap_batch_map.get(str(cm).strip().upper(), {})
+            if snap_m:
+                extra_map[cm] = {"kline_active": False, "cap_dist": {}, "snapshot": snap_m}
         return ov_map, extra_map
 
     buzz_map = _build_fast_buzz_from_bg_news(universe_tuple)
