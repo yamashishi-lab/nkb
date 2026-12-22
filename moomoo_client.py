@@ -407,7 +407,9 @@ def _trip_cb_from_payload_error(path: str, err_det: str) -> None:
     elif "ret_code=-12" in ed or "history quota" in ed:
         mm_cb_trip(path, 300.0, per_symbol=False)
     elif "ret_code=-9" in ed or "permission required" in ed:
-        mm_cb_trip(path, 600.0, per_symbol=True)
+        # snapshot は米国株と日本株を共有するため -9 でパス全体を遮断しない
+        if path != "/api/v1.0/quote/snapshot":
+            mm_cb_trip(path, 600.0, per_symbol=True)
 
 
 def moomoo_rest_get(
@@ -1006,49 +1008,69 @@ def fetch_moomoo_snapshots_batch(codes_tuple: tuple) -> dict:
     cfg = load_moomoo_cfg()
     if not cfg.get("app_key") or not cfg.get("private_key"):
         return {}
-    sym_to_fc = {}
+    sym_to_fc_us, sym_to_fc_jp = {}, {}
     for raw_c in codes_tuple:
         fc_u = str(raw_c or "").strip().upper()
         if not fc_u:
             continue
-        sym_to_fc[to_moomoo_symbol(fc_u)] = fc_u
-    if not sym_to_fc:
+        mm_s = to_moomoo_symbol(fc_u)
+        if fc_u.endswith(".T"):
+            sym_to_fc_jp[mm_s] = fc_u
+        else:
+            sym_to_fc_us[mm_s] = fc_u
+    if not sym_to_fc_us and not sym_to_fc_jp:
         return {}
-    syms = list(sym_to_fc.keys())
+
     out_map = {}
     err_chunks = 0
-    for i in range(0, len(syms), 50):
-        chunk = syms[i:i + 50]
-        try:
-            data = moomoo_rest_post("/api/v1.0/quote/snapshot", {"code_list": chunk}, timeout=4.2, diag_key="snapshot_batch")
-            if not isinstance(data, dict) or data.get("_mm_error"):
+    total_syms = len(sym_to_fc_us) + len(sym_to_fc_jp)
+    us_ok_cnt, jp_ok_cnt = 0, 0
+
+    for mkt_tag, s_map in (("US", sym_to_fc_us), ("JP", sym_to_fc_jp)):
+        syms = list(s_map.keys())
+        for i in range(0, len(syms), 50):
+            chunk = syms[i:i + 50]
+            try:
+                data = moomoo_rest_post(
+                    "/api/v1.0/quote/snapshot",
+                    {"code_list": chunk},
+                    timeout=4.2,
+                    diag_key=f"snapshot_batch_{mkt_tag}",
+                )
+                if not isinstance(data, dict) or data.get("_mm_error"):
+                    err_chunks += 1
+                    continue
+                d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
+                s_list = d_obj.get("snapshot_list") or d_obj.get("snapshotList") or d_obj.get("list") or data.get("snapshot_list") or data.get("snapshotList") or data.get("list") or []
+                if isinstance(s_list, list):
+                    for item in s_list:
+                        parsed = _parse_single_snapshot_item(item)
+                        sym_k = parsed.get("symbol", "")
+                        fc_k = s_map.get(sym_k) or (from_moomoo_symbol(sym_k) if sym_k else "")
+                        if fc_k and parsed:
+                            out_map[fc_k] = parsed
+                            if mkt_tag == "US":
+                                us_ok_cnt += 1
+                            else:
+                                jp_ok_cnt += 1
+                else:
+                    err_chunks += 1
+            except storage_kv.HttpResponseError as he:
                 err_chunks += 1
-                continue
-            d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
-            s_list = d_obj.get("snapshot_list") or d_obj.get("snapshotList") or d_obj.get("list") or data.get("snapshot_list") or data.get("snapshotList") or data.get("list") or []
-            if isinstance(s_list, list):
-                for item in s_list:
-                    parsed = _parse_single_snapshot_item(item)
-                    sym_k = parsed.get("symbol", "")
-                    fc_k = sym_to_fc.get(sym_k) or (from_moomoo_symbol(sym_k) if sym_k else "")
-                    if fc_k and parsed:
-                        out_map[fc_k] = parsed
-            else:
+                record_moomoo_diag(f"snapshot_batch_{mkt_tag}", False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
+            except Exception as e:
                 err_chunks += 1
-        except storage_kv.HttpResponseError as he:
-            err_chunks += 1
-            record_moomoo_diag("snapshot_batch", False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
-        except Exception as e:
-            err_chunks += 1
-            record_moomoo_diag("snapshot_batch", False, f"{type(e).__name__}: {str(e)[:120]}")
+                record_moomoo_diag(f"snapshot_batch_{mkt_tag}", False, f"{type(e).__name__}: {str(e)[:120]}")
+
+    detail_parts = f"US {us_ok_cnt}/{len(sym_to_fc_us)}, JP {jp_ok_cnt}/{len(sym_to_fc_jp)}"
     if out_map and err_chunks == 0:
-        record_moomoo_diag("snapshot_batch", True, f"一括取得成功 ({len(out_map)}/{len(syms)}銘柄)")
+        record_moomoo_diag("snapshot_batch", True, f"一括取得成功 ({len(out_map)}/{total_syms}銘柄: {detail_parts})")
     elif out_map and err_chunks > 0:
-        record_moomoo_diag("snapshot_batch", False, f"一部取得成功 ({len(out_map)}/{len(syms)}銘柄 / 失敗{err_chunks}チャンク)")
+        record_moomoo_diag("snapshot_batch", True, f"一部取得成功 ({len(out_map)}/{total_syms}銘柄: {detail_parts})")
     elif err_chunks > 0:
-        record_moomoo_diag("snapshot_batch", False, f"全チャンク失敗 (0/{len(syms)}銘柄 / 失敗{err_chunks}チャンク)")
+        record_moomoo_diag("snapshot_batch", False, f"全チャンク失敗 (0/{total_syms}銘柄 / 失敗{err_chunks}チャンク)")
     else:
-        record_moomoo_diag("snapshot_batch", False, f"スナップショット空応答 (0/{len(syms)}銘柄)")
+        record_moomoo_diag("snapshot_batch", False, f"スナップショット空応答 (0/{total_syms}銘柄)")
     return out_map
 
 
@@ -1528,9 +1550,9 @@ def fetch_moomoo_screener_movers(seed_items_for_fallback: tuple = (), excluded_c
         return []
     excluded_set = set(excluded_codes or ())
     out, seen = [], set()
-    markets = ["US", "JP"]
+    markets = ["US"]
     us_screener_failed = False
-    jp_screener_failed = False
+    jp_screener_failed = True
     for mkt in markets:
         try:
             m_now = now_market(mkt == "JP")
