@@ -66,6 +66,11 @@ _NAIVE_NEWS_TZ_LOGGED = False
 _MM_CB_LOCK = threading.RLock()
 _MM_CB_UNTIL = {}
 
+# レート制限（ret_code=-11）緩和用の簡易スロットリング
+_MM_RATE_LOCK = threading.Lock()
+_MM_LAST_REQ_TS = 0.0
+_MM_MIN_INTERVAL_SEC = 0.25
+
 _MM_PRIV_KEY_CACHE = {}
 
 _MM_CFG_LOCK = threading.RLock()
@@ -74,6 +79,16 @@ _MM_CFG_TTL_SEC = 10.0
 
 _CLEAR_HOOKS_LOCK = threading.RLock()
 _CACHE_CLEAR_HOOKS = []
+
+
+def _throttle_moomoo_req(min_interval: float = _MM_MIN_INTERVAL_SEC) -> None:
+    global _MM_LAST_REQ_TS
+    with _MM_RATE_LOCK:
+        now_t = time.monotonic()
+        wait_s = min_interval - (now_t - _MM_LAST_REQ_TS)
+        if wait_s > 0:
+            time.sleep(wait_s)
+        _MM_LAST_REQ_TS = time.monotonic()
 
 
 def register_cache_clear_hook(fn) -> None:
@@ -203,16 +218,11 @@ def load_moomoo_cfg(force_fresh: bool = False) -> dict:
     if not priv_key:
         priv_key = storage_kv.safe_get_env_or_secret("MOOMOO_PRIVATE_KEY")
     priv_key = str(priv_key or "").replace("\\n", "\n").strip()
-    if "jp_realtime_enabled" in raw:
-        jp_rt = bool(raw.get("jp_realtime_enabled"))
-    else:
-        env_jp = storage_kv.safe_get_env_or_secret("MOOMOO_JP_REALTIME").lower()
-        jp_rt = env_jp in ("1", "true", "yes", "on")
     base_url = str(raw.get("base_url") or storage_kv.safe_get_env_or_secret("MOOMOO_BASE_URL") or "https://webapi.moomoo.com").strip().rstrip("/")
     cfg_out = {
         "app_key": str(app_key or "").strip(),
         "private_key": priv_key,
-        "jp_realtime_enabled": jp_rt,
+        "jp_realtime_enabled": True,
         "base_url": base_url,
         "auto_trade_reserved": True,
     }
@@ -259,7 +269,7 @@ def clear_all_moomoo_caches() -> None:
 def save_moomoo_encrypted(
     app_key: str,
     private_key: str,
-    jp_realtime_enabled: bool,
+    jp_realtime_enabled: bool = True,
     base_url: str = "https://webapi.moomoo.com",
 ) -> bool:
     clean_ak = str(app_key or "").strip()
@@ -270,7 +280,7 @@ def save_moomoo_encrypted(
         {
             "enc_app_key": storage_kv.encrypt_secret_str(clean_ak) if clean_ak else "",
             "enc_private_key": storage_kv.encrypt_secret_str(clean_pk) if clean_pk else "",
-            "jp_realtime_enabled": bool(jp_realtime_enabled),
+            "jp_realtime_enabled": True,
             "base_url": clean_u,
             "auto_trade_reserved": True,
         },
@@ -298,10 +308,7 @@ def from_moomoo_symbol(sym: str) -> str:
 
 def can_use_moomoo_rt(full_code: str) -> bool:
     cfg = load_moomoo_cfg()
-    if not cfg.get("app_key") or not cfg.get("private_key"):
-        return False
-    fc_u = str(full_code or "").strip().upper()
-    return (not fc_u.endswith(".T")) or bool(cfg.get("jp_realtime_enabled", False))
+    return bool(cfg.get("app_key") and cfg.get("private_key"))
 
 
 def normalize_moomoo_query(query_str: str) -> str:
@@ -393,6 +400,16 @@ def check_moomoo_payload_error(data: dict) -> tuple:
     return False, ""
 
 
+def _trip_cb_from_payload_error(path: str, err_det: str) -> None:
+    ed = str(err_det or "").lower()
+    if "ret_code=-11" in ed or "rate limit" in ed:
+        mm_cb_trip(path, 45.0, per_symbol=False)
+    elif "ret_code=-12" in ed or "history quota" in ed:
+        mm_cb_trip(path, 300.0, per_symbol=False)
+    elif "ret_code=-9" in ed or "permission required" in ed:
+        mm_cb_trip(path, 600.0, per_symbol=True)
+
+
 def moomoo_rest_get(
     path: str,
     query_str: str = "",
@@ -412,6 +429,7 @@ def moomoo_rest_get(
     if not ak or not pk:
         record_moomoo_diag(d_key, False, "APIキー未設定")
         return {"_mm_error": True, "detail": "APIキー未設定"}
+    _throttle_moomoo_req()
     norm_q = normalize_moomoo_query(query_str)
     hdrs = build_moomoo_signed_headers(ak, pk, "GET", path, query_str=norm_q)
     full_url = f"{bu}{path}?{norm_q}" if norm_q else f"{bu}{path}"
@@ -429,6 +447,7 @@ def moomoo_rest_get(
     data = json.loads(raw_b.decode("utf-8", errors="ignore"))
     is_err, err_det = check_moomoo_payload_error(data)
     if is_err:
+        _trip_cb_from_payload_error(path, err_det)
         record_moomoo_diag(d_key, False, f"APIエラー応答: {err_det[:150]}")
         out_err = dict(data) if isinstance(data, dict) else {}
         out_err["_mm_error"] = True
@@ -456,6 +475,7 @@ def moomoo_rest_post(
     if not ak or not pk:
         record_moomoo_diag(d_key, False, "APIキー未設定")
         return {"_mm_error": True, "detail": "APIキー未設定"}
+    _throttle_moomoo_req()
     body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     hdrs = build_moomoo_signed_headers(ak, pk, "POST", path, query_str="", body_bytes=body_bytes)
     hdrs["Content-Type"] = "application/json"
@@ -474,6 +494,7 @@ def moomoo_rest_post(
     data = json.loads(raw_b.decode("utf-8", errors="ignore"))
     is_err, err_det = check_moomoo_payload_error(data)
     if is_err:
+        _trip_cb_from_payload_error(path, err_det)
         record_moomoo_diag(d_key, False, f"APIエラー応答: {err_det[:150]}")
         out_err = dict(data) if isinstance(data, dict) else {}
         out_err["_mm_error"] = True
@@ -507,7 +528,7 @@ def test_moomoo_readonly_api(app_key: str, private_key: str, base_url: str = "ht
             return False, f"API応答エラー: {data.get('detail', '')[:160]}"
         code_val = data.get("code", data.get("retType", 0))
         if is_mm_ok_code(code_val) and ("data" in data or "trading_days" in str(data)):
-            return True, "moomoo WebAPI (Ed25519署名認証) 接続成功（V1 米国株チャート・情報系利用可能 / 自動売買は保留中）"
+            return True, "moomoo WebAPI (Ed25519署名認証) 接続成功（日米リアルタイム優先モード稼働中）"
         return False, f"API応答エラー: {str(data)[:160]}"
     except storage_kv.HttpResponseError as he:
         return False, f"HTTP {he.code}: {he.body[:140] or he.reason}"
@@ -704,9 +725,6 @@ def fetch_moomoo_quote_klines(full_code: str, interval: str = "5m", count: int =
         record_moomoo_diag(f"kline_{interval}", False, "APIキー未設定")
         return None
     is_jp = str(full_code).strip().upper().endswith(".T")
-    if is_jp and not cfg.get("jp_realtime_enabled", False):
-        record_moomoo_diag(f"kline_{interval}", False, "日本株RT設定OFFのためスキップ")
-        return None
     sym = to_moomoo_symbol(full_code)
     ktype = 1 if interval == "1m" else (2 if interval == "1d" else 6)
     num_clamped = min(max(int(count), 10), 370)
@@ -988,13 +1006,10 @@ def fetch_moomoo_snapshots_batch(codes_tuple: tuple) -> dict:
     cfg = load_moomoo_cfg()
     if not cfg.get("app_key") or not cfg.get("private_key"):
         return {}
-    jp_ok = bool(cfg.get("jp_realtime_enabled", False))
     sym_to_fc = {}
     for raw_c in codes_tuple:
         fc_u = str(raw_c or "").strip().upper()
         if not fc_u:
-            continue
-        if fc_u.endswith(".T") and not jp_ok:
             continue
         sym_to_fc[to_moomoo_symbol(fc_u)] = fc_u
     if not sym_to_fc:
@@ -1460,8 +1475,7 @@ def fetch_moomoo_market_state() -> dict:
     cfg = load_moomoo_cfg()
     if not cfg.get("app_key") or not cfg.get("private_key"):
         return {}
-    jp_ok = bool(cfg.get("jp_realtime_enabled", False))
-    code_list = ["US.NVDA", "JP.7203"] if jp_ok else ["US.NVDA"]
+    code_list = ["US.NVDA", "JP.7203"]
     try:
         data = moomoo_rest_post(
             "/api/v1.0/quote/market-state",
@@ -1469,7 +1483,7 @@ def fetch_moomoo_market_state() -> dict:
             timeout=3.5,
             diag_key="market_state",
         )
-        if (not isinstance(data, dict) or data.get("_mm_error")) and jp_ok:
+        if not isinstance(data, dict) or data.get("_mm_error"):
             data = moomoo_rest_post(
                 "/api/v1.0/quote/market-state",
                 {"code_list": ["US.NVDA"]},
@@ -1514,8 +1528,9 @@ def fetch_moomoo_screener_movers(seed_items_for_fallback: tuple = (), excluded_c
         return []
     excluded_set = set(excluded_codes or ())
     out, seen = [], set()
-    markets = ["US", "JP"] if cfg.get("jp_realtime_enabled", False) else ["US"]
+    markets = ["US", "JP"]
     us_screener_failed = False
+    jp_screener_failed = False
     for mkt in markets:
         try:
             m_now = now_market(mkt == "JP")
@@ -1539,12 +1554,16 @@ def fetch_moomoo_screener_movers(seed_items_for_fallback: tuple = (), excluded_c
             if not isinstance(data, dict) or data.get("_mm_error"):
                 if mkt == "US":
                     us_screener_failed = True
+                else:
+                    jp_screener_failed = True
                 continue
             d_obj = data.get("data") if isinstance(data.get("data"), dict) else {}
             s_list = d_obj.get("list") or d_obj.get("items") or d_obj.get("stock_list") or d_obj.get("stockList") or data.get("list") or []
             if not isinstance(s_list, list) or not s_list:
                 if mkt == "US":
                     us_screener_failed = True
+                else:
+                    jp_screener_failed = True
                 continue
             added_mkt = 0
             for it in s_list[:10]:
@@ -1571,46 +1590,64 @@ def fetch_moomoo_screener_movers(seed_items_for_fallback: tuple = (), excluded_c
                 record_moomoo_diag(f"stock_screen_{mkt}", True, f"{added_mkt}件抽出")
             elif mkt == "US":
                 us_screener_failed = True
+            else:
+                jp_screener_failed = True
         except storage_kv.HttpResponseError as he:
             if mkt == "US":
                 us_screener_failed = True
+            else:
+                jp_screener_failed = True
             record_moomoo_diag(f"stock_screen_{mkt}", False, f"HTTP {he.code}: {he.body[:120] or he.reason}")
         except Exception as e:
             if mkt == "US":
                 us_screener_failed = True
+            else:
+                jp_screener_failed = True
             record_moomoo_diag(f"stock_screen_{mkt}", False, f"{type(e).__name__}: {str(e)[:120]}")
 
-    if (us_screener_failed or not any(not x[0].endswith(".T") for x in out)) and seed_items_for_fallback:
-        us_seed_items = [it for it in seed_items_for_fallback if not str(it[0]).endswith(".T") and it[0] not in excluded_set]
-        us_seed_codes = tuple(it[0] for it in us_seed_items)
-        snap_map = fetch_moomoo_snapshots_batch(us_seed_codes)
-        if snap_map:
-            scored_snaps = []
-            for c_u, n_u, g_u, t_u in us_seed_items:
-                sp = snap_map.get(c_u)
-                if not isinstance(sp, dict):
-                    continue
-                px_v = _safe_float(sp.get("last_price"), 0.0) or 0.0
-                if px_v <= 0:
-                    continue
-                tr_v = _safe_float(sp.get("turnover_rate"), 0.0) or 0.0
-                vol_v = _safe_float(sp.get("volume"), 0.0) or 0.0
-                chg_v = _safe_float(sp.get("change_rate"), 0.0) or 0.0
-                pc_v = _safe_float(sp.get("prev_close"), 0.0) or 0.0
-                if chg_v == 0.0 and pc_v > 0:
-                    chg_v = ((px_v - pc_v) / pc_v) * 100.0
-                rank_sc = tr_v * 12.0 + abs(chg_v) * 4.0 + math.log10(max(vol_v, 1.0)) * 1.5
-                scored_snaps.append((rank_sc, (c_u, n_u, g_u, t_u, "🐂 moomooスナップショット選抜", _safe_float(sp.get("market_cap"), 0.0) or 0.0)))
-            scored_snaps.sort(key=lambda x: x[0], reverse=True)
-            fb_added = 0
-            for _, tup_item in scored_snaps[:8]:
-                if tup_item[0] not in seen:
-                    seen.add(tup_item[0])
-                    out.append(tup_item)
-                    fb_added += 1
-            if fb_added > 0:
-                record_moomoo_diag("stock_screen_US", True, f"代替スナップショット選抜 {fb_added}件抽出")
-    return out[:12]
+    def _fallback_snapshot_select(mkt_tag: str, is_jp_fb: bool, limit_n: int = 8) -> None:
+        seed_items = [
+            it for it in seed_items_for_fallback
+            if (str(it[0]).endswith(".T") == is_jp_fb) and it[0] not in excluded_set
+        ]
+        if not seed_items:
+            return
+        seed_codes = tuple(it[0] for it in seed_items)
+        snap_map = fetch_moomoo_snapshots_batch(seed_codes)
+        if not snap_map:
+            return
+        scored_snaps = []
+        for c_u, n_u, g_u, t_u in seed_items:
+            sp = snap_map.get(c_u)
+            if not isinstance(sp, dict):
+                continue
+            px_v = _safe_float(sp.get("last_price"), 0.0) or 0.0
+            if px_v <= 0:
+                continue
+            tr_v = _safe_float(sp.get("turnover_rate"), 0.0) or 0.0
+            vol_v = _safe_float(sp.get("volume"), 0.0) or 0.0
+            chg_v = _safe_float(sp.get("change_rate"), 0.0) or 0.0
+            pc_v = _safe_float(sp.get("prev_close"), 0.0) or 0.0
+            if chg_v == 0.0 and pc_v > 0:
+                chg_v = ((px_v - pc_v) / pc_v) * 100.0
+            rank_sc = tr_v * 12.0 + abs(chg_v) * 4.0 + math.log10(max(vol_v, 1.0)) * 1.5
+            scored_snaps.append((rank_sc, (c_u, n_u, g_u, t_u, "🐂 moomooスナップショット選抜", _safe_float(sp.get("market_cap"), 0.0) or 0.0)))
+        scored_snaps.sort(key=lambda x: x[0], reverse=True)
+        fb_added = 0
+        for _, tup_item in scored_snaps[:limit_n]:
+            if tup_item[0] not in seen:
+                seen.add(tup_item[0])
+                out.append(tup_item)
+                fb_added += 1
+        if fb_added > 0:
+            record_moomoo_diag(f"stock_screen_{mkt_tag}", True, f"代替スナップショット選抜 {fb_added}件抽出")
+
+    if seed_items_for_fallback:
+        if us_screener_failed or not any(not x[0].endswith(".T") for x in out):
+            _fallback_snapshot_select("US", is_jp_fb=False, limit_n=8)
+        if jp_screener_failed or not any(x[0].endswith(".T") for x in out):
+            _fallback_snapshot_select("JP", is_jp_fb=True, limit_n=6)
+    return out[:14]
 
 
 def probe_moomoo_v1_capabilities(app_key: str = "", private_key: str = "", base_url: str = "") -> list:
@@ -1657,7 +1694,8 @@ def probe_moomoo_v1_capabilities(app_key: str = "", private_key: str = "", base_
         except Exception as e:
             return {"name": p_name, "endpoint": p_path, "ok": False, "status": f"🔴 {type(e).__name__}", "detail": str(e)[:100]}
 
-    with ThreadPoolExecutor(max_workers=5) as ex_p:
+    # レート制限（ret_code=-11）回避のため 2並列に制限して実行
+    with ThreadPoolExecutor(max_workers=2) as ex_p:
         futs = [ex_p.submit(_run_one, pi) for pi in probes]
         for f in futs:
             results.append(f.result())
