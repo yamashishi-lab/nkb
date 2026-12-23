@@ -100,7 +100,18 @@ _supabase_rest_list_prefix = storage_kv.supabase_rest_list_prefix
 
 GEMINI_MODELS = ["gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite-preview", "gemini-2.5-flash", "gemini-2.5-pro"]
 GEMINI_MODEL_DISPLAY_NAMES = {"gemini-3-flash-preview": "Gemini 3 Flash Preview (推奨・最新高速マルチモーダル)", "gemini-3.1-pro-preview": "Gemini 3.1 Pro Preview (最新フラッグシップ高推論モデル)", "gemini-3.1-flash-lite-preview": "Gemini 3.1 Flash-Lite Preview (超軽量・高速モデル)", "gemini-2.5-flash": "Gemini 2.5 Flash (従来標準モデル)", "gemini-2.5-pro": "Gemini 2.5 Pro (従来高推論モデル)"}
-DYNAMIC_GENRES = ["半導体・前工程・検査", "AI・防衛・国策", "AI電力・超電導・電線", "宇宙・量子・次世代テック", "小型急騰・仕手・モメンタム", "その他・一般主力"]
+DYNAMIC_GENRES = [
+    "半導体・前工程・検査",
+    "AI・ソフトウェア・SaaS",
+    "防衛・重工・造船",
+    "AI電力・原発・電線",
+    "宇宙・量子・ロボット",
+    "金融・銀行・フィンテック",
+    "総合商社・資源・エネルギー",
+    "バイオ・創薬・ヘルスケア",
+    "エンタメ・IP・消費グロース",
+    "小型急騰・仕手・モメンタム",
+]
 
 STYLE_SPEC = {
     "スキャルピング": {"pfx": "スキャルピング", "tf": "5m", "max_hold_days": 1, "allow_short": True, "atr_sl_mult": 0.45, "sl_min_pct": 0.004, "sl_max_pct": 0.015, "rr_mult": 1.8, "tp_min_pct": 0.007, "tp_max_pct": 0.027, "lot_mul": 1.5, "w": (1.3, 1.2, 2.5, 0.6, 0.25), "dur": "9:05〜11:00 前場集中・次バー始値約定 → 当日大引け完結", "beg_title": "スキャルピング実戦講座"},
@@ -114,45 +125,151 @@ def get_style_spec(style: str) -> dict:
     return STYLE_SPEC.get(pfx, STYLE_SPEC["デイトレード"])
 
 GLOBAL_MARKET_TICKERS = [
-    ("8035.T", "東京エレクトロン", "半導体・前工程・検査", "前工程コータ/エッチャ世界首位"), ("6857.T", "アドバンテスト", "半導体・前工程・検査", "GPU/HBMテスタ独占"), ("6920.T", "レーザーテック", "半導体・前工程・検査", "EUVマスクブランクス検査100%独占"),
-    ("6146.T", "ディスコ", "半導体・前工程・検査", "切断・研削ダイサ世界シェア圧倒的"), ("6723.T", "ルネサスエレクトロニクス", "半導体・前工程・検査", "車載マイコン・エッジAI半導体"), ("7735.T", "SCREEN-HD", "半導体・前工程・検査", "ウエハ洗浄装置グローバルリーダー"),
-    ("NVDA", "NVIDIA", "半導体・前工程・検査", "AIアクセラレータ・CUDA独占覇権"), ("TSM", "TSMC", "半導体・前工程・検査", "最先端2nmファウンドリ受託世界首位"), ("ARM", "Arm-Holdings", "半導体・前工程・検査", "超省電力AIプロセッサIP"),
-    ("7011.T", "三菱重工業", "AI・防衛・国策", "防衛予算国策倍増・スタンドオフミサイル"), ("7012.T", "川崎重工業", "AI・防衛・国策", "潜水艦・防衛航空機・液体水素"), ("7013.T", "IHI", "AI・防衛・国策", "航空防衛エンジン・宇宙ロケット"),
-    ("9984.T", "ソフトバンクG", "AI・防衛・国策", "Arm親会社・超知能AIエコシステム投資"), ("3778.T", "さくらインターネット", "AI・防衛・国策", "政府認定・国策GPUクラウド基盤"), ("PLTR", "パランティア", "AI・防衛・国策", "防衛省・米軍AIオントロジー統制"),
-    ("5803.T", "フジクラ", "AI電力・超電導・電線", "AIデータセンター向け超高密度光配線"), ("5801.T", "古河電気工業", "AI電力・超電導・電線", "超高圧送電ケーブル・AI光通信"), ("5802.T", "住友電気工業", "AI電力・超電導・電線", "超高圧電力インフラ・車載ワイヤハーネス"),
-    ("6501.T", "日立製作所", "AI電力・超電導・電線", "送配電グリッド・グローバルインフラDX"), ("9501.T", "東京電力HD", "AI電力・超電導・電線", "柏崎刈羽原発再稼働・AI電力供給"), ("VST", "ビストラ", "AI電力・超電導・電線", "米AIデータセンター原子力直結電力"),
-    ("5595.T", "QPS研究所", "宇宙・量子・次世代テック", "小型SAR防衛衛星コンステレーション"), ("186A.T", "アストロスケール", "宇宙・量子・次世代テック", "宇宙デブリ除去・軌道上サービス世界初"), ("TSLA", "テスラ", "宇宙・量子・次世代テック", "FSD自律走行・Optimus人型ロボット"),
-    ("IONQ", "アイオンQ", "宇宙・量子・次世代テック", "イオントラップ型商用量子コンピュータ"), ("RGTI", "リゲッティ・コンピューティング", "宇宙・量子・次世代テック", "超伝導量子プロセッサ"), ("5253.T", "カバー", "小型急騰・仕手・モメンタム", "VTuber世界展開・グロース売買代金首位"),
-    ("216A.T", "タイミー", "小型急騰・仕手・モメンタム", "スキマバイト市場独占・HRビッグデータ"), ("3350.T", "メタプラネット", "小型急騰・仕手・モメンタム", "ビットコイン大量蓄積トレジャリー戦略"), ("4478.T", "フリー", "小型急騰・仕手・モメンタム", "クラウドSaaS・統合ERP"),
-    ("4165.T", "プレイド", "小型急騰・仕手・モメンタム", "CXプラットフォーム・リアルタイム解析")
+    ("8035.T", "東京エレクトロン", "半導体・前工程・検査", "前工程コータ/エッチャ世界首位"),
+    ("6857.T", "アドバンテスト", "半導体・前工程・検査", "GPU/HBMテスタ独占"),
+    ("6920.T", "レーザーテック", "半導体・前工程・検査", "EUVマスクブランクス検査100%独占"),
+    ("6146.T", "ディスコ", "半導体・前工程・検査", "切断・研削ダイサ世界シェア圧倒的"),
+    ("6723.T", "ルネサスエレクトロニクス", "半導体・前工程・検査", "車載マイコン・エッジAI半導体"),
+    ("7735.T", "SCREEN-HD", "半導体・前工程・検査", "ウエハ洗浄装置グローバルリーダー"),
+    ("NVDA", "NVIDIA", "半導体・前工程・検査", "AIアクセラレータ・CUDA独占覇権"),
+    ("TSM", "TSMC", "半導体・前工程・検査", "最先端2nmファウンドリ受託世界首位"),
+    ("ARM", "Arm-Holdings", "半導体・前工程・検査", "超省電力AIプロセッサIP"),
+    ("9984.T", "ソフトバンクG", "AI・ソフトウェア・SaaS", "Arm親会社・超知能AIエコシステム投資"),
+    ("3778.T", "さくらインターネット", "AI・ソフトウェア・SaaS", "政府認定・国策GPUクラウド基盤"),
+    ("PLTR", "パランティア", "AI・ソフトウェア・SaaS", "防衛省・米軍AIオントロジー統制"),
+    ("MSFT", "Microsoft", "AI・ソフトウェア・SaaS", "Azure AI・OpenAI最大出資パートナー"),
+    ("7011.T", "三菱重工業", "防衛・重工・造船", "防衛予算国策倍増・スタンドオフミサイル"),
+    ("7012.T", "川崎重工業", "防衛・重工・造船", "潜水艦・防衛航空機・液体水素"),
+    ("7013.T", "IHI", "防衛・重工・造船", "航空防衛エンジン・宇宙ロケット"),
+    ("5803.T", "フジクラ", "AI電力・原発・電線", "AIデータセンター向け超高密度光配線"),
+    ("5801.T", "古河電気工業", "AI電力・原発・電線", "超高圧送電ケーブル・AI光通信"),
+    ("5802.T", "住友電気工業", "AI電力・原発・電線", "超高圧電力インフラ・車載ワイヤハーネス"),
+    ("6501.T", "日立製作所", "AI電力・原発・電線", "送配電グリッド・グローバルインフラDX"),
+    ("9501.T", "東京電力HD", "AI電力・原発・電線", "柏崎刈羽原発再稼働・AI電力供給"),
+    ("VST", "ビストラ", "AI電力・原発・電線", "米AIデータセンター原子力直結電力"),
+    ("5595.T", "QPS研究所", "宇宙・量子・ロボット", "小型SAR防衛衛星コンステレーション"),
+    ("186A.T", "アストロスケール", "宇宙・量子・ロボット", "宇宙デブリ除去・軌道上サービス世界初"),
+    ("TSLA", "テスラ", "宇宙・量子・ロボット", "FSD自律走行・Optimus人型ロボット"),
+    ("IONQ", "アイオンQ", "宇宙・量子・ロボット", "イオントラップ型商用量子コンピュータ"),
+    ("RGTI", "リゲッティ・コンピューティング", "宇宙・量子・ロボット", "超伝導量子プロセッサ"),
+    ("8306.T", "三菱UFJフィナンシャルG", "金融・銀行・フィンテック", "金利上昇メリット・メガバンク首位"),
+    ("8058.T", "三菱商事", "総合商社・資源・エネルギー", "総合商社・資源・AIインフラ投資"),
+    ("4565.T", "ネクセラファーマ", "バイオ・創薬・ヘルスケア", "GPCR創薬・大型ライセンス提携"),
+    ("5253.T", "カバー", "エンタメ・IP・消費グロース", "VTuber世界展開・グロース売買代金首位"),
+    ("216A.T", "タイミー", "エンタメ・IP・消費グロース", "スキマバイト市場独占・HRビッグデータ"),
+    ("3350.T", "メタプラネット", "小型急騰・仕手・モメンタム", "ビットコイン大量蓄積トレジャリー戦略"),
+    ("4478.T", "フリー", "小型急騰・仕手・モメンタム", "クラウドSaaS・統合ERP"),
+    ("4165.T", "プレイド", "小型急騰・仕手・モメンタム", "CXプラットフォーム・リアルタイム解析"),
 ]
 
 # 要手動確認: 4483.T / 260A.T / 6594.T / 3436.T の現在の上場・取引ステータスを根拠日付付きで確認し維持または除外すること
 DELISTED_OR_INVALID_CODES = {"4483.T", "260A.T", "6594.T", "3436.T"}
 
 EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
-    ("4063.T", "信越化学工業", "半導体・前工程・検査", "半導体シリコンウエハ世界首位"), ("6526.T", "ソシオネクスト", "半導体・前工程・検査", "先端カスタムSoCファブレス・AI半導体"), ("6525.T", "KOKUSAI ELECTRIC", "半導体・前工程・検査", "縦型成膜装置世界首位・最先端メモリ製造"),
-    ("4369.T", "トリケミカル研究所", "半導体・前工程・検査", "最先端半導体向けHigh-k絶縁膜材料"), ("6254.T", "野村マイクロ・サイエンス", "半導体・前工程・検査", "半導体向け超純水装置"), ("6315.T", "TOWA", "半導体・前工程・検査", "HBM向けモールディング装置世界首位"),
-    ("6871.T", "日本マイクロニクス", "半導体・前工程・検査", "HBM・DRAM向けプローブカード"), ("6323.T", "ローツェ", "半導体・前工程・検査", "半導体ウエハ搬送ロボット"), ("7741.T", "HOYA", "半導体・前工程・検査", "EUVマスクブランクス世界双璧"),
-    ("6981.T", "村田製作所", "半導体・前工程・検査", "積層セラミックコンデンサ(MLCC)世界首位"), ("6367.T", "ダイキン工業", "AI電力・超電導・電線", "AIデータセンター向け高効率空調・冷却システム"), ("6758.T", "ソニーグループ", "AI・防衛・国策", "イメージセンサ・エンタメIP"),
-    ("6701.T", "NEC", "AI・防衛・国策", "防衛通信・顔認証・国策AI"), ("6702.T", "富士通", "AI・防衛・国策", "スーパーコンピュータ・防衛DX"), ("9432.T", "NTT", "AI電力・超電導・電線", "IOWN光電融合・次世代通信インフラ"),
-    ("9433.T", "KDDI", "AI・防衛・国策", "AIデータセンター・Starlink連携"), ("4385.T", "メルカリ", "小型急騰・仕手・モメンタム", "フリマプラットフォーム・フィンテック"), ("6532.T", "ベイカレント", "AI・防衛・国策", "総合DX戦略コンサルティング・高収益成長"),
-    ("3993.T", "PKSHA Technology", "AI・防衛・国策", "アルゴリズム実装・企業向けAI"), ("5574.T", "ABEJA", "AI・防衛・国策", "生成AI基盤プラットフォーム"), ("9166.T", "GENDA", "小型急騰・仕手・モメンタム", "エンタメM&Aロールアップ成長株"),
-    ("5032.T", "ANYCOLOR", "小型急騰・仕手・モメンタム", "VTuberグループ運営・高収益IPモデル"), ("4592.T", "サンバイオ", "小型急騰・仕手・モメンタム", "再生細胞薬バイオモメンタム"), ("4565.T", "ネクセラファーマ", "小型急騰・仕手・モメンタム", "GPCR創薬・大型ライセンス提携"),
-    ("5838.T", "楽天銀行", "AI・防衛・国策", "金利上昇恩恵・ネット銀行フィンテック首位"), ("190A.T", "Chordia Therapeutics", "小型急騰・仕手・モメンタム", "創薬バイオベンチャー"), ("247A.T", "Aiロボティクス", "AI・防衛・国策", "AIマーケティング・D2C急成長"),
-    ("4194.T", "ビジョナル", "AI・防衛・国策", "ハイクラスHRテック・クラウド人材基盤"), ("278A.T", "Terra Drone", "宇宙・量子・次世代テック", "産業用ドローン・空飛ぶクルマ運航管理"), ("285A.T", "キオクシアHD", "半導体・前工程・検査", "次世代3D NANDフラッシュメモリ"),
-    ("290A.T", "Synspective", "宇宙・量子・次世代テック", "小型SAR衛星コンステレーション"), ("9348.T", "ispace", "宇宙・量子・次世代テック", "民間月面探査・シスルナ経済圏"), ("7014.T", "名村造船所", "AI・防衛・国策", "造船国策・防衛艦艇建造"),
-    ("7003.T", "三井E&S", "AI・防衛・国策", "船舶エンジン・港湾クレーン国策"), ("6503.T", "三菱電機", "AI・防衛・国策", "防衛レーダー・パワー半導体"), ("6946.T", "日本アビオニクス", "AI・防衛・国策", "防衛情報表示システム・赤外線"),
-    ("7721.T", "東京計器", "AI・防衛・国策", "防衛航空計器・マイクロ波"), ("6208.T", "石川製作所", "AI・防衛・国策", "防衛機器・地政学テーマ"), ("4274.T", "細谷火工", "AI・防衛・国策", "自衛隊向け火工品・防衛関連"),
-    ("9502.T", "中部電力", "AI電力・超電導・電線", "浜岡原発・データセンター電力供給"), ("9503.T", "関西電力", "AI電力・超電導・電線", "原発稼働率首位・AI電力インフラ"), ("1942.T", "関電工", "AI電力・超電導・電線", "データセンター電気設備工事"),
-    ("1951.T", "エクシオグループ", "AI電力・超電導・電線", "光通信・データセンターインフラ施工"), ("6619.T", "ダブル・スコープ", "小型急騰・仕手・モメンタム", "EV電池セパレータ・高ボラ銘柄"), ("3697.T", "SHIFT", "AI・防衛・国策", "ソフトウェアテスト・DX推進"),
-    ("6098.T", "リクルートHD", "AI・防衛・国策", "HRテック・AIマッチング"), ("7974.T", "任天堂", "小型急騰・仕手・モメンタム", "次世代機サイクル・世界的IP"), ("8306.T", "三菱UFJフィナンシャルG", "AI・防衛・国策", "金利上昇メリット・メガバンク首位"),
-    ("8316.T", "三井住友フィナンシャルG", "AI・防衛・国策", "高配当・金利上昇恩恵"), ("8058.T", "三菱商事", "AI電力・超電導・電線", "総合商社・資源・AIインフラ投資"), ("8001.T", "伊藤忠商事", "AI・防衛・国策", "非資源ビジネス・高ROE商社"),
-    ("AVGO", "Broadcom", "半導体・前工程・検査", "カスタムAI ASIC・ネットワーク半導体"), ("AMD", "AMD", "半導体・前工程・検査", "AI GPU MIシリーズ・データセンターCPU"), ("SMCI", "Super Micro Computer", "AI電力・超電導・電線", "AIサーバー・液冷ラック"),
-    ("CRWD", "CrowdStrike", "AI・防衛・国策", "AIサイバーセキュリティ"), ("MSFT", "Microsoft", "AI・防衛・国策", "Azure AI・OpenAI最大出資パートナー"), ("GOOGL", "Alphabet", "AI・防衛・国策", "Gemini AI・TPU・量子チップWillow"),
-    ("META", "Meta Platforms", "AI・防衛・国策", "LlamaオープンAI・巨額GPU投資"), ("RKLB", "Rocket Lab", "宇宙・量子・次世代テック", "小型ロケット打ち上げ・宇宙システム"), ("ASTS", "AST SpaceMobile", "宇宙・量子・次世代テック", "衛星直接スマホブロードバンド通信"),
-    ("QBTS", "D-Wave Quantum", "宇宙・量子・次世代テック", "量子アニーリング商用先駆"), ("QUBT", "Quantum Computing", "宇宙・量子・次世代テック", "フォトニクス量子コンピュータ"), ("OKLO", "Oklo", "AI電力・超電導・電線", "次世代SMR小型モジュール原子炉"),
-    ("CEG", "Constellation Energy", "AI電力・超電導・電線", "米最大原子力発電・データセンター電力")
+    # 1. 半導体・前工程・検査
+    ("4063.T", "信越化学工業", "半導体・前工程・検査", "半導体シリコンウエハ世界首位"),
+    ("6526.T", "ソシオネクスト", "半導体・前工程・検査", "先端カスタムSoCファブレス・AI半導体"),
+    ("6525.T", "KOKUSAI ELECTRIC", "半導体・前工程・検査", "縦型成膜装置世界首位・最先端メモリ製造"),
+    ("4369.T", "トリケミカル研究所", "半導体・前工程・検査", "最先端半導体向けHigh-k絶縁膜材料"),
+    ("6254.T", "野村マイクロ・サイエンス", "半導体・前工程・検査", "半導体向け超純水装置"),
+    ("6315.T", "TOWA", "半導体・前工程・検査", "HBM向けモールディング装置世界首位"),
+    ("6871.T", "日本マイクロニクス", "半導体・前工程・検査", "HBM・DRAM向けプローブカード"),
+    ("6323.T", "ローツェ", "半導体・前工程・検査", "半導体ウエハ搬送ロボット"),
+    ("7741.T", "HOYA", "半導体・前工程・検査", "EUVマスクブランクス世界双璧"),
+    ("6981.T", "村田製作所", "半導体・前工程・検査", "積層セラミックコンデンサ(MLCC)世界首位"),
+    ("285A.T", "キオクシアHD", "半導体・前工程・検査", "次世代3D NANDフラッシュメモリ"),
+    ("AVGO", "Broadcom", "半導体・前工程・検査", "カスタムAI ASIC・ネットワーク半導体"),
+    ("AMD", "AMD", "半導体・前工程・検査", "AI GPU MIシリーズ・データセンターCPU"),
+    # 2. AI・ソフトウェア・SaaS
+    ("6701.T", "NEC", "AI・ソフトウェア・SaaS", "防衛通信・顔認証・国策AI"),
+    ("6702.T", "富士通", "AI・ソフトウェア・SaaS", "スーパーコンピュータ・防衛DX"),
+    ("6532.T", "ベイカレント", "AI・ソフトウェア・SaaS", "総合DX戦略コンサルティング・高収益成長"),
+    ("3993.T", "PKSHA Technology", "AI・ソフトウェア・SaaS", "アルゴリズム実装・企業向けAI"),
+    ("5574.T", "ABEJA", "AI・ソフトウェア・SaaS", "生成AI基盤プラットフォーム"),
+    ("3697.T", "SHIFT", "AI・ソフトウェア・SaaS", "ソフトウェアテスト・DX推進"),
+    ("4194.T", "ビジョナル", "AI・ソフトウェア・SaaS", "ハイクラスHRテック・クラウド人材基盤"),
+    ("9433.T", "KDDI", "AI・ソフトウェア・SaaS", "AIデータセンター・Starlink連携"),
+    ("CRWD", "CrowdStrike", "AI・ソフトウェア・SaaS", "AIサイバーセキュリティ"),
+    ("GOOGL", "Alphabet", "AI・ソフトウェア・SaaS", "Gemini AI・TPU・量子チップWillow"),
+    ("META", "Meta Platforms", "AI・ソフトウェア・SaaS", "LlamaオープンAI・巨額GPU投資"),
+    ("ORCL", "Oracle", "AI・ソフトウェア・SaaS", "OCI AIデータセンター・クラウド基盤"),
+    # 3. 防衛・重工・造船
+    ("7014.T", "名村造船所", "防衛・重工・造船", "造船国策・防衛艦艇建造"),
+    ("7003.T", "三井E&S", "防衛・重工・造船", "船舶エンジン・港湾クレーン国策"),
+    ("6503.T", "三菱電機", "防衛・重工・造船", "防衛レーダー・パワー半導体"),
+    ("6946.T", "日本アビオニクス", "防衛・重工・造船", "防衛情報表示システム・赤外線"),
+    ("7721.T", "東京計器", "防衛・重工・造船", "防衛航空計器・マイクロ波"),
+    ("6208.T", "石川製作所", "防衛・重工・造船", "防衛機器・地政学テーマ"),
+    ("4274.T", "細谷火工", "防衛・重工・造船", "自衛隊向け火工品・防衛関連"),
+    ("LMT", "Lockheed Martin", "防衛・重工・造船", "米防衛最大手・F-35/ミサイル防衛"),
+    ("NOC", "Northrop Grumman", "防衛・重工・造船", "ステルス爆撃機・宇宙防衛システム"),
+    # 4. AI電力・原発・電線
+    ("6367.T", "ダイキン工業", "AI電力・原発・電線", "AIデータセンター向け高効率空調・冷却システム"),
+    ("9432.T", "NTT", "AI電力・原発・電線", "IOWN光電融合・次世代通信インフラ"),
+    ("9502.T", "中部電力", "AI電力・原発・電線", "浜岡原発・データセンター電力供給"),
+    ("9503.T", "関西電力", "AI電力・原発・電線", "原発稼働率首位・AI電力インフラ"),
+    ("1942.T", "関電工", "AI電力・原発・電線", "データセンター電気設備工事"),
+    ("1951.T", "エクシオグループ", "AI電力・原発・電線", "光通信・データセンターインフラ施工"),
+    ("SMCI", "Super Micro Computer", "AI電力・原発・電線", "AIサーバー・液冷ラック"),
+    ("OKLO", "Oklo", "AI電力・原発・電線", "次世代SMR小型モジュール原子炉"),
+    ("CEG", "Constellation Energy", "AI電力・原発・電線", "米最大原子力発電・データセンター電力"),
+    ("SMR", "NuScale Power", "AI電力・原発・電線", "小型モジュール原子炉(SMR)開発"),
+    # 5. 宇宙・量子・ロボット
+    ("278A.T", "Terra Drone", "宇宙・量子・ロボット", "産業用ドローン・空飛ぶクルマ運航管理"),
+    ("290A.T", "Synspective", "宇宙・量子・ロボット", "小型SAR衛星コンステレーション"),
+    ("9348.T", "ispace", "宇宙・量子・ロボット", "民間月面探査・シスルナ経済圏"),
+    ("247A.T", "Aiロボティクス", "宇宙・量子・ロボット", "AIマーケティング・D2C急成長"),
+    ("6954.T", "ファナック", "宇宙・量子・ロボット", "FA・産業用ロボット世界大手"),
+    ("6861.T", "キーエンス", "宇宙・量子・ロボット", "FAセンサー・高収益自動化インフラ"),
+    ("RKLB", "Rocket Lab", "宇宙・量子・ロボット", "小型ロケット打ち上げ・宇宙システム"),
+    ("ASTS", "AST SpaceMobile", "宇宙・量子・ロボット", "衛星直接スマホブロードバンド通信"),
+    ("QBTS", "D-Wave Quantum", "宇宙・量子・ロボット", "量子アニーリング商用先駆"),
+    ("QUBT", "Quantum Computing", "宇宙・量子・ロボット", "フォトニクス量子コンピュータ"),
+    # 6. 金融・銀行・フィンテック
+    ("8316.T", "三井住友フィナンシャルG", "金融・銀行・フィンテック", "高配当・金利上昇恩恵"),
+    ("8411.T", "みずほフィナンシャルG", "金融・銀行・フィンテック", "メガバンク・金利上昇恩恵"),
+    ("5838.T", "楽天銀行", "金融・銀行・フィンテック", "金利上昇恩恵・ネット銀行フィンテック首位"),
+    ("8766.T", "東京海上HD", "金融・銀行・フィンテック", "損害保険最大手・海外保険事業"),
+    ("8604.T", "野村HD", "金融・銀行・フィンテック", "国内証券最大手・資産運用拡大"),
+    ("8473.T", "SBIホールディングス", "金融・銀行・フィンテック", "ネット金融総合グループ・暗号資産"),
+    ("JPM", "JPMorgan Chase", "金融・銀行・フィンテック", "米メガバンク首位・投資銀行"),
+    ("HOOD", "Robinhood Markets", "金融・銀行・フィンテック", "個人投資家・暗号資産取引プラットフォーム"),
+    # 7. 総合商社・資源・エネルギー
+    ("8001.T", "伊藤忠商事", "総合商社・資源・エネルギー", "非資源ビジネス・高ROE商社"),
+    ("8031.T", "三井物産", "総合商社・資源・エネルギー", "資源・LNG・エネルギー権益大手"),
+    ("8002.T", "丸紅", "総合商社・資源・エネルギー", "電力・食料・非資源成長商社"),
+    ("8053.T", "住友商事", "総合商社・資源・エネルギー", "インフラ・メディア・資源商社"),
+    ("1605.T", "INPEX", "総合商社・資源・エネルギー", "国内最大エネルギー開発・原油/LNG"),
+    ("5020.T", "ENEOSホールディングス", "総合商社・資源・エネルギー", "石油元売り首位・次世代エネルギー"),
+    ("XOM", "ExxonMobil", "総合商社・資源・エネルギー", "米エネルギーメジャー最大手"),
+    ("CVX", "Chevron", "総合商社・資源・エネルギー", "総合エネルギー大手・高配当"),
+    # 8. バイオ・創薬・ヘルスケア
+    ("4592.T", "サンバイオ", "バイオ・創薬・ヘルスケア", "再生細胞薬バイオモメンタム"),
+    ("190A.T", "Chordia Therapeutics", "バイオ・創薬・ヘルスケア", "創薬バイオベンチャー"),
+    ("4568.T", "第一三共", "バイオ・創薬・ヘルスケア", "ADC抗がん剤世界展開・製薬主力"),
+    ("4519.T", "中外製薬", "バイオ・創薬・ヘルスケア", "抗体医薬・創薬力国内トップクラス"),
+    ("4502.T", "武田薬品工業", "バイオ・創薬・ヘルスケア", "グローバル製薬大手・高配当ディフェンシブ"),
+    ("4503.T", "アステラス製薬", "バイオ・創薬・ヘルスケア", "がん・遺伝子治療パイプライン"),
+    ("LLY", "Eli Lilly", "バイオ・創薬・ヘルスケア", "肥満症/糖尿病薬GLP-1世界首位"),
+    ("NVO", "Novo Nordisk", "バイオ・創薬・ヘルスケア", "GLP-1創薬グローバルリーダー"),
+    # 9. エンタメ・IP・消費グロース
+    ("6758.T", "ソニーグループ", "エンタメ・IP・消費グロース", "イメージセンサ・エンタメIP"),
+    ("7974.T", "任天堂", "エンタメ・IP・消費グロース", "次世代機サイクル・世界的IP"),
+    ("9166.T", "GENDA", "エンタメ・IP・消費グロース", "エンタメM&Aロールアップ成長株"),
+    ("5032.T", "ANYCOLOR", "エンタメ・IP・消費グロース", "VTuberグループ運営・高収益IPモデル"),
+    ("4385.T", "メルカリ", "エンタメ・IP・消費グロース", "フリマプラットフォーム・フィンテック"),
+    ("6098.T", "リクルートHD", "エンタメ・IP・消費グロース", "HRテック・AIマッチング"),
+    ("9983.T", "ファーストリテイリング", "エンタメ・IP・消費グロース", "グローバルアパレル首位・ユニクロ"),
+    ("8136.T", "サンリオ", "エンタメ・IP・消費グロース", "グローバルキャラクターIPライセンス"),
+    ("NFLX", "Netflix", "エンタメ・IP・消費グロース", "動画配信世界首位・広告プラン拡大"),
+    # 10. 小型急騰・仕手・モメンタム
+    ("6619.T", "ダブル・スコープ", "小型急騰・仕手・モメンタム", "EV電池セパレータ・高ボラ銘柄"),
+    ("2334.T", "イオレ", "小型急騰・仕手・モメンタム", "小型グロース・需給テーマ株"),
+    ("3905.T", "データセクション", "小型急騰・仕手・モメンタム", "AIデータセンター・小型急騰常連"),
+    ("4881.T", "ファンペップ", "小型急騰・仕手・モメンタム", "機能性ペプチド創薬・高ボラ小型"),
+    ("MSTR", "Strategy", "小型急騰・仕手・モメンタム", "ビットコイン大量保有・レバレッジ連動"),
+    ("COIN", "Coinbase", "小型急騰・仕手・モメンタム", "米暗号資産取引所最大手"),
+    ("SOUN", "SoundHound AI", "小型急騰・仕手・モメンタム", "音声AIモメンタム・高ボラティリティ"),
 ]
 
 EXTENDED_SEED_DICT = {c: {"code": c, "name": n, "genre": g, "theme": t} for c, n, g, t in EXTENDED_SEED_LIST if c not in DELISTED_OR_INVALID_CODES}
@@ -352,10 +469,10 @@ for _ic, _inm, _imkt, _ith in REAL_IPO_GROWTH_UNIVERSE:
         if _ic not in STOCK_METADATA_CACHE: STOCK_METADATA_CACHE[_ic] = {"name": _inm, "genre": "小型急騰・仕手・モメンタム", "theme": _ith}
 REAL_IPO_GROWTH_UNIVERSE = _UNIQUE_IPO_GROWTH_UNIVERSE
 
-TOPIX100_CORE_CODES = {"8035.T", "6857.T", "6920.T", "6146.T", "6723.T", "7011.T", "9984.T", "6501.T", "4063.T", "6758.T", "6701.T", "6702.T", "9432.T", "9433.T", "6098.T", "7974.T", "8306.T", "8316.T", "8058.T", "8001.T", "6367.T", "6981.T", "7741.T"}
-HIGH_BETA_VOLATILE_CODES = {"6920.T", "6146.T", "6857.T", "5803.T", "6315.T", "6871.T", "6254.T", "6526.T", "6525.T", "285A.T", "NVDA", "SMCI", "ARM", "TSLA"}
-SMALL_MOMENTUM_SPEC_CODES = {"5595.T", "186A.T", "3350.T", "5253.T", "216A.T", "4478.T", "4165.T", "4592.T", "4565.T", "190A.T", "247A.T", "278A.T", "290A.T", "9348.T", "6208.T", "4274.T", "6619.T", "5574.T", "3993.T", "7014.T", "7003.T", "9166.T", "5032.T", "IONQ", "RGTI", "QBTS", "QUBT", "ASTS", "RKLB", "OKLO"}
-DEFENSIVE_LARGE_CODES = {"9432.T", "9433.T", "9501.T", "9502.T", "9503.T", "8306.T", "8316.T", "8058.T", "8001.T", "1942.T", "1951.T", "MSFT", "GOOGL"}
+TOPIX100_CORE_CODES = {"8035.T", "6857.T", "6920.T", "6146.T", "6723.T", "7011.T", "9984.T", "6501.T", "4063.T", "6758.T", "6701.T", "6702.T", "9432.T", "9433.T", "6098.T", "7974.T", "8306.T", "8316.T", "8411.T", "8058.T", "8001.T", "8031.T", "6367.T", "6981.T", "7741.T", "6954.T", "6861.T", "4568.T", "4519.T", "4502.T", "9983.T", "8766.T"}
+HIGH_BETA_VOLATILE_CODES = {"6920.T", "6146.T", "6857.T", "5803.T", "6315.T", "6871.T", "6254.T", "6526.T", "6525.T", "285A.T", "NVDA", "SMCI", "ARM", "TSLA", "MSTR", "COIN"}
+SMALL_MOMENTUM_SPEC_CODES = {"5595.T", "186A.T", "3350.T", "5253.T", "216A.T", "4478.T", "4165.T", "4592.T", "4565.T", "190A.T", "247A.T", "278A.T", "290A.T", "9348.T", "6208.T", "4274.T", "6619.T", "5574.T", "3993.T", "7014.T", "7003.T", "9166.T", "5032.T", "2334.T", "3905.T", "4881.T", "IONQ", "RGTI", "QBTS", "QUBT", "ASTS", "RKLB", "OKLO", "SMR", "SOUN"}
+DEFENSIVE_LARGE_CODES = {"9432.T", "9433.T", "9501.T", "9502.T", "9503.T", "8306.T", "8316.T", "8411.T", "8766.T", "8058.T", "8001.T", "8031.T", "8002.T", "8053.T", "1605.T", "5020.T", "4502.T", "4568.T", "4519.T", "1942.T", "1951.T", "MSFT", "GOOGL", "JPM", "XOM", "CVX"}
 BEARISH_NEWS_KEYWORDS = ["下方修正", "減益", "赤字", "希薄化", "売り出し", "公募増資", "ストップ安", "業績悪化", "不祥事", "訴訟", "立会外分売", "新株予約権", "第三者割当", "ロックアップ", "投資判断引き下げ", "延期"]
 
 TSE_PRICE_LIMIT_TABLE = [
@@ -411,7 +528,7 @@ def get_tse_session_regime() -> dict:
     elif 9 * 60 + 30 <= mins < 11 * 60 + 30: return {"label": "前場トレンド期 (9:30-11:30)", "advice": "大口資金の流動性が最も高い時間帯です。OR15安値維持・押し目反発・高値ブレイク確定後の次バー執行を優先してください。"}
     elif 11 * 60 + 30 <= mins < 12 * 60 + 30: return {"label": "前引け昼休み：後場需給再点検期", "advice": "前場引け値と平均約定価格の位置関係を再点検し、後場寄付き（12:30）に備えて逆指値ラインを厳格設定してください。"}
     elif 12 * 60 + 30 <= mins < 13 * 60 + 30: return {"label": "後場需給転換期 (12:30-13:30)", "advice": "後場寄付き後の反転が発生しやすい時間帯です。新規エントリーの最終受付リミット（13:30）を意識してください。"}
-    elif 13 * 60 + 30 <= mins <= 15 * 60 + 30: return {"label": "利益保護・手仕舞い期 (13:30-15:30)", "advice": "新規飛びつきは原則控え、既存建玉の+1.0R到達時50%分割利確・建値以上への逆指値ロックと大引け手仕舞いを優先してください。"}
+    elif 13 * 60 + 30 <= mins <= 15 * 60 + 30: return {"label": "利益保護・手仕舞い期 (13:30-15:30)", "advice": "新規飛びつきは原則控え、既存建玉の+1.3R到達時35%分割利確・建値以上への逆指値ロックと大引け手仕舞いを優先してください。"}
     return {"label": "場外：翌営業日シナリオ準備期", "advice": "東証立会時間外のため、米市場・ドル円と当日終値・移動平均線から翌営業日の執行計画を事前セットしてください。"}
 
 def get_market_session_regime(is_jp: bool = True) -> dict:
@@ -430,7 +547,7 @@ def get_market_session_regime(is_jp: bool = True) -> dict:
     elif 12 * 60 <= mins < 14 * 60 + 30:
         return {"label": "米国中盤レンジ期 (NY 12:00-14:30)", "advice": "NYランチタイムで出来高が細りやすい時間帯です。無理なブレイク追いは控え、VWAP支持・抵抗帯での反発確認を徹底してください。"}
     elif 14 * 60 + 30 <= mins <= 16 * 60:
-        return {"label": "米国引け前手仕舞い期 (NY 14:30-16:00)", "advice": "引けにかけてのリバランスに注意し、既存建玉の+1.0R到達時50%分割利確・建値以上への逆指値ロックと大引け手仕舞いを優先してください。"}
+        return {"label": "米国引け前手仕舞い期 (NY 14:30-16:00)", "advice": "引けにかけてのリバランスに注意し、既存建玉の+1.3R到達時35%分割利確・建値以上への逆指値ロックと大引け手仕舞いを優先してください。"}
     return {"label": "米国場外：翌営業日シナリオ準備期", "advice": "米国立会時間外のため、当日終値・移動平均線・アフター動向から翌営業日の執行計画を事前セットしてください。"}
 
 def get_ticker_combat_profile(full_code: str, genre: str = "", rvol: float = 1.0, yz_vol: float = 0.3, market_cap: float = 0.0) -> dict:
@@ -449,9 +566,9 @@ def get_ticker_combat_profile(full_code: str, genre: str = "", rvol: float = 1.0
             return {"tier_class": "Tier1: 超大型・機関コア主力", "cost_rate": 0.0008, "tp_mult": 1.00, "sl_mult": 1.00, "lot_cap_mult": 1.00, "min_rvol_req": 0.85, "max_gu_limit": 3.0}
         if 0 < mcap < 2e9:
             return {"tier_class": "Tier3: 小型高ボラ・モメンタム特化", "cost_rate": 0.0020, "tp_mult": 1.15, "sl_mult": 1.12, "lot_cap_mult": 0.60, "min_rvol_req": 1.15, "max_gu_limit": 2.5}
-    if fc in SMALL_MOMENTUM_SPEC_CODES or "小型" in genre or "宇宙" in genre or "グロース" in genre: return {"tier_class": "Tier3: 小型高ボラ・モメンタム特化", "cost_rate": 0.0020, "tp_mult": 1.15, "sl_mult": 1.12, "lot_cap_mult": 0.60, "min_rvol_req": 1.15, "max_gu_limit": 2.5}
+    if fc in SMALL_MOMENTUM_SPEC_CODES or "小型" in genre or "宇宙" in genre or "グロース" in genre or "バイオ" in genre: return {"tier_class": "Tier3: 小型高ボラ・モメンタム特化", "cost_rate": 0.0020, "tp_mult": 1.15, "sl_mult": 1.12, "lot_cap_mult": 0.60, "min_rvol_req": 1.15, "max_gu_limit": 2.5}
     elif fc in HIGH_BETA_VOLATILE_CODES or "半導体" in genre: return {"tier_class": "Tier2: 値嵩ハイベータ主力", "cost_rate": 0.0010, "tp_mult": 1.08, "sl_mult": 1.05, "lot_cap_mult": 0.85, "min_rvol_req": 0.90, "max_gu_limit": 2.8}
-    elif fc in DEFENSIVE_LARGE_CODES or "電力" in genre: return {"tier_class": "Tier4: 大型インフラ・バリュー主力", "cost_rate": 0.0007, "tp_mult": 0.85, "sl_mult": 0.90, "lot_cap_mult": 1.00, "min_rvol_req": 0.80, "max_gu_limit": 2.2}
+    elif fc in DEFENSIVE_LARGE_CODES or "電力" in genre or "金融" in genre or "商社" in genre or "資源" in genre: return {"tier_class": "Tier4: 大型インフラ・バリュー主力", "cost_rate": 0.0007, "tp_mult": 0.85, "sl_mult": 0.90, "lot_cap_mult": 1.00, "min_rvol_req": 0.80, "max_gu_limit": 2.2}
     return {"tier_class": "Tier1: 超大型・機関コア主力", "cost_rate": 0.0008, "tp_mult": 1.00, "sl_mult": 1.00, "lot_cap_mult": 1.00, "min_rvol_req": 0.85, "max_gu_limit": 3.0}
 
 def is_jp_tier3_short_restricted(full_code: str, genre: str = "", combat_prof: dict = None) -> bool:
@@ -464,12 +581,24 @@ def compute_ticker_macro_bias(full_code: str, genre: str, macro: dict) -> float:
     fc = str(full_code).upper()
     sox_d, nk_d, fx_d, sp_d, vix_d = [float(macro.get(k, {}).get("diff", 0.0)) for k in ("sox", "nk_fut", "usdjpy", "sp500", "vix")]
     bias = 0.0
-    if "半導体" in genre or fc in {"8035.T", "6857.T", "6920.T", "6146.T", "NVDA", "TSM", "ARM", "AVGO", "AMD", "SMCI"}: bias += sox_d * 1.30 + fx_d * 0.45
-    elif fc in {"8306.T", "8316.T", "5838.T"}: bias += nk_d * 0.75 + fx_d * 0.60
-    elif "防衛" in genre or fc in {"7011.T", "7012.T", "7013.T", "7014.T"}: bias += nk_d * 0.65 + fx_d * 0.55
-    elif ".T" in fc: bias += nk_d * 0.85 + fx_d * 0.30
-    else: bias += sp_d * 1.10 + sox_d * 0.50
-    if vix_d >= 5.0 and (fc in SMALL_MOMENTUM_SPEC_CODES or "小型" in genre or "宇宙" in genre): bias -= (vix_d - 4.0) * 0.35
+    if "半導体" in genre or fc in {"8035.T", "6857.T", "6920.T", "6146.T", "NVDA", "TSM", "ARM", "AVGO", "AMD", "SMCI"}:
+        bias += sox_d * 1.30 + fx_d * 0.45
+    elif "金融" in genre or "銀行" in genre or fc in {"8306.T", "8316.T", "8411.T", "5838.T"}:
+        bias += nk_d * 0.75 + fx_d * 0.60
+    elif "防衛" in genre or "重工" in genre or "造船" in genre:
+        bias += nk_d * 0.65 + fx_d * 0.55
+    elif "商社" in genre or "資源" in genre:
+        bias += nk_d * 0.70 + fx_d * 0.55
+    elif "AI電力" in genre or "原発" in genre or "電線" in genre:
+        bias += (sp_d * 0.55 + nk_d * 0.45) if ".T" in fc else (sp_d * 1.05 + sox_d * 0.35)
+    elif "バイオ" in genre or "ヘルスケア" in genre:
+        bias += (nk_d * 0.40) if ".T" in fc else (sp_d * 0.60)
+    elif ".T" in fc:
+        bias += nk_d * 0.85 + fx_d * 0.30
+    else:
+        bias += sp_d * 1.10 + sox_d * 0.50
+    if vix_d >= 5.0 and (fc in SMALL_MOMENTUM_SPEC_CODES or "小型" in genre or "宇宙" in genre or "バイオ" in genre):
+        bias -= (vix_d - 4.0) * 0.35
     return float(np.clip(bias, -4.0, 4.0))
 
 def normalize_ohlcv_df(df_raw: pd.DataFrame, min_rows: int = 5, full_code: str = ""):
@@ -544,7 +673,6 @@ init_sqlite_db = storage_kv.init_sqlite_db
 db_get = storage_kv.db_get
 db_set = storage_kv.db_set
 
-# 【F】旧キー daily_forward_ledger / dd_forecast_ledger_v9 を現行キーへ置換
 CORE_PREFETCH_KEYS = (
     "mem",
     "sec",
@@ -1067,7 +1195,7 @@ DEFAULT_AGENTS = {
     "IGNIS": {"name": "IGNIS", "icon": "🔥", "role_type": "scalper", "role_title": "短期モメンタム・OR15分初動ブレイク執行", "good": "OR15分初動レンジ維持判定・5分足CLV資金フローと押し目高値更新ブレイク執行", "bad": "VWAP乖離+1.5%超や+2σ超の高値飛びつきは厳格に抑止"},
     "TECHNOS": {"name": "TECHNOS", "icon": "📐", "role_type": "data", "role_title": "3階層MTF・価格帯別出来高(LVN/HVN)・OB構造解析", "good": "週足10Y×日足2Y×5分足60Dの3階層MTF統合、価格帯別出来高(LVN/HVN)、PDH/PDL・機関オーダーブロック(OB)構造解析", "bad": "定量的根拠のない主観的推測は一切排除"},
     "SENTINEL": {"name": "SENTINEL", "icon": "👁️", "role_type": "cynic", "role_title": "悪材料・直上しこり壁(HVN)・VWAP+2σ過熱リスク監査", "good": "直上HVNしこり抵抗帯・VWAP+2σ過熱・ストップ高上限余地・上ヒゲ拒絶ベクトル・悪材料ヘッドラインの徹底警戒", "bad": "期待値過大評価への厳格なブレーキ監査"},
-    "AEGIS": {"name": "AEGIS", "icon": "🛡️", "role_type": "risk", "role_title": "リークフリー検証・SQN・最大DD・ケリー資金管理", "good": "完全リークフリー検証(勝率/PF/SQN/最大DD)・動的ケリー基準・東証呼値丸め逆指値と+1.0R半分利確管理", "bad": "検証未達(Grade-C)銘柄への無謀なエントリーを遮断"},
+    "AEGIS": {"name": "AEGIS", "icon": "🛡️", "role_type": "risk", "role_title": "リークフリー検証・SQN・最大DD・ケリー資金管理", "good": "完全リークフリー検証(勝率/PF/SQN/最大DD)・動的ケリー基準・東証呼値丸め逆指値と+1.3R 35%分割利確管理", "bad": "検証未達(Grade-C)銘柄への無謀なエントリーを遮断"},
     "NEXUS": {"name": "NEXUS", "icon": "👑", "role_type": "leader", "role_title": "最終執行プラン・実戦適格ゲート裁定統括", "good": "5条件実戦適格ゲート・30分イントラデイRS先行度・投資スタイル別執行ルールの最終裁定統括", "bad": "一貫性のある冷徹な執行基準の維持"}
 }
 
@@ -1589,7 +1717,6 @@ div[data-testid="stElementContainer"]:has(div.lab-hdr-row-marker) + div[data-tes
 inject_css()
 
 def check_auth():
-    # 【N-1】オプショナル・シングルユーザー直通モード（デフォルトOFF）
     single_mode_on = _safe_get_env_or_secret("ENABLE_SINGLE_USER_MODE").lower() in ("1", "true", "yes")
     single_target_em = (_safe_get_env_or_secret("SINGLE_USER_EMAIL") or ADMIN_EMAIL).strip().lower()
     if single_mode_on and single_target_em:
@@ -1659,7 +1786,6 @@ def check_auth():
                 st.session_state["authenticated_user"] = None
                 for _qk in ("u", "t", "page", "code", "style"): st.query_params.pop(_qk, None)
                 st.error("🚫 アカウント一時停止中、または削除されています。"); st.stop()
-        # 【N-3】URLトークン t は URL に常駐させず localStorage / cookie へ退避
         cu_tok_ver = int(urec.get("tok_ver", 0)) if isinstance(urec, dict) else 0
         kt = gen_tok(cu, "session_keep", tok_ver=cu_tok_ver)
         if st.session_state.get("_last_persisted_auth_tok") != f"{cu}:{kt}":
@@ -1671,7 +1797,6 @@ def check_auth():
             except Exception:
                 pass
         return True
-    # 【改善⑯】未認証時：Cookie消失後に localStorage からセッションを自動復帰（無限ループ防止フラグ付き）
     components.html("""<script>(function(){try{const w=window.parent;if(w.sessionStorage.getItem('yamashishi_auth_tried')==='1')return;const au=w.localStorage.getItem('yamashishi_auth_u'),at=w.localStorage.getItem('yamashishi_auth_t');if(au&&at){w.sessionStorage.setItem('yamashishi_auth_tried','1');const sf=(w.location.protocol==='https:')?'; Secure':'';w.document.cookie='yamashishi_auth_u='+encodeURIComponent(au)+'; path=/; max-age=604800; SameSite=Lax'+sf;w.document.cookie='yamashishi_auth_t='+encodeURIComponent(at)+'; path=/; max-age=604800; SameSite=Lax'+sf;w.location.reload();}}catch(e){}})();</script>""", height=0)
     st.markdown('<style>section[data-testid="stSidebar"]{display:none!important;transform:translateX(-150%)!important;}#yamashishi-floating-sidebar-btn{display:none!important;}</style>', unsafe_allow_html=True)
     st.markdown('<div class="glass-header" style="text-align:center;padding:18px 12px;"><div class="brand-luxury">YAMASHISHI LAB</div><div class="brand-sub" style="margin-top:4px;">5-MIN 60D × DAILY 2Y × WEEKLY 10Y 3-TIER MTF QUANTITATIVE TERMINAL</div><div style="display:flex;justify-content:center;gap:8px;margin-top:10px;flex-wrap:wrap;"><span class="quantum-badge">⚛️ 3階層MTF融合 (週足10Y×日足2Y×5分足60D)</span><span class="inst-badge">🏛️ 5分足需給×日足トレンド×10年大局</span><span class="pill-badge" style="color:#10b981;border-color:rgba(16,185,129,0.3);">🔑 環境ハッシュ＆HMACトークン認証</span></div></div>', unsafe_allow_html=True)
@@ -1683,7 +1808,6 @@ def check_auth():
             ie, ic = st.text_input("📧 登録メールアドレス", placeholder="your@email.com"), st.text_input("🔑 専用アクセスコード", type="password", placeholder="8桁の専用コード")
             if st.form_submit_button("🔓 認証してターミナルを起動", use_container_width=True):
                 cm = ie.strip().lower(); rec = db.get(cm)
-                # 【N-2】ログイン失敗レートリミット（連続5回失敗で300秒ロックアウト）
                 now_lg_t = time.time()
                 with _LOGIN_LOCK:
                     _, lg_lock_until = _LOGIN_FAIL_MAP.get(cm, (0, 0.0))
@@ -1900,7 +2024,6 @@ def _compute_real_audit_metrics() -> dict:
     mm_set = bool(mm_cfg.get("app_key") and mm_cfg.get("private_key"))
     mm_diag_snap = moomoo_client.get_moomoo_diag_snapshot()
     mm_diag_err = any(not bool(v.get("ok")) for v in mm_diag_snap.values()) if mm_diag_snap else False
-    # 【F-2】現行実キー fwd_ledger:: / dd_ledger:: をカウント（旧キーは併記用のみ）
     fwd_cnt = storage_kv.count_kv_keys_prefix("fwd_ledger::")
     dd_cnt = storage_kv.count_kv_keys_prefix("dd_ledger::")
     sb_fwd_cnt, sb_dd_cnt = _count_sb_ledgers_cached() if has_sb else (-1, -1)
@@ -1936,7 +2059,7 @@ def _compute_real_audit_metrics() -> dict:
     }
 
 def render_disclaimer_footer():
-    st.markdown('<div class="disclaimer-banner"><b>⚖️ 重要免責事項・法的表示</b><br>本システム「YAMASHISHI LAB」が提供するすべての指標（ボラティリティ突破指数・WKB統計近似モデル、5分足60日OHLCV需給ミクロ構造近似、日足2年中期トレンド・MAパーフェクトオーダー・MACD・52週位置・日足ATR14・価格帯別出来高Volume Profile(LVN上値真空/HVNしこり壁)・対ベンチマークRSα・30分イントラデイRS先行度、過去10年週足大局アルゴリズム・10年POC価格帯別出来高解析、BVC-VPIN・Kyle-λ統計近似、WRVヒゲ拒絶ベクトル、OR15分初動レンジ判定・時間帯補正RVOL・3階層MTF5条件執行品質ゲート、VWAP±1σ/2σ動的バンド過熱判定・PDH/PDL前日高値安値・機関オーダーブロック(OB)支持帯検出・東証値幅制限(ストップ高/ストップ安)自動キャップ、決算跨ぎリスク遮断ゲート、監視ポートフォリオ相関＆セクター集中リスク診断、5大セクター資金ローテーション・ヒートマップ、当日実測寄付きギャップ／理論寄付き試算値、期待度パーセンテージ、LAB×DEEP DIVE双方向統合予測・同期判定、リークフリー検証統計(勝率/PF/SQN/平均R/最大DD/エクイティカーブ/時間帯別勝率)、スマホ即発注用OCOオーダーチケットBOX、Geminiクオンツ監査合議ログ、トレード日誌AI監査、および買い・空売り双方の売買プラン）は、過去の5分足・日足・週足四本値および出来高(OHLCV)データと数理アルゴリズムに基づく研究シミュレーション・情報提供を目的としたものであり、実際の板情報（Tick）やPTS実勢値に基づくものではなく、特定の有価証券の売買推奨や投資助言（投資助言・代理業等）を行うものではありません。株式投資（特に信用取引・空売り）には元本割れや元本超過損・市場変動のリスクが伴います。最終的な投資判断および資金配分は、必ず利用者ご自身の自己責任にて行っていただけますようお願い申し上げます。</div>', unsafe_allow_html=True)
+    st.markdown('<div class="disclaimer-banner"><b>⚖️ 重要免責事項・法的表示</b><br>本システム「YAMASHISHI LAB」が提供するすべての指標（ボラティリティ突破指数・WKB統計近似モデル、5分足60日OHLCV需給ミクロ構造近似、日足2年中期トレンド・MAパーフェクトオーダー・MACD・52週位置・日足ATR14・価格帯別出来高Volume Profile(LVN上値真空/HVNしこり壁)・対ベンチマークRSα・30分イントラデイRS先行度、過去10年週足大局アルゴリズム・10年POC価格帯別出来高解析、BVC-VPIN・Kyle-λ統計近似、WRVヒゲ拒絶ベクトル、OR15分初動レンジ判定・時間帯補正RVOL・3階層MTF5条件執行品質ゲート、VWAP±1σ/2σ動的バンド過熱判定・PDH/PDL前日高値安値・機関オーダーブロック(OB)支持帯検出・東証値幅制限(ストップ高/ストップ安)自動キャップ、決算跨ぎリスク遮断ゲート、監視ポートフォリオ相関＆セクター集中リスク診断、10セクター資金ローテーション・ヒートマップ、当日実測寄付きギャップ／理論寄付き試算値、期待度パーセンテージ、LAB×DEEP DIVE双方向統合予測・同期判定、リークフリー検証統計(勝率/PF/SQN/平均R/最大DD/エクイティカーブ/時間帯別勝率)、スマホ即発注用OCOオーダーチケットBOX、Geminiクオンツ監査合議ログ、トレード日誌AI監査、および買い・空売り双方の売買プラン）は、過去の5分足・日足・週足四本値および出来高(OHLCV)データと数理アルゴリズムに基づく研究シミュレーション・情報提供を目的としたものであり、実際の板情報（Tick）やPTS実勢値に基づくものではなく、特定の有価証券の売買推奨や投資助言（投資助言・代理業等）を行うものではありません。株式投資（特に信用取引・空売り）には元本割れや元本超過損・市場変動のリスクが伴います。最終的な投資判断および資金配分は、必ず利用者ご自身の自己責任にて行っていただけますようお願い申し上げます。</div>', unsafe_allow_html=True)
 
 def render_user_manual_page():
     st.markdown('<div class="glass-header" style="border-left:4px solid #38bdf8;"><div style="font-size:18px;font-weight:800;color:#f8fafc;">📖 YAMASHISHI LAB 公式説明書・用語＆アルゴリズム辞典</div><div style="font-size:11.5px;color:#94a3b8;margin-top:4px;">銘柄カードに表示される独自指標・執行グレード・3階層MTF・チャート記号・リークフリー検証の意味と実戦での使い方をわかりやすく解説します。</div></div>', unsafe_allow_html=True)
@@ -1950,7 +2073,7 @@ def render_user_manual_page():
             "tab": "🚦 1. 執行品質グレード＆5条件ゲート・DD統合",
             "items": [
                 ("🔥 LAB × DEEP DIVE 双方向統合（Fusion期待度＆同期判定）", "上位足・日足・5分足60日を評価する『YAMASHISHI LAB』と、当日5分足軌道・CVD・30分3分岐を解析する『DEEP DIVE』を双方向連動させた統合判定です。両者の方向性が一致すれば『🟢 LAB×DD完全同期』、乖離している場合は『⚠️ LAB×DD乖離警戒（押し目/戻り待ち推奨）』を表示します。", "【実戦の目安】DEEP DIVEで解析した銘柄はLABのチャート・OCOチケット・5名監査官へ自動反映されます。"),
-                ("🟢 Grade-A: 即時執行適格（全5条件クリア）", "5つの定量条件すべてに合格した最上位シグナルです。上位足（週足10年・日足2年）と当日5分足の方向が一致し、かつ値動きの効率性・出来高・ヒゲ形状も良好なため、ルール通りのエントリーが最も機能しやすい状態です。", "【実戦の目安】5/5条件クリア。計画されたエントリー価格・逆指値（SL）・+1.0R半分利確に従って執行します。"),
+                ("🟢 Grade-A: 即時執行適格（全5条件クリア）", "5つの定量条件すべてに合格した最上位シグナルです。上位足（週足10年・日足2年）と当日5分足の方向が一致し、かつ値動きの効率性・出来高・ヒゲ形状も良好なため、ルール通りのエントリーが最も機能しやすい状態です。", "【実戦の目安】5/5条件クリア。計画されたエントリー価格・逆指値（SL）・+1.3R 35%利確に従って執行します。"),
                 ("🔵 Grade-B: 標準執行（4/5条件クリア・基準厳守）", "主要4条件をクリアした標準的な執行適格銘柄です。1項目だけ軽微な注意（例：ややRVOL控えめ等）があるため、飛びつき買いを避け、必ずVWAPや押し目支持線まで引きつけてから指値・逆指値で執行します。", "【実戦の目安】4/5条件クリア。高値追いせず引きつけてエントリー。"),
                 ("🟡 Grade-C: 様子見・押し目/戻り待機（3条件以下）", "上位足と短期足の方向が噛み合っていない、上ヒゲ（売り圧力）が強すぎる、出来高不足、または過去検証成績（PF/勝率）が基準未満の状態です。リークフリー検証でもGrade-Cの日は『見送り（NO TRADE）』として無駄打ちを遮断しています。", "【実戦の目安】新規エントリーは見送り、条件が揃ってGrade-B以上に昇格するまで待機します。"),
                 ("⚠️ 決算跨ぎ警戒 / VWAP+2σ過熱 / ストップ高張り付き減点", "①決算発表まで3営業日以内の銘柄は決算ギャンブル回避のため自動でグレード減点＋推奨ロット半減。②現在値がVWAP+2σを超えている場合は高値掴みリスクで減点。③ストップ高まで残り1.5%未満の場合は上値余地が乏しいため減点されます。", "【実戦の目安】これらの警告バッジが点灯している時は無理な追撃を控えてください。")
@@ -1995,7 +2118,7 @@ def render_user_manual_page():
             "items": [
                 ("完全リークフリー検証とは？", "『前日までのデータだけで売買シグナルを判定し、翌営業日の確定後次バー始値＋不利な1ティックスリッページ＋往復取引コストを差し引いて損益を検証する』厳格なバックテスト方式です。未来のカンニング（ルックアヘッドバイアス）を完全に排除しています。", "【見送り(NO TRADE)】条件を満たさない日は無理にエントリーせず見送りとして記録されます。"),
                 ("実質勝率・PF（プロフィットファクター）・SQNスコア", "①実質勝率は建値撤退を除いた勝ちトレード比率。②PF（総利益÷総損失）は1.0以上でプラス収益、1.5以上で優秀、2.0以上で極めて優秀です。③SQN（System Quality Number）はトレードの安定性を示す指標で、1.6以上なら良好、2.5以上なら非常に安定したエッジがあることを示します。", "【注意】直近検証で勝率45%未満またはPF 0.95未満の銘柄は自動でGrade-Cに降格し注意喚起されます。"),
-                ("+1.0R 50%分割利確 ＆ 建値ロックルール", "エントリーから損切り幅と同じだけの含み益（+1.0R）に到達した瞬間、保有株数の50%を利確して利益を確保し、残り50%の逆指値（損切りライン）を買値（建値＋コスト）まで引き上げるプロのリスク管理手法です。これにより残りの玉は『負けない状態』で最終目標(TP)を狙えます。", "【SCRATCH（建値撤退）】半分利確後に建値ロックで決済された場合などの微益・微損撤退を指します。")
+                ("+1.3R 35%分割利確 ＆ 建値ロックルール", "エントリーから損切り幅の1.3倍の含み益（+1.3R）に到達した瞬間、保有株数の35%を利確して利益を確保し、残り65%の逆指値（損切りライン）を買値（建値＋コスト）まで引き上げるプロのリスク管理手法です。これにより残りの玉で大きなトレンドの伸びを安全に狙えます。", "【SCRATCH（建値撤退）】分割利確後に建値ロックで決済された場合などの微益・微損撤退を指します。")
             ]
         },
         {
@@ -2367,7 +2490,6 @@ def render_admin_control_center():
         st.markdown(f'<div style="background:rgba(16,185,129,0.12);border:1px solid #38bdf8;padding:10px 14px;border-radius:8px;font-size:12px;margin-bottom:12px;line-height:1.7;">📊 <b>システム整合性スコア:</b> <b style="color:{h_col};">{audit_m["health_score"]}点</b> ｜ <b>LLM推論状態:</b> {gem_stat_txt}<br>🐂 <b>moomooハイブリッド状態:</b> {mm_stat_txt} ｜ <b>永続DB:</b> {html.escape(sb_stat_txt)}<br>📁 <b>リークフリー検証台帳レコード数:</b> <b>SQLite LAB {audit_m["ledger_entries"]}件 / DD {audit_m.get("dd_ledger_entries",0)}件 ｜ Supabase LAB {sb_fwd_s} / DD {sb_dd_s}{legacy_note}</b> ｜ <b>例外ログ件数:</b> <b>{audit_m["err_cnt"]}件</b>{bg_err_html} ｜ <b>対話品質重複ペナルティ:</b> <b>{audit_m["sim_pen"]}pt</b></div>', unsafe_allow_html=True)
         d_col1, d_col2 = st.columns([3.0, 1.4])
         d_col1.warning(f"⚠️ **DELISTED_OR_INVALID_CODES 要手動確認リマインダー**: `{', '.join(sorted(DELISTED_OR_INVALID_CODES))}` の現在の上場・取引ステータスを根拠日付付きで確認し、維持または除外してください。")
-        # 【I】上場ステータス手動確認ボタン（押下時のみ直近5営業日の終値・出来高取得可否を実測表示）
         if d_col2.button("🔍 上場ステータスを今すぐyfinance実測確認", key="btn_check_delisted_live", use_container_width=True):
             chk_rows = []
             with st.spinner("yfinance 直近5営業日の実約定データを照会中..."):
@@ -2527,15 +2649,29 @@ def search_single_query(q: str, max_r: int, trusted_only: bool = False, max_age_
 
 def _infer_genre_from_text(txt: str, full_code: str = "", market_cap: float = 0.0) -> str:
     tu = (txt or "").upper()
-    if any(k in tu for k in ["半導体", "ウエハ", "EUV", "HBM", "GPU", "チップ", "ファウンドリ", "検査装置", "NVIDIA", "NVDA", "TSMC", "AVGO", "AMD", "SEMICONDUCTOR", "CHIP", "WAFER", "FOUNDRY"]): return "半導体・前工程・検査"
-    if any(k in tu for k in ["防衛", "自衛隊", "重工", "国策", "AI", "人工知能", "クラウド", "サイバー", "銀行", "商社", "DEFENSE", "CLOUD", "CYBER", "SOFTWARE", "BANK"]): return "AI・防衛・国策"
-    if any(k in tu for k in ["電力", "原発", "送電", "電線", "光ファイバー", "データセンター", "液冷", "原子炉", "POWER", "UTILITY", "NUCLEAR", "GRID", "ENERGY", "DATA CENTER"]): return "AI電力・超電導・電線"
-    if any(k in tu for k in ["宇宙", "衛星", "ロケット", "月面", "量子", "ドローン", "ロボット", "SPACE", "SATELLITE", "ROCKET", "QUANTUM", "ROBOT", "AEROSPACE"]): return "宇宙・量子・次世代テック"
+    if any(k in tu for k in ["半導体", "ウエハ", "EUV", "HBM", "GPU", "チップ", "ファウンドリ", "検査装置", "NAND", "DRAM", "NVIDIA", "NVDA", "TSMC", "AVGO", "AMD", "SEMICONDUCTOR", "CHIP", "WAFER", "FOUNDRY"]):
+        return "半導体・前工程・検査"
+    if any(k in tu for k in ["防衛", "自衛隊", "重工", "造船", "ミサイル", "レーダー", "艦艇", "DEFENSE", "AEROSPACE", "SHIPBUILDING", "MISSILE", "LOCKHEED", "NORTHROP"]):
+        return "防衛・重工・造船"
+    if any(k in tu for k in ["電力", "原発", "原子力", "送電", "電線", "光ファイバー", "データセンター", "液冷", "原子炉", "SMR", "POWER", "UTILITY", "NUCLEAR", "GRID", "DATA CENTER"]):
+        return "AI電力・原発・電線"
+    if any(k in tu for k in ["宇宙", "衛星", "ロケット", "月面", "量子", "ドローン", "ロボット", "FA", "SPACE", "SATELLITE", "ROCKET", "QUANTUM", "ROBOT", "DRONE"]):
+        return "宇宙・量子・ロボット"
+    if any(k in tu for k in ["銀行", "メガバンク", "フィンテック", "証券", "保険", "決済", "リース", "金利", "BANK", "FINTECH", "INSURANCE", "BROKER", "PAYMENT", "FINANCIAL", "JPM"]):
+        return "金融・銀行・フィンテック"
+    if any(k in tu for k in ["商社", "資源", "石油", "原油", "LNG", "エネルギー", "鉱山", "金属", "TRADING", "ENERGY", "OIL", "GAS", "MINING", "COMMODITY", "EXXON", "CHEVRON"]):
+        return "総合商社・資源・エネルギー"
+    if any(k in tu for k in ["バイオ", "創薬", "製薬", "医薬", "ヘルスケア", "病院", "臨床", "治験", "GLP-1", "BIOTECH", "PHARMA", "DRUG", "HEALTHCARE", "THERAPEUTICS", "LILLY", "NOVO"]):
+        return "バイオ・創薬・ヘルスケア"
+    if any(k in tu for k in ["エンタメ", "ゲーム", "VTUBER", "アニメ", "IP", "アパレル", "小売", "消費", "配信", "メディア", "EC", "ENTERTAINMENT", "GAME", "MEDIA", "RETAIL", "CONSUMER", "STREAMING", "NETFLIX"]):
+        return "エンタメ・IP・消費グロース"
+    if any(k in tu for k in ["AI", "人工知能", "クラウド", "SAAS", "ソフトウェア", "サイバー", "セキュリティ", "DX", "通信", "CLOUD", "SOFTWARE", "CYBER", "SECURITY", "INTERNET", "DIGITAL"]):
+        return "AI・ソフトウェア・SaaS"
     is_jp = str(full_code or "").upper().endswith(".T")
     mcap = float(market_cap or 0.0)
-    if any(k in tu for k in ["小型", "仕手", "グロース", "創薬", "バイオ", "ミーム", "MEME", "SMALL CAP", "MICRO CAP", "BIOTECH", "PENNY"]) or (mcap > 0 and ((is_jp and mcap < 5e10) or ((not is_jp) and mcap < 2e9))):
+    if any(k in tu for k in ["小型", "仕手", "グロース", "ミーム", "ビットコイン", "暗号資産", "MEME", "SMALL CAP", "MICRO CAP", "PENNY", "CRYPTO", "BITCOIN"]) or (mcap > 0 and ((is_jp and mcap < 5e10) or ((not is_jp) and mcap < 2e9))):
         return "小型急騰・仕手・モメンタム"
-    return "その他・一般主力"
+    return "小型急騰・仕手・モメンタム"
 
 def _clean_corp_name(raw_name: str) -> str:
     s = html.unescape(str(raw_name or "")).strip()
@@ -2729,7 +2865,6 @@ def fetch_jp_market_movers() -> list:
         try:
             raw_b = http_get_bytes(u, headers=headers, timeout=5.0, max_bytes=262144)
             html_txt = raw_b.decode("utf-8", errors="ignore")
-            # 【O】無差別4桁抽出フォールバックを撤廃し、リンク属性文脈（quote/, code=, /stocks/）のみ抽出
             raw_codes = re.findall(r"(?:quote/|code=|/stocks/)([1-9][0-9]{2}[0-9A-Z])(?:\.T)?(?![0-9A-Za-z])", html_txt, re.IGNORECASE)
             for rc in raw_codes:
                 c4 = rc.upper()
@@ -2927,7 +3062,6 @@ def _discover_challenger_tickers_core(existing_codes_tuple: tuple) -> tuple:
                 us_challengers.append(tup_m)
                 mm_added += 1
 
-    # 【O】moomoo 日本株RT有効かつ日本株が4件以上取得できている場合は、HTMLスクレイピングを最後尾（補助扱い）に降格
     mm_jp_rt_ok = bool(moomoo_client.load_moomoo_cfg().get("jp_realtime_enabled", False))
     mm_jp_cnt = sum(1 for x in mm_movers if str(x[0]).endswith(".T"))
     defer_jp_scrape = bool(mm_jp_rt_ok and mm_jp_cnt >= 4)
@@ -3066,7 +3200,6 @@ def discover_challenger_tickers(existing_codes_tuple: tuple) -> list:
         pass
     return challengers
 
-# 【改善⑫】否定表現ガード（deep_dive.py と共通基準）
 NEG_GUARD_PATTERNS = [
     "赤字縮小", "赤字脱却", "赤字解消", "下落せず", "懸念後退", "懸念払拭", "リスク軽減", "リスク後退", "不祥事.*他社", "訴訟.*和解", "訴訟.*勝訴",
     "NOT EXPECT", "AVOIDS", "DISMISSES", "SETTLES LAWSUIT", "RECOVERS FROM", "NARROWED LOSS", "NO LONGER", "WITHOUT IMPACT", "BEATS LOWERED",
@@ -3099,14 +3232,14 @@ def analyze_news_impact_and_links(title: str, cat: str, summary_text: str = "") 
         mech = "【資金が動く仕組み】\n①【海外市場との連動】米国半導体株の動きに日本の関連株が反応しやすい傾向があります。\n②【主役から周辺への波及】まず大型の主役株が買われ、その後に電線や部材など周辺銘柄へ買いが広がりやすい流れです。"
         timeline = "・朝イチ(9:00〜9:15): ニュースを見た短期の買いが集中し乱高下しやすい時間帯（飛びつき注意・OR15レンジ形成）。\n・前場〜後場(9:15〜13:30): 一度価格が落ち着き、平均約定価格(VWAP)や移動平均線で下げ止まったのを確認してから狙います。\n・大引け前(13:30〜): 利益が出ている半分を確定し、残りは損をしない位置に保険をかけて持ち越すか手仕舞いします。"
         risk_note = "ニュースを見て朝一番の高値に飛びつくと「高値掴み」になりやすいため厳禁です。OR15分安値や平均価格を割り込んで下落が続く場合は無理に買わず見送ります。"
-        action_guide = "① 【どこで買う？】朝イチの急騰には飛びつかず、9:15〜13:30の間に価格が落ち着いてOR15分安値維持・平均約定価格(VWAP)や移動平均線付近で下げ止まり、再び上昇し始めたタイミングで買います（高値掴み防止）。\n② 【どこで利確・損切り？】買ったらすぐに損切りライン（逆指値）を予約し、利益が損切り幅と同じだけ伸びたらまず半分を利確して心の余裕を作りましょう。"
+        action_guide = "① 【どこで買う？】朝イチの急騰には飛びつかず、9:15〜13:30の間に価格が落ち着いてOR15分安値維持・平均約定価格(VWAP)や移動平均線付近で下げ止まり、再び上昇し始めたタイミングで買います（高値掴み防止）。\n② 【どこで利確・損切り？】買ったらすぐに損切りライン（逆指値）を予約し、利益が損切り幅の1.3倍(+1.3R)に伸びたらまず35%を利確して心の余裕を作りましょう。"
     elif any(w in tu for w in ["防衛", "三菱重", "川崎重", "IHI", "宇宙", "衛星", "地政学", "ミサイル", "ドローン", "安保"]):
         base_codes, sf = ["7011.T", "7012.T", "7013.T", "5595.T", "186A.T", "PLTR"], "防衛国策・宇宙衛星コンステレーション・重工インフラ"
         bg_body = f"【報道ヘッドラインの要点】\n{clean_sum if len(clean_sum) > 25 else title}\n\n【やさしいテーマ解説】\n国の防衛予算拡大や宇宙・衛星開発など、複数年にわたる国策プロジェクトの恩恵を受けるテーマです。"
         mech = "【資金が動く仕組み】\n①【独自材料の強さ】日経平均全体が弱い日でも、防衛・宇宙関連の報道が出ると独自の買いが集まりやすい特徴があります。\n②【大手から中小型への波及】まず重工大手が買われ、その後小型の宇宙・ドローン関連株へ資金が向かいやすくなります。"
-        timeline = "・朝イチ(9:05〜9:45): 重工大手株に大口の買いが入りトレンドが生まれます。\n・中盤(9:45〜13:30): 押し目を作ったタイミングで中小型関連株へ買いが波及します。\n・終盤(13:30〜14:30): 半分利確と逆指値引き上げで利益を守ります。"
+        timeline = "・朝イチ(9:05〜9:45): 重工大手株に大口の買いが入りトレンドが生まれます。\n・中盤(9:45〜13:30): 押し目を作ったタイミングで中小型関連株へ買いが波及します。\n・終盤(13:30〜14:30): 35%分割利確と逆指値引き上げで利益を守ります。"
         risk_note = "地政学リスクの緩和や計画延期のニュースが出た場合は、一気に利益確定売りが出やすいため損切りラインを厳守してください。"
-        action_guide = "① 【どこで買う？】寄付き直後の成行買いは避け、9:15〜13:30にOR15分安値を維持しつつ平均約定価格(VWAP)付近まで引きつけて反発を確認してから注文を出します。\n② 【どこで利確・損切り？】エントリーと同時に逆指値（損切り予約）を入れ、目標の半分に到達したら半分利確＋残りは買値に逆指値を移して安全に伸ばします。"
+        action_guide = "① 【どこで買う？】寄付き直後の成行買いは避け、9:15〜13:30にOR15分安値を維持しつつ平均約定価格(VWAP)付近まで引きつけて反発を確認してから注文を出します。\n② 【どこで利確・損切り？】エントリーと同時に逆指値（損切り予約）を入れ、+1.3R到達で35%利確＋残りは買値に逆指値を移して安全に伸ばします。"
     else:
         base_codes, sf = [], "個別材料・市況ニュース（自動セクター分類対象外）"
         bg_body = f"【報道ヘッドラインの要点】\n{clean_sum if len(clean_sum) > 25 else title}\n\n【市況ニュース概要】\n特定テーマの自動分類に該当しない個別材料または市況全般ニュースです。一次報道元・適時開示の内容を確認の上、実際の出来高とVWAP反応を基準に判断してください。"
@@ -3680,7 +3813,6 @@ def _verify_ipo_status_multisource(card_obj: dict) -> dict:
 
         for sym in cand_syms[:3]:
             try:
-                # 公開価格・初値比較のため auto_adjust=False を厳格維持
                 df_h = yf.Ticker(sym).history(period="max", interval="1d", auto_adjust=False)
                 if df_h is not None and not df_h.empty:
                     df_c = df_h.dropna(subset=["Close", "Volume"]).sort_index()
@@ -3984,7 +4116,6 @@ def _resolve_dynamic_ipo_listing_info(full_code: str) -> dict:
         return dict(IPO_HISTORICAL_META[full_code])
     df_max = None
     try:
-        # 公開価格・初値比較のため auto_adjust=False を厳格維持
         df_max = yf.Ticker(full_code).history(period="max", interval="1d", auto_adjust=False)
         if df_max is not None and not df_max.empty:
             df_max = df_max.dropna(subset=["Open", "Close"]).sort_index()
@@ -4178,7 +4309,7 @@ def sanitize_and_verify_dialogue(turns: list, r: dict, uq: str = "") -> list:
         "IGNIS": f"【定量監査置換】{r.get('name','')}（{r.get('code','')}）は当日VWAP（{r.get('vwap_price','-')}）とOR15分初動レンジを基準に、30分RS先行度（{rs_30m:+.2f}%）を確認した上で次バー始値で執行します。",
         "TECHNOS": f"【定量監査置換】週足10年POC（{m10.get('poc_10y_str','-')}）×日足MA25（{d2y.get('ma25_str','-')}）×価格帯別出来高構造（{vp_lbl}）の3階層MTF構造に基づき目標{r.get('tp_price','-')}を設定しています。",
         "SENTINEL": f"【定量監査置換】上ヒゲ圧力（{r.get('upper_wick_pressure',0):.1f}）および価格帯別出来高（{vp_lbl}）の抵抗帯を監視し、高値掴みを回避するため逆指値{r.get('sl_price','-')}を厳格設定します。",
-        "AEGIS": f"【定量監査置換】リークフリー検証実績（実質勝率{ft.get('actual_win_rate',0):.1f}% / PF={ft.get('profit_factor',0):.2f} / SQN={sqn_v:.2f} / 平均{avg_r_v:+.2f}R / 最大DD={max_dd_v:.1f}%）と許容リスクに基づき推奨{r.get('lot_info',{}).get('shares',0):,}株・+1.0R半分利確を適用します。",
+        "AEGIS": f"【定量監査置換】リークフリー検証実績（実質勝率{ft.get('actual_win_rate',0):.1f}% / PF={ft.get('profit_factor',0):.2f} / SQN={sqn_v:.2f} / 平均{avg_r_v:+.2f}R / 最大DD={max_dd_v:.1f}%）と許容リスクに基づき推奨{r.get('lot_info',{}).get('shares',0):,}株・+1.3R 35%分割利確を適用します。",
         "NEXUS": f"【定量監査置換】実戦適格ゲート（{r.get('exec_grade','')}）および総合期待度{r.get('expect_pct',0)}%に基づき、{r.get('strat',{}).get('entry_mode','')}で執行します。"
     }
     sanitized = []
@@ -4355,7 +4486,7 @@ def _build_natural_fallback_dialogue(uq: str, r: dict, st_style: str, web_hits: 
             ig_msg = f"【統計ルール推論】{r['name']}（{r['code']}・{exec_g}）は日足『{d2y_lbl}』×10年大局『{m10_lbl}』に対しSHORT優勢度{s_edge:+.1f}（上ヒゲ圧力{u_wick:.1f} / 30分RS={rs_30m:+.2f}%）で売りシグナル点灯。{dd_time_note} VWAP（{r['vwap_price']}）割れの陰線確定後、次バー始値で空売り（SHORT）を執行します。"
             ig_tone = "rage"
             sn_msg = f"【統計ルール推論】価格帯別出来高（{vp_lbl}）、日足MA25（{d2y.get('ma25_str','-')}）、10年POC（{m10_poc}）と上ヒゲ圧力{u_wick:.1f}を厳格監視。{dd_cvd_note} 踏み上げ逆指値（{r['sl_price']}）を必ず設定します。"
-            ae_msg = f"【統計ルール推論】リークフリー検証（実質勝率{ft_win:.1f}% / PF={ft_pf:.2f} / SQN={ft_sqn:.2f} / 平均{ft_avgr:+.2f}R / 最大DD={ft_dd:.1f}%）に基づき推奨{r['lot_info']['shares']:,}株を算出。+1.0R到達で50%買い戻し利確＋建値ロックを適用します。"
+            ae_msg = f"【統計ルール推論】リークフリー検証（実質勝率{ft_win:.1f}% / PF={ft_pf:.2f} / SQN={ft_sqn:.2f} / 平均{ft_avgr:+.2f}R / 最大DD={ft_dd:.1f}%）に基づき推奨{r['lot_info']['shares']:,}株を算出。+1.3R到達で35%買い戻し利確＋建値ロックを適用します。"
             nx_msg = f"【統計ルール推論・統括】{dd_fusion_note}『{r['name']}（{exec_g}）』は週足10年×日足2年×5分足SHORT優勢度({s_edge:+.1f})の合致により空売り（SHORT）を採択。推奨{r['lot_info']['shares']:,}株を目標{r['tp_price']}・逆指値{r['sl_price']}で執行します。"
         else:
             mode_note = f"（※{spec['pfx']}モードのため買い専念）" if not spec["allow_short"] else f"（LONG優勢度{b_edge:+.1f} / 日次RSα={rs_al:+.2f}% / 30分RS={rs_30m:+.2f}%）"
@@ -4364,7 +4495,7 @@ def _build_natural_fallback_dialogue(uq: str, r: dict, st_style: str, web_hits: 
                 ig_msg = f"【統計ルール推論】{r['name']}（{exec_g}）は{spec['pfx']}基準で{ref_ma}の支持帯と出来高構造（{vp_lbl}）を確認中。{dd_time_note} 押し目陽線確定の翌営業日始値で執行します。{mode_note}"
                 ig_tone = "agree"
                 sn_msg = f"【統計ルール推論】セクター（{genre_s}）の変動幅と価格帯別出来高（{vp_lbl}）の抵抗帯を警戒。{dd_cvd_note} 逆指値（{r['sl_price']}）を厳守します。"
-                ae_msg = f"【統計ルール推論】リークフリー検証（実質勝率{ft_win:.1f}% / PF={ft_pf:.2f} / SQN={ft_sqn:.2f} / 平均{ft_avgr:+.2f}R / 最大DD={ft_dd:.1f}%）に基づき、推奨{r['lot_info']['shares']:,}株・+1.0R半分利確＋建値ロックで資本を防衛します。"
+                ae_msg = f"【統計ルール推論】リークフリー検証（実質勝率{ft_win:.1f}% / PF={ft_pf:.2f} / SQN={ft_sqn:.2f} / 平均{ft_avgr:+.2f}R / 最大DD={ft_dd:.1f}%）に基づき、推奨{r['lot_info']['shares']:,}株・+1.3R 35%利確＋建値ロックで資本を防衛します。"
                 nx_msg = f"【統計ルール推論・統括】{dd_fusion_note}『{r['name']}（{exec_g}）』は週足10年『{m10_lbl}』×日足2年『{d2y_lbl}({d2y_sc}点)』が合致し【{r['strat']['tactic_type']}】を採択。推奨{r['lot_info']['shares']:,}株を目標{r['tp_price']}・逆指値{r['sl_price']}（最大{spec['max_hold_days']}営業日）で執行します。"
             else:
                 if diff_v >= 2.5 and rvol_v >= 1.3:
@@ -4374,7 +4505,7 @@ def _build_natural_fallback_dialogue(uq: str, r: dict, st_style: str, web_hits: 
                 else:
                     ig_msg, ig_tone = f"【統計ルール推論】{r['name']}（{r['code']}・{exec_g}）は現在値{r['price']}（日足:{d2y_lbl} / 30分RS:{rs_30m:+.2f}%）で推移。『{clean_news[:22]}』と{dd_time_note} VWAP押し目確認＋高値ブレイク陽線確定を待機します。{mode_note}", "agree"
                 sn_msg = f"【統計ルール推論】セクター（{genre_s}）の往復ビンタと上値出来高（{vp_lbl}）の抵抗帯を警戒。{dd_cvd_note} VWAP+2σ超の飛びつきとOR15分安値割れでの逆張り買いは厳禁とし、逆指値（{r['sl_price']}）を厳守します。"
-                ae_msg = f"【統計ルール推論】日足ATR14と検証成績（実質勝率{ft_win:.1f}% / PF={ft_pf:.2f} / SQN={ft_sqn:.2f} / 最大DD={ft_dd:.1f}%）に基づき推奨{r['lot_info']['shares']:,}株を算出。+1.0R到達時50%分割利確＋建値ロックを徹底します。"
+                ae_msg = f"【統計ルール推論】日足ATR14と検証成績（実質勝率{ft_win:.1f}% / PF={ft_pf:.2f} / SQN={ft_sqn:.2f} / 最大DD={ft_dd:.1f}%）に基づき推奨{r['lot_info']['shares']:,}株を算出。+1.3R到達時35%分割利確＋建値ロックを徹底します。"
                 nx_msg = f"【統計ルール推論・統括】{dd_fusion_note}『{r['name']}（{exec_g}）』は週足10年『{m10_lbl}』×日足2年『{d2y_lbl}({d2y_sc}点)』×5分足OR15/VWAP波形が合致し【{r['strat']['tactic_type']}】を採択。推奨{r['lot_info']['shares']:,}株を目標{r['tp_price']}・逆指値{r['sl_price']}で執行します。"
 
         tc_msg = f"【{r['code']} 3階層MTF＆DD統合診断】週足10年={m10_lbl}（POC={m10_poc}）｜日足2年={d2y_lbl}（{d2y_ma} / {vp_lbl}）｜LONG={b_edge:+.1f} vs SHORT={s_edge:+.1f}｜30分RS={rs_30m:+.2f}%。{dd_time_note} リークフリー実質勝率{ft_win:.1f}%・PF={ft_pf:.2f}・SQN={ft_sqn:.2f}。"
@@ -4391,7 +4522,7 @@ def _build_natural_fallback_dialogue(uq: str, r: dict, st_style: str, web_hits: 
         f_sum = ("・" + "\n・".join([re.sub(r'\(.*?\)|\[.*?\]', '', h).strip() for h in web_hits][:2])) if web_hits else ""
         return [{"speaker": f"{tc['icon']} {tc['name']}", "role_label": "定量解析 [統計推論]", "tone": "normal", "text": f"【統計ルール推論】WEBの最新動向を照合しました。\n{f_sum}\n構造を因数分解して判断するのが合理的です。" if f_sum else "【統計ルール推論】利害関係とインセンティブの構造を整理して考えるのが最も合理的です。"}, {"speaker": f"{ig['icon']} {ig['name']}", "role_label": "短期モメンタム執行 [統計推論]", "tone": "agree", "text": "【統計ルール推論】結論から整理して合理的に判断しましょう。"}]
     side_act = "VWAP割れの陰線確定後の次バー始値で空売り（SHORT）一括エントリー" if is_short else f"{r['strat']['entry_mode']}に従いOR15分安値維持・順張り買い（LONG）エントリー"
-    return [{"speaker": f"{ig['icon']} {ig['name']}", "role_label": "短期モメンタム執行 [統計推論]", "tone": "agree", "text": f"【統計ルール推論】{dd_fusion_note} {r['name']}（現在{r['price']}・日足:{d2y_lbl}）は、{side_act}が有効です。{dd_time_note}"}, {"speaker": f"{ae['icon']} {ae['name']}", "role_label": "検証・ケリー資金管理 [統計推論]", "tone": "normal", "text": f"【統計ルール推論】東証呼値丸め済みの逆指値（{r['sl_price']}）と+1.0R到達時50%分割利確＋建値ロック（SQN={ft_sqn:.2f} / 最大DD={ft_dd:.1f}%）で執行するのが合理的です。"}]
+    return [{"speaker": f"{ig['icon']} {ig['name']}", "role_label": "短期モメンタム執行 [統計推論]", "tone": "agree", "text": f"【統計ルール推論】{dd_fusion_note} {r['name']}（現在{r['price']}・日足:{d2y_lbl}）は、{side_act}が有効です。{dd_time_note}"}, {"speaker": f"{ae['icon']} {ae['name']}", "role_label": "検証・ケリー資金管理 [統計推論]", "tone": "normal", "text": f"【統計ルール推論】東証呼値丸め済みの逆指値（{r['sl_price']}）と+1.3R到達時35%分割利確＋建値ロック（SQN={ft_sqn:.2f} / 最大DD={ft_dd:.1f}%）で執行するのが合理的です。"}]
 
 def _parse_llm_json_turns(raw_res: str) -> list:
     if not raw_res: return []
@@ -4535,7 +4666,7 @@ def build_tomorrow_forecast_svg(r: dict) -> str:
                 dd_dip_px = _apply_key_level_damping(raw_dip * ratio, cv, key_levels)
                 dd_close = _apply_key_level_damping(raw_close_est * ratio, cv, key_levels)
                 entry_pt = round_to_tse_tick(float(dd_i.get("fusion_entry_px") or dd_peak_px), fc, "nearest")
-                half_pt = round_to_tse_tick(float(dd_i.get("fusion_half_r_px") or (entry_pt - abs(sl - entry_pt))), fc, "floor")
+                half_pt = round_to_tse_tick(float(dd_i.get("fusion_half_r_px") or (entry_pt - abs(sl - entry_pt) * 1.3)), fc, "floor")
                 xs = [40.0, 95.0, 165.0, 250.0, 315.0]
                 ys_px = [cv, dd_open, dd_peak_px, dd_dip_px, dd_close]
                 u_weights = [0.15 * u_now, 1.25, 1.05, 0.85, 1.25]
@@ -4547,7 +4678,7 @@ def build_tomorrow_forecast_svg(r: dict) -> str:
                 dd_peak_px = _apply_key_level_damping(raw_peak * ratio, cv, key_levels)
                 dd_close = _apply_key_level_damping(raw_close_est * ratio, cv, key_levels)
                 entry_pt = round_to_tse_tick(float(dd_i.get("fusion_entry_px") or dd_dip_px), fc, "nearest")
-                half_pt = round_to_tse_tick(float(dd_i.get("fusion_half_r_px") or (entry_pt + abs(entry_pt - sl))), fc, "ceil")
+                half_pt = round_to_tse_tick(float(dd_i.get("fusion_half_r_px") or (entry_pt + abs(entry_pt - sl) * 1.3)), fc, "ceil")
                 xs = [40.0, 95.0, 165.0, 250.0, 315.0]
                 ys_px = [cv, dd_open, dd_dip_px, dd_peak_px, dd_close]
                 u_weights = [0.15 * u_now, 1.25, 1.05, 0.85, 1.25]
@@ -4568,7 +4699,7 @@ def build_tomorrow_forecast_svg(r: dict) -> str:
                 if is_live:
                     base_ent = cv + (base_ent - cv) * 0.5
                 entry_pt = round_to_tse_tick(_apply_key_level_damping(base_ent + gap_shift_px, cv, key_levels), fc, "nearest")
-                half_pt = round_to_tse_tick(_apply_key_level_damping(entry_pt - abs(sl - entry_pt), cv, key_levels), fc, "floor")
+                half_pt = round_to_tse_tick(_apply_key_level_damping(entry_pt - abs(sl - entry_pt) * 1.3, cv, key_levels), fc, "floor")
                 tp_damped = _apply_key_level_damping(tp, cv, key_levels)
                 xs = [45.0, 135.0, 225.0, 305.0]
                 ys_px = [cv, entry_pt, half_pt, tp_damped]
@@ -4583,7 +4714,7 @@ def build_tomorrow_forecast_svg(r: dict) -> str:
                 entry_pt = round_to_tse_tick(_apply_key_level_damping(base_ent + gap_shift_px, cv, key_levels), fc, "nearest")
                 if entry_pt <= sl:
                     entry_pt = round_to_tse_tick(cv * 0.997, fc, "nearest")
-                half_pt = round_to_tse_tick(_apply_key_level_damping(entry_pt + abs(entry_pt - sl), cv, key_levels), fc, "ceil")
+                half_pt = round_to_tse_tick(_apply_key_level_damping(entry_pt + abs(entry_pt - sl) * 1.3, cv, key_levels), fc, "ceil")
                 tp_damped = _apply_key_level_damping(tp, cv, key_levels)
                 xs = [45.0, 135.0, 225.0, 305.0]
                 ys_px = [cv, entry_pt, half_pt, tp_damped]
@@ -4638,7 +4769,7 @@ def build_tomorrow_forecast_svg(r: dict) -> str:
             path_d = f"M {xs[0]} {ys_svg[0]} Q {round((xs[0]+xs[1])/2,1)} {round((ys_svg[0]+ys_svg[1])/2,1)}, {xs[1]} {ys_svg[1]} Q {round((xs[1]+xs[2])/2,1)} {round((ys_svg[1]+ys_svg[2])/2,1)}, {xs[2]} {ys_svg[2]} Q {round((xs[2]+xs[3])/2,1)} {round((ys_svg[2]+ys_svg[3])/2,1)}, {xs[3]} {ys_svg[3]}"
             end_lbl = f"TP到達 {fmt_px(ys_px[3], is_jp, fc)}"
             sub_pt_x, sub_pt_y = xs[2], ys_svg[2]
-            sub_pt_lbl = "+1.0R"
+            sub_pt_lbl = "+1.3R"
             open_pt_svg = ""
 
         risk_path_svg = f'<path d="M {xs[0]} {ys_svg[0]} Q {round((xs[0]+xs[mid_idx])/2,1)} {round((ys_svg[0]+y_sl)/2,1)}, {xs[-1]} {y_sl}" fill="none" stroke="rgba(239,68,68,0.45)" stroke-width="1.6" stroke-dasharray="3,4"/>'
@@ -4658,7 +4789,7 @@ def build_tomorrow_forecast_svg(r: dict) -> str:
             f'<line x1="35" y1="{y_tp}" x2="345" y2="{y_tp}" stroke="#10b981" stroke-width="1.2" stroke-dasharray="4,3"/>'
             f'<text x="342" y="{max(12.0, y_tp-3)}" fill="#6ee7b7" font-size="8.8" font-weight="bold" text-anchor="end">🎯 TP ({fmt_px(tp, is_jp, fc)})</text>'
             f'<line x1="35" y1="{y_half}" x2="345" y2="{y_half}" stroke="#facc15" stroke-width="1" stroke-dasharray="3,3"/>'
-            f'<text x="342" y="{max(22.0, y_half-3)}" fill="#fde047" font-size="8.5" font-weight="bold" text-anchor="end">💰 +1.0R ({fmt_px(half_pt, is_jp, fc)})</text>'
+            f'<text x="342" y="{max(22.0, y_half-3)}" fill="#fde047" font-size="8.5" font-weight="bold" text-anchor="end">💰 +1.3R ({fmt_px(half_pt, is_jp, fc)})</text>'
             f'<line x1="35" y1="{y_sl}" x2="345" y2="{y_sl}" stroke="#ef4444" stroke-width="1.4" stroke-dasharray="4,2"/>'
             f'<text x="342" y="{min(178.0, y_sl+11)}" fill="#fca5a5" font-size="8.8" font-weight="bold" text-anchor="end">🛡️ SL ({fmt_px(sl, is_jp, fc)})</text>'
             f'{risk_path_svg}'
@@ -4879,7 +5010,7 @@ def _build_replay_narrative_html(hr: dict, is_jp: bool, fc: str) -> str:
     sl_s = fmt_px(sl_px, is_jp, fc) if sl_px > 0 else "-"
     ent_s = fmt_px(ent_px, is_jp, fc) if ent_px > 0 else "-"
     final_ext_s = fmt_px(final_ext_px, is_jp, fc) if final_ext_px > 0 else "-"
-    avg_ext_note = f"（50%分割加重平均: {fmt_px(ext_px, is_jp, fc)}）" if (half_px > 0 and half_hm and abs(final_ext_px - ext_px) > 1e-4) else ""
+    avg_ext_note = f"（35%分割加重平均: {fmt_px(ext_px, is_jp, fc)}）" if (half_px > 0 and half_hm and abs(final_ext_px - ext_px) > 1e-4) else ""
 
     step1 = (
         f"前日までの3階層MTF判定（<b>{html.escape(plan_s)}</b>）を受け、"
@@ -4888,11 +5019,11 @@ def _build_replay_narrative_html(hr: dict, is_jp: bool, fc: str) -> str:
     )
     if half_px > 0 and half_hm:
         step2 = (
-            f"<b>{html.escape(half_hm)}</b> に <b>+1.0R ({fmt_px(half_px, is_jp, fc)})</b> へ到達したため"
-            f"建玉の<b>50%を先行利確</b>し、次バー以降から残玉50%の逆指値を建値以上（コスト考慮）へ引き上げてリスクを限定しました。"
+            f"<b>{html.escape(half_hm)}</b> に <b>+1.3R ({fmt_px(half_px, is_jp, fc)})</b> へ到達したため"
+            f"建玉の<b>35%を先行利確</b>し、次バー以降から残玉65%の逆指値を建値以上（コスト考慮）へ引き上げてリスクを限定しました。"
         )
     else:
-        step2 = "＋1.0R半分利確ラインには未到達のまま、初期逆指値（SL）または時間軸・失速撤退ルールで管理を継続しました。"
+        step2 = "＋1.3R分割利確ラインには未到達のまま、初期逆指値（SL）または時間軸・失速撤退ルールで管理を継続しました。"
 
     step3 = (
         f"<b>{html.escape(ext_hm)}</b> に <b>{final_ext_s}</b>{avg_ext_note} で最終決済（{html.escape(out_txt)}）。"
@@ -5035,7 +5166,7 @@ def build_trade_replay_svg(df_hist: pd.DataFrame, hr: dict, is_jp: bool, fc: str
             xh, yh_p = to_x(idx_half), to_y(half_px)
             pins += (
                 f'<circle cx="{xh}" cy="{yh_p}" r="4.0" fill="#facc15" stroke="#050811" stroke-width="1.1"/>'
-                f'<text x="{xh}" y="{max(11.0, yh_p - 6)}" fill="#fde047" font-size="7.8" font-weight="bold" text-anchor="middle">+1R半分</text>'
+                f'<text x="{xh}" y="{max(11.0, yh_p - 6)}" fill="#fde047" font-size="7.8" font-weight="bold" text-anchor="middle">+1.3R 35%</text>'
             )
         ext_col = "#10b981" if rcat == "WIN" else ("#ef4444" if rcat == "LOSE" else "#fde047")
         pins += (
@@ -5129,7 +5260,7 @@ def build_instant_verdict_html(r: dict) -> str:
     sl_v = float(r_m.get("raw_sl", cv))
     vwap_v = float(r_m.get("raw_vwap", cv))
     sh_cnt = int(r_m.get("lot_info", {}).get("shares", 0))
-    half_sh = 0 if sh_cnt <= 0 else max(1, int(round(sh_cnt * 0.5)))
+    half_sh = 0 if sh_cnt <= 0 else max(1, int(round(sh_cnt * 0.35)))
 
     use_dd_oco = False
     dd_oco_fallback_note = ""
@@ -5153,16 +5284,16 @@ def build_instant_verdict_html(r: dict) -> str:
             entry_ref_px = round_to_tse_tick(base_ent, fc, "nearest")
             if entry_ref_px >= oco_sl_px and cv < oco_sl_px:
                 entry_ref_px = round_to_tse_tick(cv, fc, "nearest")
-            raw_half = entry_ref_px - abs(oco_sl_px - entry_ref_px)
-            clamped_half = max(raw_half, entry_ref_px - max(entry_ref_px - oco_tp_px, 0.0) * 0.60) if oco_tp_px < entry_ref_px else raw_half
+            raw_half = entry_ref_px - abs(oco_sl_px - entry_ref_px) * 1.3
+            clamped_half = max(raw_half, entry_ref_px - max(entry_ref_px - oco_tp_px, 0.0) * 0.65) if oco_tp_px < entry_ref_px else raw_half
             half_r_px = round_to_tse_tick(clamped_half, fc, "floor")
         else:
             base_ent = min(cv, vwap_v) if vwap_v > 0 else cv
             entry_ref_px = round_to_tse_tick(base_ent, fc, "nearest")
             if entry_ref_px <= oco_sl_px and cv > oco_sl_px:
                 entry_ref_px = round_to_tse_tick(cv, fc, "nearest")
-            raw_half = entry_ref_px + abs(entry_ref_px - oco_sl_px)
-            clamped_half = min(raw_half, entry_ref_px + max(oco_tp_px - entry_ref_px, 0.0) * 0.60) if oco_tp_px > entry_ref_px else raw_half
+            raw_half = entry_ref_px + abs(entry_ref_px - oco_sl_px) * 1.3
+            clamped_half = min(raw_half, entry_ref_px + max(oco_tp_px - entry_ref_px, 0.0) * 0.65) if oco_tp_px > entry_ref_px else raw_half
             half_r_px = round_to_tse_tick(clamped_half, fc, "ceil")
 
     if is_short:
@@ -5191,7 +5322,6 @@ def build_instant_verdict_html(r: dict) -> str:
             f'<div class="order-ticket-cell" style="border-color:rgba(249,115,22,0.45);"><div style="font-size:9.5px;color:#fdba74;">🛡️ DDブレイク・CVD警戒</div><div style="font-size:11px;font-weight:800;color:#fde047;">{html.escape(exp_warn_txt)}</div></div>'
         )
 
-    # 【改善⑩】信用空売り（SHORT）時の発注前確認行を追加
     short_check_html = (
         '<div style="margin-top:6px;background:rgba(244,63,94,0.14);border:1px solid rgba(251,113,133,0.45);border-radius:6px;padding:5px 8px;font-size:10.5px;color:#fecdd3;font-weight:700;">'
         '⚠️ 発注前確認：信用区分（制度/一日信用在庫・売禁有無）・逆日歩/借株料を必ず証券アプリで確認してください。'
@@ -5208,7 +5338,7 @@ def build_instant_verdict_html(r: dict) -> str:
         f'<div class="order-ticket-grid">'
         f'<div class="order-ticket-cell"><div style="font-size:9.5px;color:#94a3b8;">① 売買方向 ＆ 推奨株数</div><div style="font-size:12px;font-weight:900;color:{"#fb7185" if is_short else "#6ee7b7"};">{html.escape(side_order_lbl)}</div></div>'
         f'<div class="order-ticket-cell"><div style="font-size:9.5px;color:#94a3b8;">② 推奨エントリー目安</div><div style="font-size:12px;font-weight:800;color:#f8fafc;">{fmt_px(entry_ref_px, is_jp, fc)} 付近</div></div>'
-        f'<div class="order-ticket-cell"><div style="font-size:9.5px;color:#fde047;">③ +1.0R 半分利確ライン</div><div style="font-size:12px;font-weight:800;color:#fde047;">{html.escape(half_r_disp)}</div></div>'
+        f'<div class="order-ticket-cell"><div style="font-size:9.5px;color:#fde047;">③ +1.3R 35%分割利確</div><div style="font-size:12px;font-weight:800;color:#fde047;">{html.escape(half_r_disp)}</div></div>'
         f'<div class="order-ticket-cell"><div style="font-size:9.5px;color:#10b981;">④ 最終利確目標 (TP指値)</div><div style="font-size:12px;font-weight:900;color:#10b981;">{fmt_px(oco_tp_px, is_jp, fc)}</div></div>'
         f'<div class="order-ticket-cell"><div style="font-size:9.5px;color:#ef4444;">⑤ 必須・損切り逆指値 (SL)</div><div style="font-size:12px;font-weight:900;color:#ef4444;">{fmt_px(oco_sl_px, is_jp, fc)}</div></div>'
         f'{dd_oco_cells}'
@@ -5221,7 +5351,6 @@ def build_instant_verdict_html(r: dict) -> str:
         res_color = "#10b981" if res_cat == "WIN" else ("#ef4444" if res_cat == "LOSE" else ("#fde047" if res_cat == "SCRATCH" else "#94a3b8"))
         ret_v, prof_v = float(hr.get("return_pct", 0.0)), float(hr.get("profit_val", 0.0))
         ret_s = "-" if res_cat == "NOTRADE" else f"{'+' if ret_v >= 0 else ''}{ret_v:.2f}%"
-        # 【改善⑪】推奨0株時は検証テーブルの金額欄を % 表示のみにして整合性を確保
         if res_cat == "NOTRADE":
             prof_s = "未約定"
         elif sh_cnt <= 0:
@@ -5284,9 +5413,9 @@ def build_instant_verdict_html(r: dict) -> str:
         f'</div>'
         f'{eq_sess_html}'
         f'{nt_bd_html}'
-        f'<div style="font-size:10.5px; color:#94a3b8; margin-bottom:6px;">※5分足・日足・週足四本値（OHLCV）から算出した統計モデル検証ログ（未来データ参照ゼロ・+1.0R半分利確加重反映）</div>'
+        f'<div style="font-size:10.5px; color:#94a3b8; margin-bottom:6px;">※5分足・日足・週足四本値（OHLCV）から算出した統計モデル検証ログ（未来データ参照ゼロ・+1.3R 35%分割利確加重反映）</div>'
         f'<div class="admin-table-container" style="margin-top:4px;"><table class="admin-table">'
-        f'<thead><tr><th>検証日・約定時刻</th><th>前日決定プラン</th><th>約定→50%分割決済</th><th>実測勝敗結果(±0.15R基準)</th><th>ネット損益率・純損益額</th></tr></thead>'
+        f'<thead><tr><th>検証日・約定時刻</th><th>前日決定プラン</th><th>約定→35%分割決済</th><th>実測勝敗結果(±0.15R基準)</th><th>ネット損益率・純損益額</th></tr></thead>'
         f'<tbody>{table_rows_html}</tbody></table></div></div>'
     )
     return (
@@ -5676,7 +5805,6 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
         warn_badges += '<span class="pill-badge" style="background:rgba(245,158,11,0.28);border-color:#f59e0b;color:#fde047;font-weight:900;">⚠️S高接近</span>'
 
     disp_expect = float(r_m["fusion_expect_pct"] if has_dd else r_m["expect_pct"])
-    # 【L】二重ブレンド可視化：dd_dir_score欠損時は DD単体混合であることを明記
     if has_dd:
         expect_lbl_top = "FUSION EXPECT" if (dd_i.get("dd_dir_score") is not None and dd_i.get("has_lab_fusion")) else "FUSION(DD単体混合)"
     else:
@@ -5712,13 +5840,12 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
         ent_px_val = round_to_tse_tick(float(dd_i.get("fusion_entry_px") or (dd_i.get("peak_px") if is_short_card else dd_i.get("dip_px")) or cv), fc_card, "nearest")
         ent_tm_hint = f" ({dd_i.get('peak_time','-')})" if is_short_card else f" ({dd_i.get('dip_time','-')})"
         ent_disp = f"{fmt_px(ent_px_val, is_jp, fc_card)}{ent_tm_hint}"
-        half_r_val = float(dd_i.get("fusion_half_r_px") or ((ent_px_val - abs(sl_v - ent_px_val)) if is_short_card else (ent_px_val + abs(ent_px_val - sl_v))))
+        half_r_val = float(dd_i.get("fusion_half_r_px") or ((ent_px_val - abs(sl_v - ent_px_val) * 1.3) if is_short_card else (ent_px_val + abs(ent_px_val - sl_v) * 1.3)))
     else:
         ent_px_val = round_to_tse_tick(max(cv, vwap_v) if is_short_card else (min(cv, vwap_v) if vwap_v > 0 else cv), fc_card, "nearest")
         ent_disp = f"{fmt_px(ent_px_val, is_jp, fc_card)} 付近"
-        half_r_val = (ent_px_val - abs(sl_v - ent_px_val)) if is_short_card else (ent_px_val + abs(ent_px_val - sl_v))
+        half_r_val = (ent_px_val - abs(sl_v - ent_px_val) * 1.3) if is_short_card else (ent_px_val + abs(ent_px_val - sl_v) * 1.3)
 
-    # 【改善⑧】日次損失サーキットブレーカー発動時は新規エントリー表示を自動停止
     if bool(st.session_state.get("_daily_loss_lock_active", False)):
         ent_disp = "🚫 本日DD上限到達・新規停止"
 
@@ -5742,13 +5869,13 @@ def render_card(r, is_custom=False, rank=None, kp="card", is_focused=False, extr
         f'<div style="display:flex;justify-content:space-between;align-items:center;color:#94a3b8;">'
         f'<span style="color:#fca5a5;">SL {r_m["sl_price"]}</span>'
         f'<span style="color:#38bdf8;">現在 {r_m["price"]}</span>'
-        f'<span style="color:#fde047;">+1R {fmt_px(half_r_val, is_jp, fc_card)}</span>'
+        f'<span style="color:#fde047;">+1.3R {fmt_px(half_r_val, is_jp, fc_card)}</span>'
         f'<span style="color:#6ee7b7;">TP {r_m["tp_price"]}</span>'
         f'</div>'
         f'<div class="card-rr-bar">'
         f'<span class="card-rr-pin" style="left:{pos_sl}%;background:#ef4444;" title="SL"></span>'
         f'<span class="card-rr-pin" style="left:{pos_cv}%;background:#38bdf8;width:4px;" title="現在値"></span>'
-        f'<span class="card-rr-pin" style="left:{pos_1r}%;background:#fde047;" title="+1.0R"></span>'
+        f'<span class="card-rr-pin" style="left:{pos_1r}%;background:#fde047;" title="+1.3R"></span>'
         f'<span class="card-rr-pin" style="left:{pos_tp}%;background:#10b981;" title="TP"></span>'
         f'</div></div>'
     )
@@ -5897,7 +6024,6 @@ _FETCH_2Y_LOCK = threading.RLock()
 _TICKER_10Y_CACHE = {}
 _TICKER_2Y_CACHE = {}
 _BENCH_2Y_CACHE = {}
-# 【改善⑭】メモリ膨張防止のためのキャッシュ上限（LRU相当パージ）
 _MAX_10Y_CACHE_ITEMS = 150
 _MAX_2Y_CACHE_ITEMS = 150
 
@@ -5954,7 +6080,7 @@ def fetch_10y_macro_metrics(codes_tuple: tuple) -> dict:
     codes = [c for c in dict.fromkeys(codes_tuple) if c and c not in DELISTED_OR_INVALID_CODES]
     out = {}
     if not codes: return out
-    ttl_10y = 43200.0
+    ttl_10y = 259200.0
     with _FETCH_10Y_LOCK:
         now_t = time.time()
         missing = []
@@ -6359,7 +6485,6 @@ def compute_advanced_quant_indicators(c: np.ndarray, o: np.ndarray, h: np.ndarra
         vpin = float(np.clip(np.sum(np.abs(v_sub * phi_z - v_sub * (1.0 - phi_z))) / max(tot_v_sub, 1e-8), 0.05, 0.98)) if tot_v_sub > 0 else 0.50
     else: vpin = 0.50
     if len(rets) >= 20:
-        # 【P-1】下位1パーセンタイル基準の CVaR 99%
         v99 = np.percentile(rets, 1); tl = rets[rets <= v99]
         cvar = float(np.clip(abs(np.mean(tl)) * 100.0 if len(tl) > 0 else abs(v99) * 100.0, 0.5, 18.0))
     else: cvar = 3.8
@@ -6378,7 +6503,7 @@ def compute_advanced_quant_indicators(c: np.ndarray, o: np.ndarray, h: np.ndarra
     return {
         "rsi": round(rsi, 1),
         "vpin": round(vpin, 2),
-        "cvar95": round(cvar, 2),  # 非推奨互換キー（実態はCVaR99%）
+        "cvar95": round(cvar, 2),
         "cvar99": round(cvar, 2),
         "yz_vol": yz_vol,
         "eff_pct": eff_pct,
@@ -6454,7 +6579,6 @@ def compute_japanese_lot_sizing(cv: float, slv: float, total_capital: float, ris
                     odd_lot_blocked = True
         else:
             final_shares = min(capped_shares, max_strict)
-    # 【K】ネイティブ通貨建てであることを明記（position_value / risk_amount は後方互換維持）
     return {
         "currency": "JPY" if is_jp else "USD",
         "shares": final_shares,
@@ -6577,7 +6701,7 @@ def select_dynamic_strategy(code: str, style: str, ofi_z: float, vpin: float, cv
     if sh <= 0:
         part_sh, rem_sh, odd_note = 0, 0, "（発注不可：資金不足または100株単元未満・0株）"
     else:
-        part_sh = max(1, int(round(sh * 0.50)))
+        part_sh = max(1, int(round(sh * 0.35)))
         rem_sh = max(0, sh - part_sh)
         odd_note = "（※単元未満株・S株換算）" if lot_info.get("is_odd_lot") else ""
     disp_name = name or code
@@ -6619,17 +6743,17 @@ def select_dynamic_strategy(code: str, style: str, ofi_z: float, vpin: float, cv
         s_tag = "過熱・上ヒゲ拒絶VWAP割れ" if is_s2 else "資金流出VWAP割れ順張り"
         return _adapt_market_session_terms({
             "style_name": pfx, "tf": spec["tf"], "side": "SHORT", "tactic_type": tactic_type,
-            "entry_mode": f"【空売り】{s_tag}次バー始値＋50%利確",
-            "algo_name": f"{'🟣' if is_s2 else '🔴'} [{pfx} / {tactic_type} 空売り] {s_tag}次バー始値空売り ＋ +1.0R 50%買い戻し型",
-            "risk_posture": f"📉 空売り一括 <b>{sh:,}株</b> → +1.0Rで50%(<b>{part_sh:,}株</b>)利確＋次バー以降建値ロック{odd_note}",
+            "entry_mode": f"【空売り】{s_tag}次バー始値＋35%利確",
+            "algo_name": f"{'🟣' if is_s2 else '🔴'} [{pfx} / {tactic_type} 空売り] {s_tag}次バー始値空売り ＋ +1.3R 35%買い戻し型",
+            "risk_posture": f"📉 空売り一括 <b>{sh:,}株</b> → +1.3Rで35%(<b>{part_sh:,}株</b>)利確＋次バー以降建値ロック{odd_note}",
             "core_logic": f"週足10年『{html.escape(m10_lbl)}』×日足2年『{html.escape(d2y_lbl)}』の抵抗帯を背に、5分足VWAP（{vwap_str}）割れの陰線確定後、次バー始値で空売り（SHORT）を実行し反落幅を収益化します。",
             "adj_shares": sh, "trade_duration": spec["dur"],
-            "step_plan": f"① 【5分足VWAP割れ次バー始値空売り】9:05〜13:30に当日VWAP（<b>{vwap_str}</b>）または5本EMAを割り込む陰線確定後、次バー始値で<b>{sh:,}株</b>{odd_note}を一括信用新規売り（逆指値<b>{sl_str}</b>）。<br>② 【+1.0R 50%買い戻し＋建値ロック】損切り幅と同じ利益(+1.0R)到達で<b>{part_sh:,}株</b>を買い戻し利確、次バー以降に残り<b>{rem_sh:,}株</b>の逆指値を建値以下へロックして目標<b>{tp_str}</b>へ。",
+            "step_plan": f"① 【5分足VWAP割れ次バー始値空売り】9:05〜13:30に当日VWAP（<b>{vwap_str}</b>）または5本EMAを割り込む陰線確定後、次バー始値で<b>{sh:,}株</b>{odd_note}を一括信用新規売り（逆指値<b>{sl_str}</b>）。<br>② 【+1.3R 35%買い戻し＋建値ロック】損切り幅の1.3倍(+1.3R)到達で<b>{part_sh:,}株</b>を買い戻し利確、次バー以降に残り<b>{rem_sh:,}株</b>の逆指値を建値以下へロックして目標<b>{tp_str}</b>へ。",
             "beginner_html": _build_beginner_guide_html(
                 disp_name, f"{spec['beg_title']}（空売り・下落狙い）",
                 f"過去1ヶ月平均（MA25: <b>{html.escape(d2y_ma25_s)}</b>）や過去10年売買集中帯（<b>{html.escape(m10_poc_s)}</b>）の節目で買いの勢いが一服し、上値が重くなっている波です。",
                 f"焦って成行売りせず、9:05〜13:30の間に今日の平均約定価格（<b>{vwap_str}</b>）を下に抜けて陰線が確定した次の足で<b>{sh:,}株</b>{odd_note}を信用新規売りします（高値掴みならぬ安値売り防止）。",
-                f"利益が損切り幅と同額（+1.0R）になったら、まず半分（<b>{part_sh:,}株</b>）を買い戻して利益を確定し、心の余裕を作ってから残り<b>{rem_sh:,}株</b>で目標<b>{tp_str}</b>を狙います。",
+                f"利益が損切り幅の1.3倍（+1.3R）になったら、まず35%（<b>{part_sh:,}株</b>）を買い戻して利益を確定し、残玉65%（<b>{rem_sh:,}株</b>）で目標<b>{tp_str}</b>を狙います。",
                 f"予想と逆に上がってしまった場合に備え、注文と同時に<b>{sl_str}</b>に買い戻しの逆指値（損切り予約）を入れ、損失拡大を確実に防ぎます。"
             )
         })
@@ -6637,33 +6761,32 @@ def select_dynamic_strategy(code: str, style: str, ofi_z: float, vpin: float, cv
     if pfx == "スキャルピング":
         entry_mode = "【買い】前場OR15維持・5分足VWAP/5EMA押し目ブレイク"
         algo_name = f"🚀 [スキャルピング / {tactic_type} 買い] 前場9:05〜11:00集中・OR15安値維持＆5分足VWAP/5EMA押し目＋高値更新次バー始値型"
-        risk_posture = f"⚡ 素早い回転売買 <b>{sh:,}株</b> → +1.0Rで50%(<b>{part_sh:,}株</b>)即利確＋建値ロック{odd_note}"
+        risk_posture = f"⚡ 素早い回転売買 <b>{sh:,}株</b> → +1.3Rで35%(<b>{part_sh:,}株</b>)即利確＋建値ロック{odd_note}"
         core_logic = f"流動性と板の勢いが最も集中する前場（9:05〜11:00）に特化。OR15分安値を維持しつつ5分足VWAP（{vwap_str}）および5本EMAへの浅い押し目確認後、前バー高値を上抜く陽線確定の次バー始値で素早く約定します。"
-        step_plan = f"① 【前場OR15維持・5分足押し目ブレイク】9:05〜11:00の前場トレンド時間帯に、OR15分安値を維持したまま5分足VWAP（<b>{vwap_str}</b>）または5本EMA付近で下げ止まり、前バー高値を上抜く陽線確定の次バー始値で<b>{sh:,}株</b>{odd_note}を素早く買い約定（逆指値<b>{sl_str}</b>）。<br>② 【+1.0R即半分利確＆当日大引け完結】ATR×0.45基準のタイトな損切り幅に対し+1.0R到達で即座に<b>{part_sh:,}株</b>を利確、残りは建値ロックして目標<b>{tp_str}</b>を狙い、当日大引けまでに必ず手仕舞い。"
+        step_plan = f"① 【前場OR15維持・5分足押し目ブレイク】9:05〜11:00の前場トレンド時間帯に、OR15分安値を維持したまま5分足VWAP（<b>{vwap_str}</b>）または5本EMA付近で下げ止まり、前バー高値を上抜く陽線確定の次バー始値で<b>{sh:,}株</b>{odd_note}を素早く買い約定（逆指値<b>{sl_str}</b>）。<br>② 【+1.3R 35%利確＆当日大引け完結】ATR×0.45基準のタイトな損切り幅に対し+1.3R到達で即座に<b>{part_sh:,}株</b>を利確、残玉65%は建値ロックして目標<b>{tp_str}</b>を狙い、当日大引けまでに必ず手仕舞い。"
         q1 = f"直近の出来高と値動きの勢いが非常に活発で、過去1ヶ月平均（MA25: <b>{html.escape(d2y_ma25_s)}</b>）のトレンドに乗りながら短期資金が集中している強い波です。"
         q2 = f"最も動きが素直な前場（9:05〜11:00）に絞り、急騰への飛びつき（高値掴み）を避けてOR15分安値維持＆今日の平均価格（<b>{vwap_str}</b>）付近で反発した瞬間に<b>{sh:,}株</b>{odd_note}を指値・逆指値で素早く買います。"
-        q3 = f"スキャルピングは欲張らないのが鉄則です。損切り幅と同じ利益（+1.0R）が出たら即座に半分（<b>{part_sh:,}株</b>）を利確して心の余裕を作り、残りは建値に保険をかけて目標<b>{tp_str}</b>まで伸ばします。"
+        q3 = f"損切り幅の1.3倍（+1.3R）が出たらまず35%（<b>{part_sh:,}株</b>）を利確して心の余裕を作り、残り65%は建値に保険をかけて目標<b>{tp_str}</b>まで伸ばします。"
         q4 = f"勢いが止まって逆行したら一瞬で逃げるため、約定と同時に<b>{sl_str}</b>へ逆指値（自動損切り予約）を必ず設定し、その日のうちに必ず決済して翌日へ持ち越しません。"
     elif pfx == "デイトレード":
-        entry_mode = "【買い】9:05〜13:30 OR15維持・VWAP押し目＋50%利確"
-        algo_name = f"⚡ [デイトレード / {tactic_type} 買い] OR15分安値維持＆5分足VWAP押し目反発次バー始値 ＋ +1.0R半分利確・14:30手仕舞い型"
-        risk_posture = f"🚀 デイトレ一括 <b>{sh:,}株</b> → +1.0Rで50%(<b>{part_sh:,}株</b>)利確＋14:30手仕舞い{odd_note}"
+        entry_mode = "【買い】9:05〜13:30 OR15維持・VWAP押し目＋35%利確"
+        algo_name = f"⚡ [デイトレード / {tactic_type} 買い] OR15分安値維持＆5分足VWAP押し目反発次バー始値 ＋ +1.3R 35%利確・14:30手仕舞い型"
+        risk_posture = f"🚀 デイトレ一括 <b>{sh:,}株</b> → +1.3Rで35%(<b>{part_sh:,}株</b>)利確＋14:30手仕舞い{odd_note}"
         core_logic = f"週足10年『{html.escape(m10_lbl)}』×日足2年『{html.escape(d2y_lbl)}』の追い風を受け、9:05〜13:30の間にOR15分安値を維持しつつ5分足VWAP（{vwap_str}）への押し目反発＋前バー高値更新陽線確定の次バー始値で買い約定します。"
-        step_plan = f"① 【9:05〜13:30 OR15維持＆5分足VWAP押し目待ち】朝イチの乱高下を見送り、9:05〜13:30にOR15分安値を維持したまま5分足VWAP（<b>{vwap_str}</b>）付近への押し目確認＋前バー高値更新陽線確定の次バー始値で<b>{sh:,}株</b>{odd_note}を買い約定（逆指値<b>{sl_str}</b>）。<br>② 【+1.0R半分利確＆14:30手仕舞い】+1.0R到達で<b>{part_sh:,}株</b>を利確して建値ロック、目標<b>{tp_str}</b>を追いつつ14:30までに全決済してオーバーナイトリスクをゼロにします。"
+        step_plan = f"① 【9:05〜13:30 OR15維持＆5分足VWAP押し目待ち】朝イチの乱高下を見送り、9:05〜13:30にOR15分安値を維持したまま5分足VWAP（<b>{vwap_str}</b>）付近への押し目確認＋前バー高値更新陽線確定の次バー始値で<b>{sh:,}株</b>{odd_note}を買い約定（逆指値<b>{sl_str}</b>）。<br>② 【+1.3R 35%利確＆14:30手仕舞い】+1.3R到達で<b>{part_sh:,}株</b>を利確して建値ロック、目標<b>{tp_str}</b>を追いつつ14:30までに全決済してオーバーナイトリスクをゼロにします。"
         q1 = f"過去1ヶ月平均（MA25: <b>{html.escape(d2y_ma25_s)}</b>）および過去10年売買集中帯（<b>{html.escape(m10_poc_s)}</b>）を上回る上昇の波にあり、1日の中で素直な押し目買いが機能しやすい状態です。"
         q2 = f"高値掴みを防ぐため朝一番の飛びつき買いは我慢し、9:05〜13:30の間にOR15分安値を割っていないことと今日の平均約定価格（<b>{vwap_str}</b>）付近で反発したのを確認してから<b>{sh:,}株</b>{odd_note}を注文します。"
-        q3 = f"目標は<b>{tp_str}</b>ですが、途中で損切り幅と同額（+1.0R）の利益が出たらまず半分（<b>{part_sh:,}株</b>）を利確して利益を確保し、心の余裕を持って14:30の手仕舞い時間まで伸ばします。"
+        q3 = f"目標は<b>{tp_str}</b>ですが、途中で損切り幅の1.3倍（+1.3R）の利益が出たらまず35%（<b>{part_sh:,}株</b>）を利確して利益を確保し、残り65%を14:30の手仕舞い時間まで伸ばします。"
         q4 = f"予想に反して平均価格を割り込み<b>{sl_str}</b>まで下がった場合は、逆指値（自動損切り保険）で一度撤退し、損失を限定して次のチャンスに資金を残します。"
     elif pfx == "スイングトレード":
         entry_mode = "【買い】日足MA25・MA5押し目確定翌営業日始値（数日〜2週間保有）"
         algo_name = f"📈 [スイングトレード / {tactic_type} 買い] 日足25日・5日移動平均線押し目反発＋最大10営業日トレンド追従型"
-        risk_posture = f"📈 スイング保有 <b>{sh:,}株</b> → +1.0Rで50%(<b>{part_sh:,}株</b>)利確＋逆指値トレール{odd_note}"
+        risk_posture = f"📈 スイング保有 <b>{sh:,}株</b> → +1.3Rで35%(<b>{part_sh:,}株</b>)利確＋逆指値トレール{odd_note}"
         core_logic = f"日足25日移動平均線（{html.escape(d2y_ma25_s)}）の上向きトレンドおよび75日線（{html.escape(d2y_ma75_s)}）支持を軸に、日足終値がMA5（{html.escape(d2y_ma5_s)}）またはMA25付近へ押し目形成後の陽線確定翌営業日始値で買い約定し、数日〜2週間（最大10営業日）の波を捉えます。"
-        # 【改善⑨】東証15:30クロージング仕様へ統一
-        step_plan = f"① 【日足MA25・MA5押し目確定＆翌朝寄付き/15:15〜15:24エントリー】日足チャートで25日線（<b>{html.escape(d2y_ma25_s)}</b>）または5日線（<b>{html.escape(d2y_ma5_s)}</b>）付近での下値支持と陽線確定を確認後、翌営業日の寄付き（または大引け前15:15〜15:24の引け成行/指値）で<b>{sh:,}株</b>{odd_note}を買い約定（逆指値<b>{sl_str}</b>）。<br>② 【数日〜2週間保有＆逆指値管理】最大10営業日を上限に保有し、+1.0R到達で<b>{part_sh:,}株</b>を分割利確・翌営業日以降に残り<b>{rem_sh:,}株</b>の逆指値を買値以上へ引き上げて目標<b>{tp_str}</b>を狙います。"
+        step_plan = f"① 【日足MA25・MA5押し目確定＆翌朝寄付き/15:15〜15:24エントリー】日足チャートで25日線（<b>{html.escape(d2y_ma25_s)}</b>）または5日線（<b>{html.escape(d2y_ma5_s)}</b>）付近での下値支持と陽線確定を確認後、翌営業日の寄付き（または大引け前15:15〜15:24の引け成行/指値）で<b>{sh:,}株</b>{odd_note}を買い約定（逆指値<b>{sl_str}</b>）。<br>② 【数日〜2週間保有＆逆指値管理】最大10営業日を上限に保有し、+1.3R到達で<b>{part_sh:,}株</b>を分割利確・翌営業日以降に残り<b>{rem_sh:,}株</b>の逆指値を買値以上へ引き上げて目標<b>{tp_str}</b>を狙います。"
         q1 = f"過去1ヶ月平均（25日移動平均線: <b>{html.escape(d2y_ma25_s)}</b>）が上向きで、過去10年売買集中帯（<b>{html.escape(m10_poc_s)}</b>）も下支えしており、数日〜2週間かけてじわじわ上昇する中期トレンドの波に乗っています。"
         q2 = f"日中ずっと画面を見る必要はありません。日足で5日線（<b>{html.escape(d2y_ma5_s)}</b>）や25日線（<b>{html.escape(d2y_ma25_s)}</b>）付近まで押して陽線が出た翌朝の寄付き、または大引け直前（15:15〜15:24）に<b>{sh:,}株</b>{odd_note}を落ち着いて買います（急騰日の高値飛びつき厳禁）。"
-        q3 = f"数日〜2週間かけて目標<b>{tp_str}</b>を目指します。途中で損切り幅と同じ利益（+1.0R）が出たら半分（<b>{part_sh:,}株</b>）を先に利確しておくと、残りは「負けない状態」でゆったり大きな値幅を狙えます。"
+        q3 = f"数日〜2週間かけて目標<b>{tp_str}</b>を目指します。途中で損切り幅の1.3倍（+1.3R）が出たら35%（<b>{part_sh:,}株</b>）を先に利確しておくと、残り65%は「負けない状態」でゆったり大きな値幅を狙えます。"
         q4 = f"寝ている間のニュース等で急落しても資産を守れるよう、買ったら必ず<b>{sl_str}</b>（25日線や直近5日安値割れ水準）に逆指値（損切り予約）を入れておき、塩漬けを絶対に防ぎます。"
     else:
         tranche1_sh = 0 if sh <= 0 else (max(1, (part_sh // 100) * 100) if (is_jp_s and sh >= 200) else part_sh)
@@ -6672,10 +6795,10 @@ def select_dynamic_strategy(code: str, style: str, ofi_z: float, vpin: float, cv
         algo_name = f"💎 [バイ＆ホールド / {tactic_type} 買い] 週足10年POC×日足75/200日線サポート・2回分割時間分散中長期保有型"
         risk_posture = f"💎 2回分割買い 計<b>{sh:,}株</b>（1回目<b>{tranche1_sh:,}株</b>＋2回目<b>{tranche2_sh:,}株</b>）＋広め損切り{odd_note}"
         core_logic = f"過去10年週足の最大出来高価格帯POC（{html.escape(m10_poc_s)}・10年CAGR {m10_cagr:+.1f}%）と日足75日線（{html.escape(d2y_ma75_s)}）・200日線（{html.escape(d2y_ma200_s)}）の岩盤サポート帯を基準に、資金を2回に分けて時間分散エントリーし最大20営業日〜中長期で資産成長を狙います。"
-        step_plan = f"① 【2回に分ける分割買い（時間分散）】週足10年POC（<b>{html.escape(m10_poc_s)}</b>）や日足75日線（<b>{html.escape(d2y_ma75_s)}</b>）・200日線（<b>{html.escape(d2y_ma200_s)}</b>）の支持帯反発を確認後、まず1回目として<b>{tranche1_sh:,}株</b>{odd_note}を翌営業日始値で買い、数日〜1週間後の押し目確認時に残り<b>{tranche2_sh:,}株</b>を追加して平均取得単価を平準化します。<br>② 【広い損切り設定と中長期保有】一時的なノイズで振り落とされないようATR×2.5基準の広い逆指値（<b>{sl_str}</b>）を設定し、+1.0R到達で半分利確＋建値ロックを行いながら目標<b>{tp_str}</b>（最大20営業日・中長期トレンド継続）を保有します。"
+        step_plan = f"① 【2回に分ける分割買い（時間分散）】週足10年POC（<b>{html.escape(m10_poc_s)}</b>）や日足75日線（<b>{html.escape(d2y_ma75_s)}</b>）・200日線（<b>{html.escape(d2y_ma200_s)}</b>）の支持帯反発を確認後、まず1回目として<b>{tranche1_sh:,}株</b>{odd_note}を翌営業日始値で買い、数日〜1週間後の押し目確認時に残り<b>{tranche2_sh:,}株</b>を追加して平均取得単価を平準化します。<br>② 【広い損切り設定と中長期保有】一時的なノイズで振り落とされないようATR×2.5基準の広い逆指値（<b>{sl_str}</b>）を設定し、+1.3R到達で35%利確＋建値ロックを行いながら目標<b>{tp_str}</b>（最大20営業日・中長期トレンド継続）を保有します。"
         q1 = f"過去10年間の年率成長率（CAGR <b>{m10_cagr:+.1f}%</b>）と10年分の売買が最も集中した岩盤ライン（<b>{html.escape(m10_poc_s)}</b>）、さらに過去3ヶ月〜1年平均（75日線 <b>{html.escape(d2y_ma75_s)}</b> / 200日線 <b>{html.escape(d2y_ma200_s)}</b>）に支えられた王道の中長期上昇トレンドです。"
         q2 = f"一度に全額を買うと高値掴みのリスクがあるため、予算を2回に分ける「時間分散買い」を行います。まず1回目に<b>{tranche1_sh:,}株</b>{odd_note}を買い、数日〜1週間後に相場が落ち着いたタイミングで残り<b>{tranche2_sh:,}株</b>を買い増します。"
-        q3 = f"中長期の大きな波で目標<b>{tp_str}</b>を狙います。株価が大きく伸びて損切り幅と同額（+1.0R）の含み益になったら半分（<b>{part_sh:,}株</b>）を利確し、残りは買値に逆指値を移して安心して長期保有を続けます。"
+        q3 = f"中長期の大きな波で目標<b>{tp_str}</b>を狙います。株価が大きく伸びて損切り幅の1.3倍（+1.3R）の含み益になったら35%（<b>{part_sh:,}株</b>）を利確し、残りは買値に逆指値を移して安心して長期保有を続けます。"
         q4 = f"日々の小さな上下動で慌てて売らないよう、通常より広めの<b>{sl_str}</b>（直近20日安値や200日線割れ水準）に逆指値（資産防衛の保険）を設定し、大局トレンドが崩れた場合のみ一度撤退します。"
 
     return _adapt_market_session_terms({
@@ -6823,13 +6946,13 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
         existing_sl = load_single_fwd_ledger(ledger_key)
         stock_ledger = {"signals": dict(existing_sl.get("signals", {})), "verified": dict(existing_sl.get("verified", {})), "algo_ver": existing_sl.get("algo_ver", "")} if isinstance(existing_sl, dict) else {"signals": {}, "verified": {}, "algo_ver": ""}
 
-    ALGO_VERSION_TAG = "QWM36_REPLAY_FIX_V2"
+    ALGO_VERSION_TAG = "QWM37_EXIT_RELAX_V1"
     ledger_mutated = False
     if stock_ledger.get("algo_ver") != ALGO_VERSION_TAG:
         stock_ledger["verified"], stock_ledger["algo_ver"] = {}, ALGO_VERSION_TAG
         ledger_mutated = True
 
-    PARTIAL_RATIO, REMAINING_RATIO, BASE_LOT = 0.50, 0.50, (100 if is_jp else 1)
+    PARTIAL_RATIO, REMAINING_RATIO, BASE_LOT = 0.35, 0.65, (100 if is_jp else 1)
     unconf_dates = set()
 
     if spec["tf"] == "1d" and df_daily_clean is not None and len(df_daily_clean) >= 35:
@@ -6933,9 +7056,8 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                         continue
                     eff_tp = min(eff_tp, hvn_cap_1d)
                 eff_sl = round_to_tse_tick(max(entry_px - sl_d, entry_px * 0.5), full_code, "floor")
-                # 【改善②】+1.0RがTPを超えないようクランプ
-                raw_half_1d = entry_px + sl_d
-                half_trig_px = round_to_tse_tick(min(raw_half_1d, entry_px + max(eff_tp - entry_px, 0.0) * 0.60) if eff_tp > entry_px else raw_half_1d, full_code, "ceil")
+                raw_half_1d = entry_px + sl_d * 1.3
+                half_trig_px = round_to_tse_tick(min(raw_half_1d, entry_px + max(eff_tp - entry_px, 0.0) * 0.65) if eff_tp > entry_px else raw_half_1d, full_code, "ceil")
                 half_done, half_px, half_day_idx, half_date_act = False, 0.0, -1, ""
                 highest_high_1d = entry_px
                 pending_be, outcome, result_cat, exit_px, final_exit_px_raw, exit_date_act, hold_days_act, realized_ret, r_mult = None, "", "NOTRADE", 0.0, 0.0, entry_d, 1, 0.0, 0.0
@@ -6957,7 +7079,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                         realized_ret = ((PARTIAL_RATIO * ((half_px - entry_px) / entry_px) + REMAINING_RATIO * ((sl_fill - entry_px) / entry_px)) - BASE_COST_RATE) if half_done else (((sl_fill - entry_px) / entry_px) - BASE_COST_RATE)
                         exit_date_act, hold_days_act = cur_d_str, d_i + 1
                         r_mult = realized_ret / max(sl_d / entry_px, 0.005)
-                        outcome, result_cat = (f"⭕ [買い]50%利確後トレール完遂 (+{r_mult:.2f}R) [{hold_days_act}日保有] (WIN)", "WIN") if r_mult >= 0.15 else (f"⚖️ [買い]建値撤退 ({r_mult:+.2f}R) [{hold_days_act}日保有] (SCRATCH)", "SCRATCH") if r_mult > -0.15 else (f"🛡️ [買い]逆指値損切 ({r_mult:.2f}R) [{hold_days_act}日保有] (LOSE)", "LOSE")
+                        outcome, result_cat = (f"⭕ [買い]35%利確後トレール完遂 (+{r_mult:.2f}R) [{hold_days_act}日保有] (WIN)", "WIN") if r_mult >= 0.15 else (f"⚖️ [買い]建値撤退 ({r_mult:+.2f}R) [{hold_days_act}日保有] (SCRATCH)", "SCRATCH") if r_mult > -0.15 else (f"🛡️ [買い]逆指値損切 ({r_mult:.2f}R) [{hold_days_act}日保有] (LOSE)", "LOSE")
                         break
                     if dl <= eff_sl:
                         sl_fill = apply_unfavorable_tick_slip(eff_sl, full_code, False)
@@ -6966,7 +7088,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                         realized_ret = ((PARTIAL_RATIO * ((half_px - entry_px) / entry_px) + REMAINING_RATIO * ((sl_fill - entry_px) / entry_px)) - BASE_COST_RATE) if half_done else (((sl_fill - entry_px) / entry_px) - BASE_COST_RATE)
                         exit_date_act, hold_days_act = cur_d_str, d_i + 1
                         r_mult = realized_ret / max(sl_d / entry_px, 0.005)
-                        outcome, result_cat = (f"⭕ [買い]50%利確後トレール完遂 (+{r_mult:.2f}R) [{hold_days_act}日保有] (WIN)", "WIN") if r_mult >= 0.15 else (f"⚖️ [買い]建値撤退 ({r_mult:+.2f}R) [{hold_days_act}日保有] (SCRATCH)", "SCRATCH") if r_mult > -0.15 else (f"🛡️ [買い]逆指値損切 ({r_mult:.2f}R) [{hold_days_act}日保有] (LOSE)", "LOSE")
+                        outcome, result_cat = (f"⭕ [買い]35%利確後トレール完遂 (+{r_mult:.2f}R) [{hold_days_act}日保有] (WIN)", "WIN") if r_mult >= 0.15 else (f"⚖️ [買い]建値撤退 ({r_mult:+.2f}R) [{hold_days_act}日保有] (SCRATCH)", "SCRATCH") if r_mult > -0.15 else (f"🛡️ [買い]逆指値損切 ({r_mult:.2f}R) [{hold_days_act}日保有] (LOSE)", "LOSE")
                         break
                     if dh >= eff_tp:
                         tp_fill = max(do, eff_tp) if (d_i > 0 and do >= eff_tp) else eff_tp
@@ -6978,7 +7100,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                         realized_ret = (PARTIAL_RATIO * ((half_px - entry_px) / entry_px) + REMAINING_RATIO * ((tp_fill - entry_px) / entry_px)) - BASE_COST_RATE
                         exit_date_act, hold_days_act = cur_d_str, d_i + 1
                         r_mult = realized_ret / max(sl_d / entry_px, 0.005)
-                        outcome, result_cat = f"⭕ [買い]50%分割＋目標到達完遂 (+{r_mult:.2f}R) [{hold_days_act}日保有] (WIN)", "WIN"
+                        outcome, result_cat = f"⭕ [買い]35%分割＋目標到達完遂 (+{r_mult:.2f}R) [{hold_days_act}日保有] (WIN)", "WIN"
                         break
                     if dh > highest_high_1d:
                         highest_high_1d = dh
@@ -7193,7 +7315,6 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                             if bar_mins is not None:
                                 if is_jp:
                                     is_afternoon_protect = (bar_mins >= 13 * 60)
-                                    # 【改善⑨】東証15:30終了に合わせ late_session を14:50へ
                                     is_late_session = (bar_mins >= 14 * 60 + 50)
                                     in_entry_window = ((9 * 60 + 5) <= bar_mins <= (11 * 60)) if st_p == "スキャルピング" else ((9 * 60 + 5) <= bar_mins <= (13 * 60 + 30))
                                 else:
@@ -7242,17 +7363,16 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                             if entered:
                                 side_tag = "[空売り]" if is_short_sig else "[買い]"
                                 trip_cost_cur = BASE_COST_RATE + (((0.0006 if is_tier3_small else 0.0) + 0.0002) if is_short_sig else 0.0)
-                                # 1) 前バー末尾で予約された pending_exit_reason を先に当バー始値 bo で約定
                                 if pending_exit_reason and b_i > first_entry_bar:
                                     exec_out_px = apply_unfavorable_tick_slip(bo, full_code, is_long_entry_or_short_exit=is_short_sig)
                                     final_exit_px_raw = round_to_tse_tick(exec_out_px, full_code, "nearest")
                                     realized_ret_rate, exit_px = _finalize_split_exit(exec_out_px)
                                     exit_hm_act = str(n_hms[b_i])
-                                    win_lbl_p = "50%利確後EMAトレール利確" if pending_exit_reason == "TRAIL_EMA" else ("失速早期利確撤退" if pending_exit_reason == "STALL" else "時間軸プラス手仕舞い")
+                                    win_lbl_p = "35%利確後EMAトレール利確" if pending_exit_reason == "TRAIL_EMA" else ("失速早期利確撤退" if pending_exit_reason == "STALL" else "時間軸プラス手仕舞い")
                                     outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, win_lbl_p, "モメンタム失速早期撤退" if pending_exit_reason == "STALL" else "時間軸手仕舞い")
                                     break
                                 if half_tp_done and b_i > half_tp_bar_idx:
-                                    trail_buf_5m = max(p_atr * 0.35, avg_entry_px * 0.005)
+                                    trail_buf_5m = max(p_atr * 0.50, avg_entry_px * 0.0065)
                                     if is_short_sig:
                                         be_cap_s = round_to_tse_tick(avg_entry_px * (1.0 - trip_cost_cur - 0.0005), full_code, "floor")
                                         trail_s = round_to_tse_tick(lowest_low_5m + trail_buf_5m, full_code, "ceil")
@@ -7262,16 +7382,15 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                         trail_l = round_to_tse_tick(highest_high_5m - trail_buf_5m, full_code, "floor")
                                         eff_sl = max(eff_sl, be_floor_l, trail_l)
                                 bars_held = b_i - first_entry_bar
-                                # 2) SL / S安張り付き / TP 判定
                                 if is_short_sig:
-                                    raw_half_s = avg_entry_px - sl_delta
-                                    half_trigger_px = round_to_tse_tick(max(raw_half_s, avg_entry_px - max(avg_entry_px - eff_tp, 0.0) * 0.60) if eff_tp < avg_entry_px else raw_half_s, full_code, "floor")
+                                    raw_half_s = avg_entry_px - sl_delta * 1.3
+                                    half_trigger_px = round_to_tse_tick(max(raw_half_s, avg_entry_px - max(avg_entry_px - eff_tp, 0.0) * 0.65) if eff_tp < avg_entry_px else raw_half_s, full_code, "floor")
                                     if (b_i > first_entry_bar and bo >= eff_sl) or bh >= eff_sl:
                                         sl_fill = apply_unfavorable_tick_slip(max(bo, eff_sl) if (b_i > first_entry_bar and bo >= eff_sl) else eff_sl, full_code, True)
                                         final_exit_px_raw = round_to_tse_tick(sl_fill, full_code, "nearest")
                                         realized_ret_rate, exit_px = _finalize_split_exit(sl_fill)
                                         exit_hm_act = str(n_hms[b_i])
-                                        outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "50%利確後トレールロック完遂", "構造的逆指値損切"); break
+                                        outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "35%利確後トレールロック完遂", "構造的逆指値損切"); break
                                     elif bl <= eff_tp:
                                         tp_fill = min(bo, eff_tp) if (b_i > first_entry_bar and bo <= eff_tp) else eff_tp
                                         if not half_tp_done:
@@ -7280,22 +7399,21 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                         final_exit_px_raw = round_to_tse_tick(tp_fill, full_code, "nearest")
                                         realized_ret_rate, exit_px = _finalize_split_exit(tp_fill)
                                         exit_hm_act = str(n_hms[b_i])
-                                        outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "50%分割＋下落目標到達", "目標決済"); break
+                                        outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "35%分割＋下落目標到達", "目標決済"); break
                                     if bl < lowest_low_5m:
                                         lowest_low_5m = bl
                                     if (not half_tp_done) and (bl <= half_trigger_px):
                                         half_tp_done, half_tp_bar_idx, half_hm_act = True, b_i, str(n_hms[b_i])
                                         half_tp_px = min(bo, half_trigger_px) if (b_i > first_entry_bar and bo <= half_trigger_px) else half_trigger_px
                                         pending_be_sl = round_to_tse_tick(avg_entry_px * (1.0 - trip_cost_cur - 0.0005), full_code, "floor")
-                                    # 3) 当バー終値 bc を使う TRAIL_EMA / STALL / TIME 判定は末尾で次バー予約
                                     if half_tp_done and b_i > half_tp_bar_idx and (not pending_exit_reason) and bc > ema5 and bc > avg_entry_px * (1.0 - trip_cost_cur - 0.001):
                                         pending_exit_reason = "TRAIL_EMA"
-                                    elif (not half_tp_done) and (bars_held >= 6) and (bc > avg_entry_px * 0.9985) and (bc > curr_vwap) and (bc > ema5): pending_exit_reason = "STALL"
+                                    elif (not half_tp_done) and (bars_held >= 12) and (bc > avg_entry_px * 0.9985) and (bc > curr_vwap * 1.003) and (bc > ema5): pending_exit_reason = "STALL"
                                     elif is_late_session and bc <= avg_entry_px * (1.0 - trip_cost_cur - 0.0020): pending_exit_reason = "TIME"
                                     elif is_afternoon_protect and bc <= avg_entry_px * (1.0 - trip_cost_cur - 0.0015): pending_be_sl = min(pending_be_sl if pending_be_sl is not None else eff_sl, round_to_tse_tick(avg_entry_px * (1.0 - trip_cost_cur - 0.0005), full_code, "floor"))
                                 else:
-                                    raw_half_l = avg_entry_px + sl_delta
-                                    half_trigger_px = round_to_tse_tick(min(raw_half_l, avg_entry_px + max(eff_tp - avg_entry_px, 0.0) * 0.60) if eff_tp > avg_entry_px else raw_half_l, full_code, "ceil")
+                                    raw_half_l = avg_entry_px + sl_delta * 1.3
+                                    half_trigger_px = round_to_tse_tick(min(raw_half_l, avg_entry_px + max(eff_tp - avg_entry_px, 0.0) * 0.65) if eff_tp > avg_entry_px else raw_half_l, full_code, "ceil")
                                     lim_dn_chk = max(p_close - get_tse_price_limit(p_close), 1.0) if (is_jp and p_close > 0) else 0.0
                                     is_limit_down_locked = bool(is_jp and lim_dn_chk > 0 and bl <= lim_dn_chk and bc <= lim_dn_chk)
                                     if (not is_limit_down_locked) and ((b_i > first_entry_bar and bo <= eff_sl) or bl <= eff_sl):
@@ -7303,7 +7421,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                         final_exit_px_raw = round_to_tse_tick(sl_fill, full_code, "nearest")
                                         realized_ret_rate, exit_px = _finalize_split_exit(sl_fill)
                                         exit_hm_act = str(n_hms[b_i])
-                                        outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "50%利確後トレールロック完遂", "構造的逆指値損切"); break
+                                        outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "35%利確後トレールロック完遂", "構造的逆指値損切"); break
                                     elif is_limit_down_locked and b_i == total_span_bars - 1:
                                         sl_fill = max(bc * 0.97, 1.0)
                                         final_exit_px_raw = round_to_tse_tick(sl_fill, full_code, "nearest")
@@ -7318,17 +7436,16 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                         final_exit_px_raw = round_to_tse_tick(tp_fill, full_code, "nearest")
                                         realized_ret_rate, exit_px = _finalize_split_exit(tp_fill)
                                         exit_hm_act = str(n_hms[b_i])
-                                        outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "50%分割＋最終目標到達", "目標決済"); break
+                                        outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, "35%分割＋最終目標到達", "目標決済"); break
                                     if bh > highest_high_5m:
                                         highest_high_5m = bh
                                     if (not half_tp_done) and (bh >= half_trigger_px):
                                         half_tp_done, half_tp_bar_idx, half_hm_act = True, b_i, str(n_hms[b_i])
                                         half_tp_px = max(bo, half_trigger_px) if (b_i > first_entry_bar and bo >= half_trigger_px) else half_trigger_px
                                         pending_be_sl = round_to_tse_tick(avg_entry_px * (1.0 + trip_cost_cur + 0.0005), full_code, "ceil")
-                                    # 3) 当バー終値 bc を使う TRAIL_EMA / STALL / TIME 判定は末尾で次バー予約
                                     if half_tp_done and b_i > half_tp_bar_idx and (not pending_exit_reason) and bc < ema5 and bc < avg_entry_px * (1.0 + trip_cost_cur + 0.001):
                                         pending_exit_reason = "TRAIL_EMA"
-                                    elif (not half_tp_done) and (bars_held >= 6) and (bc < avg_entry_px * 1.0015) and (bc < curr_vwap) and (bc < ema5): pending_exit_reason = "STALL"
+                                    elif (not half_tp_done) and (bars_held >= 12) and (bc < avg_entry_px * 1.0015) and (bc < curr_vwap * 0.997) and (bc < ema5): pending_exit_reason = "STALL"
                                     elif is_late_session and bc >= avg_entry_px * (1.0 + trip_cost_cur + 0.0020): pending_exit_reason = "TIME"
                                     elif is_afternoon_protect and bc >= avg_entry_px * (1.0 + trip_cost_cur + 0.0015): pending_be_sl = max(pending_be_sl if pending_be_sl is not None else eff_sl, round_to_tse_tick(avg_entry_px * (1.0 + trip_cost_cur + 0.0005), full_code, "ceil"))
 
@@ -7869,7 +7986,6 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
         ft_prof = float(forward_test.get("total_profit_native", forward_test.get("total_profit_yen", 0.0)))
 
         ev_r = round(float(forward_test.get("avg_r", 0.0)), 3)
-        # 【改善⑤】経験ベイズとの二重カウント解消：ft_bonusはゲート判定のみに分離し、bayes_wの事前強度を15.0へ強化
         bayes_w = float(ft_days) / (float(ft_days) + 15.0)
         ft_bonus = 0.0
         if ft_days >= 4:
@@ -7925,8 +8041,15 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
             "daily_cvar99": daily_cvar99,
         }
 
-        # 【改善⑰】将来の自動売買（moomoo V2）移行を見据えた標準 OrderIntent
-        half_tp_intent = round_to_tse_tick((cv - abs(slv - cv)) if is_short_now else (cv + abs(cv - slv)), code, "floor" if is_short_now else "ceil")
+        if is_short_now:
+            raw_half_intent = cv - abs(slv - cv) * 1.3
+            clamped_half_intent = max(raw_half_intent, cv - max(cv - tpv, 0.0) * 0.65) if tpv < cv else raw_half_intent
+            half_tp_intent = round_to_tse_tick(clamped_half_intent, code, "floor")
+        else:
+            raw_half_intent = cv + abs(cv - slv) * 1.3
+            clamped_half_intent = min(raw_half_intent, cv + max(tpv - cv, 0.0) * 0.65) if tpv > cv else raw_half_intent
+            half_tp_intent = round_to_tse_tick(clamped_half_intent, code, "ceil")
+
         order_intent = {
             "symbol": code,
             "side": "SELL" if is_short_now else "BUY",
@@ -7947,11 +8070,9 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
 # === app.py PART 4/5 END ===
 # === app.py PART 5/5 START ===
 _TICKER_5M_CACHE = {}
-# 【改善⑭】5分足キャッシュの上限（LRU相当パージ）
 _MAX_5M_CACHE_ITEMS = 100
 
 def _download_5m_pool(codes: list) -> dict:
-    # TASK 2: 日本株（.T / JST）と米国株（EST/EDT）を完全分離し、別スレッドで並列取得して {code: df} 辞書を返す
     now_t = time.time()
     out_cached = {}
     missing_codes = []
@@ -8024,6 +8145,93 @@ def _download_5m_pool(codes: list) -> dict:
         _prune_cache_dict(_TICKER_5M_CACHE, _MAX_5M_CACHE_ITEMS)
     return merged_map
 
+def _run_stage1_coarse_funnel(candidates: list, max_select: int = 42) -> list:
+    """【v37 2段階ファンネル Stage 1】全候補(約100〜120銘柄)を日足5d一括取得し、各10セクター上位2銘柄・米国10・日本20を保証して最大42銘柄に圧縮"""
+    if not candidates:
+        return []
+    uniq_cands, seen_c = [], set()
+    for it in candidates:
+        if len(it) < 4:
+            continue
+        fc = str(it[0]).strip().upper()
+        if not fc or fc in seen_c or fc in DELISTED_OR_INVALID_CODES:
+            continue
+        seen_c.add(fc)
+        uniq_cands.append((fc, str(it[1]), str(it[2]), str(it[3])))
+    if len(uniq_cands) <= max_select:
+        return uniq_cands
+
+    all_codes = [c for c, _, _, _ in uniq_cands]
+    scored = []
+    raw_5d = None
+    try:
+        raw_5d = yf.download(all_codes, period="5d", interval="1d", group_by="ticker", threads=True, progress=False, timeout=10.0, auto_adjust=True)
+    except Exception as e_s1:
+        record_system_error("_run_stage1_coarse_funnel:download", e_s1)
+
+    for c, n, g, t in uniq_cands:
+        score = 0.0
+        try:
+            df_c = _extract_ticker_df(raw_5d, c, len(all_codes))
+            if df_c is not None and not df_c.empty:
+                df_c = df_c.dropna(subset=["Close", "Volume"])
+                if len(df_c) >= 2:
+                    cl = df_c["Close"].values.astype(float)
+                    vo = df_c["Volume"].values.astype(float)
+                    rvol_5d = float(vo[-1]) / max(float(np.mean(vo[:-1])) if len(vo) > 1 else float(vo[-1]), 1.0)
+                    abs_chg = abs((float(cl[-1]) - float(cl[-2])) / max(float(cl[-2]), 1e-4)) * 100.0
+                    turnover_ok = (float(cl[-1]) * float(vo[-1])) >= (5e7 if c.endswith(".T") else 1e6)
+                    score = rvol_5d * 10.0 + abs_chg * 3.0 + (5.0 if turnover_ok else -5.0)
+        except Exception:
+            score = 0.0
+        scored.append((score, (c, n, g, t)))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    selected, sel_codes = [], set()
+
+    # 1) 各10セクターから上位2銘柄を必ず確保（計最大20銘柄）
+    for g_name in DYNAMIC_GENRES:
+        g_cnt = 0
+        for _, tup in scored:
+            if tup[2] == g_name and tup[0] not in sel_codes:
+                selected.append(tup)
+                sel_codes.add(tup[0])
+                g_cnt += 1
+                if g_cnt >= 2 or len(selected) >= max_select:
+                    break
+
+    # 2) 米国株最低10銘柄を保証
+    us_cnt = sum(1 for c, _, _, _ in selected if not c.endswith(".T"))
+    if us_cnt < 10:
+        for _, tup in scored:
+            if len(selected) >= max_select or us_cnt >= 10:
+                break
+            if not tup[0].endswith(".T") and tup[0] not in sel_codes:
+                selected.append(tup)
+                sel_codes.add(tup[0])
+                us_cnt += 1
+
+    # 3) 日本株最低20銘柄を保証
+    jp_cnt = sum(1 for c, _, _, _ in selected if c.endswith(".T"))
+    if jp_cnt < 20:
+        for _, tup in scored:
+            if len(selected) >= max_select or jp_cnt >= 20:
+                break
+            if tup[0].endswith(".T") and tup[0] not in sel_codes:
+                selected.append(tup)
+                sel_codes.add(tup[0])
+                jp_cnt += 1
+
+    # 4) 残り枠を粗スコア上位から埋める
+    for _, tup in scored:
+        if len(selected) >= max_select:
+            break
+        if tup[0] not in sel_codes:
+            selected.append(tup)
+            sel_codes.add(tup[0])
+
+    return selected[:max_select]
+
 def _fetch_all_earnings_parallel(codes: list) -> dict:
     earnings_map = {}
     with ThreadPoolExecutor(max_workers=8) as ex_e:
@@ -8059,7 +8267,6 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
         targets = [c for c in code_list if c]
         if not targets:
             return {}, {}
-        # 履歴クォータ枯渇(-12)とレート制限(-11)防止のため、LAB一覧スキャンは snapshot_batch のみに軽量化
         ov_map, extra_map = {}, {}
         snap_batch_map = fetch_moomoo_snapshots_batch(tuple(targets))
         for cm in targets:
@@ -8090,7 +8297,6 @@ def _collect_raw_market_snapshot(universe_tuple: tuple) -> dict:
     if not isinstance(raw, dict):
         raw = {}
 
-    # TASK 2-2: バッチ欠損銘柄（特に米国株）で moomoo 5m も無い場合、個別履歴取得で並列レスキュー
     missing_us_codes = []
     for c_chk in codes:
         if str(c_chk).endswith(".T"):
@@ -8323,7 +8529,6 @@ def _compute_pool_from_bundle(universe_tuple: tuple, bundle: dict, macro: dict, 
             item["sector_mom_adj"] = sec_adj
         else:
             item["sector_mom_adj"] = 0.0
-        # 【L】factor_raw に sector_mom_adj を記録
         fr_item = item.get("factor_raw")
         if isinstance(fr_item, dict):
             fr_item["sector_mom_adj"] = sec_adj
@@ -8343,7 +8548,7 @@ def _compute_pool_from_bundle(universe_tuple: tuple, bundle: dict, macro: dict, 
     else:
         evaluated_all.sort(key=lambda x: (_is_combat_eligible(x), x["expect_pct"] * 0.74 + x["surge_attention_score"] * 0.18 + x.get("daily_2y", {}).get("daily_trend_score", 50) * 0.08), reverse=True)
 
-    # 【M】中長期・スイング優良株の保護枠（最大6銘柄）を先行確保
+    # 中長期・スイング優良株の保護枠（最大6銘柄）を先行確保
     survivors, survivor_codes = [], set()
     def _long_swing_score(it_ls: dict) -> float:
         d_sc = float((it_ls.get("daily_2y") or {}).get("daily_trend_score", 50.0))
@@ -8359,21 +8564,20 @@ def _compute_pool_from_bundle(universe_tuple: tuple, bundle: dict, macro: dict, 
         if item["full_code"] not in survivor_codes:
             survivors.append(item); survivor_codes.add(item["full_code"])
 
-    # TASK 1-2: サバイバル選抜に市場別最低保証枠（米国株最低8銘柄 / 日本株最低16銘柄）を実装
     us_evals = [x for x in evaluated_all if not str(x["full_code"]).endswith(".T")]
     jp_evals = [x for x in evaluated_all if str(x["full_code"]).endswith(".T")]
     for item in us_evals[:8]:
         if item["full_code"] not in survivor_codes:
             survivors.append(item); survivor_codes.add(item["full_code"])
-    for item in jp_evals[:16]:
+    for item in jp_evals[:18]:
         if item["full_code"] not in survivor_codes:
             survivors.append(item); survivor_codes.add(item["full_code"])
     for g in DYNAMIC_GENRES:
-        for item in [x for x in evaluated_all if x["genre"] == g and float(x.get("expect_pct", 0.0)) >= 60.0][:2]:
-            if len(survivors) >= 32: break
+        for item in [x for x in evaluated_all if x["genre"] == g and float(x.get("expect_pct", 0.0)) >= 55.0][:2]:
+            if len(survivors) >= 36: break
             if item["full_code"] not in survivor_codes: survivors.append(item); survivor_codes.add(item["full_code"])
     for item in evaluated_all:
-        if len(survivors) >= 32: break
+        if len(survivors) >= 36: break
         if item["full_code"] not in survivor_codes: survivors.append(item); survivor_codes.add(item["full_code"])
 
     if run_survival_update and len(survivors) >= 15:
@@ -8402,6 +8606,13 @@ def _compute_pool_from_bundle(universe_tuple: tuple, bundle: dict, macro: dict, 
                 msg_d = f"💀 [圏外追放] {d_it[1]}({d_it[0].replace('.T','')}) が期待度低下によりサバイバル脱落。"
                 if not s_logs or s_logs[0].get("msg") != msg_d: s_logs.insert(0, {"time": now_s, "msg": msg_d})
             pending_updates["market_survival_logs"] = s_logs[:100]
+
+        # 選抜落ちした銘柄の5分足キャッシュを優先パージして省メモリ維持
+        with _BAR_CACHE_LOCK:
+            keep_set = set(new_roster_codes_set)
+            for ck_old in list(_TICKER_5M_CACHE.keys()):
+                if ck_old not in keep_set and len(_TICKER_5M_CACHE) > 50:
+                    _TICKER_5M_CACHE.pop(ck_old, None)
 
     gmap = {g: [] for g in DYNAMIC_GENRES}
     for r in survivors: gmap.setdefault(r["genre"], []).append(r)
@@ -8441,13 +8652,29 @@ def _get_bg_market_refresher():
             with state["lock"]:
                 c_origin_map = dict(state.get("challenger_origin_map") or {})
 
-        combined_universe, seen_c = [], set()
-        for it in base_roster + [list(x[:4]) for x in challengers]:
-            if it[0] not in seen_c and it[0] not in DELISTED_OR_INVALID_CODES:
-                seen_c.add(it[0])
-                meta = resolve_ticker_metadata(it[0])
-                combined_universe.append((it[0], meta["name"] if it[1].startswith("東証") else it[1], it[2], it[3]))
-        combined_universe = combined_universe[:50]
+        if do_discovery:
+            # Stage 1: 全シード(約100銘柄) + 現ロスター + チャレンジャーを軽量日足5dで粗選抜 → 42銘柄に圧縮
+            raw_candidates = []
+            seen_rc = set()
+            for it in base_roster + [list(x[:4]) for x in challengers] + [list(x[:4]) for x in EXTENDED_SEED_LIST]:
+                if len(it) >= 4 and it[0] not in seen_rc and it[0] not in DELISTED_OR_INVALID_CODES:
+                    seen_rc.add(it[0])
+                    raw_candidates.append((it[0], it[1], it[2], it[3]))
+            selected_42 = _run_stage1_coarse_funnel(raw_candidates, max_select=42)
+            combined_universe = []
+            for fc_s, nm_s, g_s, t_s in selected_42:
+                meta = resolve_ticker_metadata(fc_s)
+                combined_universe.append((fc_s, meta["name"] if nm_s.startswith("東証") else nm_s, g_s, t_s))
+        else:
+            # 場中100秒ループ: 現ロスター(最大36銘柄)のみを更新して軽量維持
+            combined_universe, seen_c = [], set()
+            for it in base_roster:
+                if it[0] not in seen_c and it[0] not in DELISTED_OR_INVALID_CODES:
+                    seen_c.add(it[0])
+                    meta = resolve_ticker_metadata(it[0])
+                    combined_universe.append((it[0], meta["name"] if it[1].startswith("東証") else it[1], it[2], it[3]))
+            combined_universe = combined_universe[:36]
+
         u_tup = tuple(combined_universe)
         target_codes = tuple(c for c, _, _, _ in u_tup)
 
@@ -8539,7 +8766,8 @@ def _get_bg_market_refresher():
             _maybe_run_dd_premarket_lock()
             with state["lock"]:
                 last_disc = float(state.get("last_discovery_ts", 0.0))
-            do_disc = (time.time() - last_disc) >= (900.0 if is_any_open else 1800.0)
+            # Stage 1 粗選抜＋入れ替え戦は場中20分(1200s)・場外45分(2700s)間隔
+            do_disc = (time.time() - last_disc) >= (1200.0 if is_any_open else 2700.0)
             try:
                 _run_bg_cycle(do_discovery=do_disc)
             except Exception as e:
@@ -8600,7 +8828,6 @@ def _apply_news_overlay_fast(items: list, news_by_code: dict) -> list:
             imp_sc = float(rel_n.get("impact_score", 65))
             is_brk_n = bool(rel_n.get("is_breaking", False))
             is_crs_n = bool(rel_n.get("cross_verified", False))
-            # 【改善⑫】否定表現ガード適用
             is_bearish_n = _has_bearish_news_keyword(n_title)
             if is_bearish_n:
                 cat_adj = -min(12.0, 5.0 + max(0.0, imp_sc - 60.0) * 0.15 + (2.5 if is_brk_n else 0.0))
@@ -8631,7 +8858,6 @@ def _apply_news_overlay_fast(items: list, news_by_code: dict) -> list:
         out_list.append(it)
     return out_list
 
-# 【改善⑬】snap_ver をキャッシュキーへ含め、非デフォルト選択時も最新データと同期
 @st.cache_data(ttl=600, show_spinner=False)
 def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_inst: bool, core_mom: bool, snap_ver: int = 0):
     bg_state = _get_bg_market_refresher()
@@ -8656,7 +8882,7 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
                 seen_c.add(it[0])
                 meta = resolve_ticker_metadata(it[0])
                 combined_universe.append((it[0], meta["name"] if it[1].startswith("東証") else it[1], it[2], it[3]))
-        universe_tuple = tuple(combined_universe[:50])
+        universe_tuple = tuple(combined_universe[:42])
 
     bundle = snap if isinstance(snap, dict) else _fetch_raw_market_bundle(universe_tuple)
     if snap is None:
@@ -8730,7 +8956,6 @@ def _scale_stock_item_for_user(item: dict, style: str, total_cap: float, risk_pc
     return r
 
 def fetch_pool_batch(macro, style, core_vol=True, core_inst=True, core_mom=True, total_cap=1000000, risk_pct=2.0, snap_ver: int = 0, news_sig: str = "init"):
-    # 【改善⑬】macro_sig に price（usdjpy等）を含める
     macro_sig = tuple(sorted((k, round(float(v.get("diff", 0.0)) * 4.0) / 4.0, str(v.get("label", "")), round(float(v.get("price", 0.0)), 1)) for k, v in (macro or {}).items()))
     usdjpy_now = float((macro or {}).get("usdjpy", {}).get("price") or 150.0)
     core_gmap, core_all, pending_updates = _fetch_pool_batch_core(macro_sig, style, bool(core_vol), bool(core_inst), bool(core_mom), int(snap_ver))
@@ -8772,7 +8997,6 @@ def fetch_pool_batch(macro, style, core_vol=True, core_inst=True, core_mom=True,
                 except Exception as e_si:
                     record_system_error("bg_save_intel", e_si, fc_p)
         if entries_to_persist:
-            # 【P-3】共有ThreadPoolExecutorへ統一
             storage_kv.submit_async_task(_bg_persist_entries, entries_to_persist)
 
     def _is_elig(it_x: dict) -> int:
@@ -8944,7 +9168,7 @@ def evaluate_journal_trade_audit(entry: dict, all_stocks: list) -> str:
     if "Grade-C" in exec_g: score -= 12
     score = int(np.clip(score, 20, 98))
     sl_comment = "⚠️ 計画逆指値（SL）を超えて損失が拡大しています。次回はエントリーと同時に自動逆指値注文を必ず設定してください。" if sl_breached else "✅ 計画逆指値（SL）の規律範囲内でリスクコントロールが機能しています。"
-    tp_comment = "🎯 計画通りの利確執行で期待値通りのトレードです。+1.0Rでの半分利確習慣を継続しましょう。" if pnl_pct >= 1.0 else ("⚖️ 微損・微損撤退です。方向感が崩れた際の早期撤退は資金防衛として有効です。" if pnl_pct > -1.0 else "🛡️ 損切り後のドテンやリベンジ売買を控え、次のGrade-A銘柄を待ちましょう。")
+    tp_comment = "🎯 計画通りの利確執行で期待値通りのトレードです。+1.3Rでの35%分割利確習慣を継続しましょう。" if pnl_pct >= 1.0 else ("⚖️ 微損・微損撤退です。方向感が崩れた際の早期撤退は資金防衛として有効です。" if pnl_pct > -1.0 else "🛡️ 損切り後のドテンやリベンジ売買を控え、次のGrade-A銘柄を待ちましょう。")
     return f"【AEGIS＆SENTINEL 規律監査スコア: {score}点】\n・損益結果: {pnl_pct:+.2f}%（{pnl_disp}）｜執行グレード: {exec_g}\n・リスク監査(SENTINEL): {sl_comment}\n・資金管理講評(AEGIS): {tp_comment}"
 
 def _cb_back_from_news_detail():
@@ -9085,7 +9309,7 @@ if active_nav_page == "DEEP_DIVE":
             snap_dd = bg_m_dd.get("snapshot")
         if isinstance(snap_dd, dict) and isinstance(snap_dd.get("raw_5m"), (pd.DataFrame, dict)):
             raw_5m_dd = snap_dd["raw_5m"]
-            tot_c_dd = int(snap_dd.get("total_codes") or 50)
+            tot_c_dd = int(snap_dd.get("total_codes") or 42)
             df_yf_pref = _extract_ticker_df(raw_5m_dd, dd_tgt_fc, tot_c_dd)
             mm_ov_pref = (snap_dd.get("mm_5m_overrides") or {}).get(dd_tgt_fc)
             mm_ex_pref = (snap_dd.get("mm_extra_map") or {}).get(dd_tgt_fc) or {}
@@ -9093,7 +9317,6 @@ if active_nav_page == "DEEP_DIVE":
             df_pref = merge_5m_with_moomoo(df_yf_pref, mm_ov_pref, dd_tgt_fc, snap_last_price=snap_px_pref)
             if df_pref is not None and not df_pref.empty and len(df_pref) >= 25:
                 st.session_state["dd_prefetched_5m_cache"] = {dd_tgt_fc: (time.time(), df_pref)}
-        # 【F-3】daily_2y_map から dd_prefetched_1d_cache を受け渡し
         if isinstance(snap_dd, dict) and isinstance(snap_dd.get("daily_2y_map"), dict):
             d2_ent = snap_dd["daily_2y_map"].get(dd_tgt_fc)
             if isinstance(d2_ent, dict):
@@ -9316,7 +9539,6 @@ else:
         g_res, all_res = new_gmap, new_all
         st.session_state[_cache_pool_key] = (g_res, all_res)
 
-# 【改善⑧】建玉合算リスク＆日次損失サーキットブレーカー（-3.0%で新規停止）
 _usdjpy_cb = float((macro_info or {}).get("usdjpy", {}).get("price") or 150.0)
 _j_list_cb = load_trade_journal(cu) if cu else []
 _today_cb_s = now_jst().strftime("%Y-%m-%d")
@@ -9343,7 +9565,6 @@ st.session_state["_daily_loss_lock_active"] = _daily_loss_lock_active
 _risk_chip_col = "#ef4444" if _daily_loss_lock_active else ("#fde047" if _open_risk_pct >= 6.0 else "#6ee7b7")
 _risk_chip_txt = f"🚫 本日DD上限到達({_today_pnl_pct:+.2f}%)" if _daily_loss_lock_active else f"🛡️ 建玉リスク {_open_risk_pct:.1f}% / 本日損益 {_today_pnl_pct:+.2f}%"
 
-# TASK 4-1: トップリボンへ市場プール内訳（JP/US）と moomoo RT 反映銘柄数を表示
 _pool_jp_cnt = sum(1 for x in all_res if str(x.get("full_code", "")).endswith(".T"))
 _pool_us_cnt = sum(1 for x in all_res if not str(x.get("full_code", "")).endswith(".T"))
 _pool_mm_cnt = sum(1 for x in all_res if bool(x.get("moomoo_active", False)))
@@ -9399,7 +9620,7 @@ if focused_item:
         df_yf_f = None
         if isinstance(snap_f.get("raw_5m"), (pd.DataFrame, dict)):
             raw_5m_snap = snap_f["raw_5m"]
-            tot_codes_snap = int(snap_f.get("total_codes") or (len(snap_f.get("universe") or ()) or 50))
+            tot_codes_snap = int(snap_f.get("total_codes") or (len(snap_f.get("universe") or ()) or 42))
             df_yf_f = _extract_ticker_df(raw_5m_snap, foc_fc, tot_codes_snap)
         merged_f = merge_5m_with_moomoo(df_yf_f, mm_ov_f.get(foc_fc), foc_fc, snap_last_price=snap_px_f)
         if merged_f is not None and not merged_f.empty:
@@ -9474,7 +9695,7 @@ if sec_rot_stats:
         f'{sec_ribbon}</div>',
         unsafe_allow_html=True
     )
-    with st.expander("🧭 5大セクター資金ローテーション・詳細指標", expanded=False):
+    with st.expander("🧭 10セクター資金ローテーション・詳細指標", expanded=False):
         for sr in sec_rot_stats:
             st.markdown(f'<div style="font-size:11px;color:#cbd5e1;padding:3px 0;border-bottom:1px solid rgba(148,163,184,0.12);"><b>{html.escape(sr["genre"])}</b>（{sr["count"]}銘柄）: 30mRS <b>{sr["avg_rs30"]:+.2f}%</b> ｜ RVOL <b>{sr["avg_rvol"]}x</b> ｜ CLV <b>{sr["avg_ofi"]:+.2f}</b> ｜ FlowScore <b>{sr["flow_score"]:+.1f}</b></div>', unsafe_allow_html=True)
 
@@ -9765,7 +9986,6 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
         top5_sorted = sorted(surv, key=_top5_eligibility_key, reverse=True)[:5]
         for i, r in enumerate(top5_sorted, 1): render_card(r, rank=i, kp="top5", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
     elif sel_cat == "🤖 自動売買推奨TOP5":
-        # 【改善④】小標本(N<5)に縮小係数 min(1.0, N/8.0) を適用し、SQNの過度な独占を防止
         def _auto_trade_sort_key(x: dict) -> tuple:
             ft = x.get("forward_test") or {}
             sync_flag = 1 if x.get("dd_sync_ok") is True else 0
@@ -9892,7 +10112,6 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
     elif sel_cat == "🚨 重大ニュース＆連動株":
         render_news_category_list()
     elif sel_cat == "🎟️ 直近IPO・グロース実測分析":
-        # 【C】Markdownリンク混入を修正し素のURL文字列へ
         st.markdown('<div class="glass-header"><div style="font-size:16px;font-weight:800;color:#f8fafc;">🎟️ 2階建てIPO・グロース市場 マルチソース実測サバイバルターミナル</div><div style="font-size:11px;color:#94a3b8;margin-top:3px;">① 未上場・新規承認IPO監視候補 ＋ ② 既上場IPO・グロース実測サバイバルTOP10（取引所一次情報・実約定データ・金融ポータル・日英報道4系統クロス検証自動振り分け）</div><div style="margin-top:8px;"><a href="https://www.jpx.co.jp/listing/stocks/new/index.html" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#38bdf8;color:#7dd3fc;">🏛️ 日本取引所グループ(JPX) 新規上場会社情報</a><a href="https://www.sec.gov/edgar/searchedgar/companysearch" target="_blank" rel="noopener noreferrer" class="ipo-link-btn" style="border-color:#a855f7;color:#e9d5ff;">🇺🇸 SEC EDGAR (S-1 / 424B4検索)</a></div></div>', unsafe_allow_html=True)
         with st.spinner("📡 取引所一次情報(JPX/SEC)・実市場データ・金融ポータル・日英報道の4系統クロス検証を実行中..."): ipo_bundle = fetch_real_ipo_growth_analysis()
 
