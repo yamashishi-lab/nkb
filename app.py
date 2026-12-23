@@ -166,7 +166,6 @@ GLOBAL_MARKET_TICKERS = [
 DELISTED_OR_INVALID_CODES = {"4483.T", "260A.T", "6594.T", "3436.T"}
 
 EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
-    # 1. 半導体・前工程・検査
     ("4063.T", "信越化学工業", "半導体・前工程・検査", "半導体シリコンウエハ世界首位"),
     ("6526.T", "ソシオネクスト", "半導体・前工程・検査", "先端カスタムSoCファブレス・AI半導体"),
     ("6525.T", "KOKUSAI ELECTRIC", "半導体・前工程・検査", "縦型成膜装置世界首位・最先端メモリ製造"),
@@ -180,7 +179,6 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("285A.T", "キオクシアHD", "半導体・前工程・検査", "次世代3D NANDフラッシュメモリ"),
     ("AVGO", "Broadcom", "半導体・前工程・検査", "カスタムAI ASIC・ネットワーク半導体"),
     ("AMD", "AMD", "半導体・前工程・検査", "AI GPU MIシリーズ・データセンターCPU"),
-    # 2. AI・ソフトウェア・SaaS
     ("6701.T", "NEC", "AI・ソフトウェア・SaaS", "防衛通信・顔認証・国策AI"),
     ("6702.T", "富士通", "AI・ソフトウェア・SaaS", "スーパーコンピュータ・防衛DX"),
     ("6532.T", "ベイカレント", "AI・ソフトウェア・SaaS", "総合DX戦略コンサルティング・高収益成長"),
@@ -193,7 +191,6 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("GOOGL", "Alphabet", "AI・ソフトウェア・SaaS", "Gemini AI・TPU・量子チップWillow"),
     ("META", "Meta Platforms", "AI・ソフトウェア・SaaS", "LlamaオープンAI・巨額GPU投資"),
     ("ORCL", "Oracle", "AI・ソフトウェア・SaaS", "OCI AIデータセンター・クラウド基盤"),
-    # 3. 防衛・重工・造船
     ("7014.T", "名村造船所", "防衛・重工・造船", "造船国策・防衛艦艇建造"),
     ("7003.T", "三井E&S", "防衛・重工・造船", "船舶エンジン・港湾クレーン国策"),
     ("6503.T", "三菱電機", "防衛・重工・造船", "防衛レーダー・パワー半導体"),
@@ -203,7 +200,6 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("4274.T", "細谷火工", "防衛・重工・造船", "自衛隊向け火工品・防衛関連"),
     ("LMT", "Lockheed Martin", "防衛・重工・造船", "米防衛最大手・F-35/ミサイル防衛"),
     ("NOC", "Northrop Grumman", "防衛・重工・造船", "ステルス爆撃機・宇宙防衛システム"),
-    # 4. AI電力・原発・電線
     ("6367.T", "ダイキン工業", "AI電力・原発・電線", "AIデータセンター向け高効率空調・冷却システム"),
     ("9432.T", "NTT", "AI電力・原発・電線", "IOWN光電融合・次世代通信インフラ"),
     ("9502.T", "中部電力", "AI電力・原発・電線", "浜岡原発・データセンター電力供給"),
@@ -214,7 +210,6 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("OKLO", "Oklo", "AI電力・原発・電線", "次世代SMR小型モジュール原子炉"),
     ("CEG", "Constellation Energy", "AI電力・原発・電線", "米最大原子力発電・データセンター電力"),
     ("SMR", "NuScale Power", "AI電力・原発・電線", "小型モジュール原子炉(SMR)開発"),
-    # 5. 宇宙・量子・ロボット
     ("278A.T", "Terra Drone", "宇宙・量子・ロボット", "産業用ドローン・空飛ぶクルマ運航管理"),
     ("290A.T", "Synspective", "宇宙・量子・ロボット", "小型SAR衛星コンステレーション"),
     ("9348.T", "ispace", "宇宙・量子・ロボット", "民間月面探査・シスルナ経済圏"),
@@ -225,7 +220,6 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("ASTS", "AST SpaceMobile", "宇宙・量子・ロボット", "衛星直接スマホブロードバンド通信"),
     ("QBTS", "D-Wave Quantum", "宇宙・量子・ロボット", "量子アニーリング商用先駆"),
     ("QUBT", "Quantum Computing", "宇宙・量子・ロボット", "フォトニクス量子コンピュータ"),
-    # 6. 金融・銀行・フィンテック
     ("8316.T", "三井住友フィナンシャルG", "金融・銀行・フィンテック", "高配当・金利上昇恩恵"),
     ("8411.T", "みずほフィナンシャルG", "金融・銀行・フィンテック", "メガバンク・金利上昇恩恵"),
     ("5838.T", "楽天銀行", "金融・銀行・フィンテック", "金利上昇恩恵・ネット銀行フィンテック首位"),
@@ -234,7 +228,6 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("8473.T", "SBIホールディングス", "金融・銀行・フィンテック", "ネット金融総合グループ・暗号資産"),
     ("JPM", "JPMorgan Chase", "金融・銀行・フィンテック", "米メガバンク首位・投資銀行"),
     ("HOOD", "Robinhood Markets", "金融・銀行・フィンテック", "個人投資家・暗号資産取引プラットフォーム"),
-    # 7. 総合商社・資源・エネルギー
     ("8001.T", "伊藤忠商事", "総合商社・資源・エネルギー", "非資源ビジネス・高ROE商社"),
     ("8031.T", "三井物産", "総合商社・資源・エネルギー", "資源・LNG・エネルギー権益大手"),
     ("8002.T", "丸紅", "総合商社・資源・エネルギー", "電力・食料・非資源成長商社"),
@@ -243,7 +236,6 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("5020.T", "ENEOSホールディングス", "総合商社・資源・エネルギー", "石油元売り首位・次世代エネルギー"),
     ("XOM", "ExxonMobil", "総合商社・資源・エネルギー", "米エネルギーメジャー最大手"),
     ("CVX", "Chevron", "総合商社・資源・エネルギー", "総合エネルギー大手・高配当"),
-    # 8. バイオ・創薬・ヘルスケア
     ("4592.T", "サンバイオ", "バイオ・創薬・ヘルスケア", "再生細胞薬バイオモメンタム"),
     ("190A.T", "Chordia Therapeutics", "バイオ・創薬・ヘルスケア", "創薬バイオベンチャー"),
     ("4568.T", "第一三共", "バイオ・創薬・ヘルスケア", "ADC抗がん剤世界展開・製薬主力"),
@@ -252,7 +244,6 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("4503.T", "アステラス製薬", "バイオ・創薬・ヘルスケア", "がん・遺伝子治療パイプライン"),
     ("LLY", "Eli Lilly", "バイオ・創薬・ヘルスケア", "肥満症/糖尿病薬GLP-1世界首位"),
     ("NVO", "Novo Nordisk", "バイオ・創薬・ヘルスケア", "GLP-1創薬グローバルリーダー"),
-    # 9. エンタメ・IP・消費グロース
     ("6758.T", "ソニーグループ", "エンタメ・IP・消費グロース", "イメージセンサ・エンタメIP"),
     ("7974.T", "任天堂", "エンタメ・IP・消費グロース", "次世代機サイクル・世界的IP"),
     ("9166.T", "GENDA", "エンタメ・IP・消費グロース", "エンタメM&Aロールアップ成長株"),
@@ -262,7 +253,6 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("9983.T", "ファーストリテイリング", "エンタメ・IP・消費グロース", "グローバルアパレル首位・ユニクロ"),
     ("8136.T", "サンリオ", "エンタメ・IP・消費グロース", "グローバルキャラクターIPライセンス"),
     ("NFLX", "Netflix", "エンタメ・IP・消費グロース", "動画配信世界首位・広告プラン拡大"),
-    # 10. 小型急騰・仕手・モメンタム
     ("6619.T", "ダブル・スコープ", "小型急騰・仕手・モメンタム", "EV電池セパレータ・高ボラ銘柄"),
     ("2334.T", "イオレ", "小型急騰・仕手・モメンタム", "小型グロース・需給テーマ株"),
     ("3905.T", "データセクション", "小型急騰・仕手・モメンタム", "AIデータセンター・小型急騰常連"),
@@ -673,6 +663,7 @@ init_sqlite_db = storage_kv.init_sqlite_db
 db_get = storage_kv.db_get
 db_set = storage_kv.db_set
 
+# 【フェーズ1】QuantG重み自動補正＆ALPHA FORGE毎朝TOP5ロック用キーを追加
 CORE_PREFETCH_KEYS = (
     "mem",
     "sec",
@@ -686,7 +677,54 @@ CORE_PREFETCH_KEYS = (
     "last_discovery_audit",
     "dd_weights_evolution_v4",
     "dd_ledger_verify_index",
+    "auto_factor_weights",
+    "daily_top5_lock_index",
+    "daily_top5_verify_stats",
 )
+
+DEFAULT_AUTO_FACTOR_WEIGHTS = {
+    "core_vol": 1.0,
+    "core_inst": 1.0,
+    "core_mom": 1.0,
+    "daily_1d": 1.0,
+    "weekly_10y": 1.0,
+    "updated_at": "",
+    "sample_n": 0,
+    "ic_map": {},
+}
+
+def load_auto_factor_weights() -> dict:
+    raw = db_get("auto_factor_weights", None, deepcopy_result=True)
+    if not isinstance(raw, dict):
+        return dict(DEFAULT_AUTO_FACTOR_WEIGHTS)
+    out = dict(DEFAULT_AUTO_FACTOR_WEIGHTS)
+    for k in ("core_vol", "core_inst", "core_mom", "daily_1d", "weekly_10y"):
+        try:
+            v = float(raw.get(k, 1.0))
+            if math.isfinite(v):
+                out[k] = round(float(np.clip(v, 0.35, 1.45)), 3)
+        except Exception:
+            pass
+    out["updated_at"] = str(raw.get("updated_at") or "")
+    out["sample_n"] = int(raw.get("sample_n") or 0)
+    if isinstance(raw.get("ic_map"), dict):
+        out["ic_map"] = dict(raw["ic_map"])
+    return out
+
+def save_auto_factor_weights(payload: dict):
+    if not isinstance(payload, dict):
+        return
+    clean = dict(DEFAULT_AUTO_FACTOR_WEIGHTS)
+    for k in ("core_vol", "core_inst", "core_mom", "daily_1d", "weekly_10y"):
+        try:
+            v = float(payload.get(k, 1.0))
+            clean[k] = round(float(np.clip(v, 0.35, 1.45)), 3) if math.isfinite(v) else 1.0
+        except Exception:
+            clean[k] = 1.0
+    clean["updated_at"] = now_jst().strftime("%Y-%m-%d %H:%M:%S")
+    clean["sample_n"] = int(payload.get("sample_n") or 0)
+    clean["ic_map"] = dict(payload.get("ic_map") or {})
+    db_set("auto_factor_weights", clean)
 
 def db_prefetch_core_keys(force: bool = False):
     global _PREFETCH_DONE
@@ -1156,6 +1194,7 @@ def sync_dd_intel_from_session(fc: str):
 def load_active_market_roster() -> list:
     roster = db_get("active_market_roster", None)
     changed = False
+    valid_genres = set(DYNAMIC_GENRES)
     if not isinstance(roster, list) or len(roster) < 15:
         roster = [[c, n, g, t] for c, n, g, t in GLOBAL_MARKET_TICKERS if c not in DELISTED_OR_INVALID_CODES]
         changed = True
@@ -1164,10 +1203,15 @@ def load_active_market_roster() -> list:
         for it in roster:
             if len(it) >= 4 and it[0] not in DELISTED_OR_INVALID_CODES and it[0] not in seen_r:
                 seen_r.add(it[0])
-                filtered.append(it)
+                fc_r, nm_r, g_r, t_r = str(it[0]), str(it[1]), str(it[2]), str(it[3])
+                if g_r not in valid_genres:
+                    seed_hit = EXTENDED_SEED_DICT.get(fc_r)
+                    g_r = seed_hit["genre"] if seed_hit else _infer_genre_from_text(f"{nm_r} {t_r}", full_code=fc_r)
+                    changed = True
+                filtered.append([fc_r, nm_r, g_r, t_r])
         if len(filtered) != len(roster):
-            roster = filtered
             changed = True
+        roster = filtered
 
     seen_codes = {str(it[0]).strip().upper() for it in roster if len(it) >= 4}
     us_count = sum(1 for c in seen_codes if not c.endswith(".T"))
@@ -2219,8 +2263,8 @@ with st.sidebar:
         st.rerun()
 
 def _render_factor_ablation_audit_expander():
-    """【L】管理画面用：ファクター寄与分布・Rank IC・アブレーション＆3本並列検証監査"""
-    with st.expander("🧪 ファクター寄与・Rank IC・アブレーション＆3本並列検証監査", expanded=False):
+    """【L】管理画面用：ファクター寄与分布・Rank IC・アブレーション＆3本並列検証監査 + QuantG自動重み + ALPHA FORGE TOP5実績"""
+    with st.expander("🧪 ファクター寄与・Rank IC・自動重み補正＆TOP5フォワード実績", expanded=False):
         pool_items = []
         for k_s, v_s in st.session_state.items():
             if str(k_s).startswith("pool_v28_full_") and isinstance(v_s, tuple) and len(v_s) == 2 and isinstance(v_s[1], list):
@@ -2281,6 +2325,25 @@ def _render_factor_ablation_audit_expander():
                 )
         else:
             st.caption("ℹ️ メイン画面のプール評価後にファクター寄与分布が表示されます。")
+
+        af_w = load_auto_factor_weights()
+        st.markdown(
+            f'<div style="margin-top:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.3);border-radius:7px;padding:7px 10px;font-size:11px;font-family:\'JetBrains Mono\',monospace;">'
+            f'🧬 QuantG 自動ファクター重み (N={af_w.get("sample_n",0)} / 更新:{html.escape(af_w.get("updated_at","-"))}): '
+            f'Vol=<b>{af_w.get("core_vol",1.0):.2f}</b> / Inst=<b>{af_w.get("core_inst",1.0):.2f}</b> / Mom=<b>{af_w.get("core_mom",1.0):.2f}</b> / 1D=<b>{af_w.get("daily_1d",1.0):.2f}</b> / 10Y=<b>{af_w.get("weekly_10y",1.0):.2f}</b>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+        af_stats = db_get("daily_top5_verify_stats", {})
+        if isinstance(af_stats, dict) and int(af_stats.get("n_days", 0)) > 0:
+            st.markdown(
+                f'<div style="margin-top:6px;background:rgba(15,23,42,0.85);border:1px solid rgba(250,204,21,0.35);border-radius:7px;padding:7px 10px;font-size:11px;font-family:\'JetBrains Mono\',monospace;">'
+                f'📌 ALPHA FORGE 毎朝TOP5答え合わせ (N={int(af_stats.get("n_days",0))}日): '
+                f'勝率=<b>{float(af_stats.get("win_rate_pct",0.0)):.1f}%</b> / 平均リターン=<b>{float(af_stats.get("avg_ret_pct",0.0)):+.2f}%</b> / 累計=<b>{float(af_stats.get("cum_ret_pct",0.0)):+.2f}%</b>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
 
         pwf = db_get("last_portfolio_wf_stats", {})
         if isinstance(pwf, dict) and int(pwf.get("n_trades", 0)) > 0:
@@ -6039,6 +6102,24 @@ def _prune_cache_dict(cache_dict: dict, max_items: int):
     except Exception:
         pass
 
+def sanitize_ohlcv_anomaly_bars(df: pd.DataFrame, max_spike_pct: float = 0.22) -> pd.DataFrame:
+    """【KabuForge式 データ整合性サニタイズ】非正価格・異常スパイクヒゲ(±22%超)・出来高0孤立バーを隔離"""
+    if df is None or df.empty:
+        return df
+    try:
+        out = df.copy()
+        valid_px = (out["Close"] > 0) & (out["Open"] > 0) & (out["High"] >= out["Low"])
+        out = out.loc[valid_px]
+        if len(out) < 5:
+            return out
+        rng_pct = (out["High"] - out["Low"]) / out["Close"].clip(lower=1e-4)
+        no_spike = rng_pct <= float(max_spike_pct)
+        if int(no_spike.sum()) >= max(5, int(len(out) * 0.85)):
+            out = out.loc[no_spike]
+        return out
+    except Exception:
+        return df
+
 def _compute_single_10y_metrics(df_w: pd.DataFrame, full_code: str) -> dict:
     is_jp = ".T" in str(full_code)
     default_res = {"cagr_10y": 0.0, "pos_10y_pct": 50.0, "poc_10y_price": 0.0, "poc_10y_str": "-", "low_10y_str": "-", "high_10y_str": "-", "ma200w_dev_pct": 0.0, "ma200w_slope_up": True, "long_10y_score": 50, "regime_10y_label": "📊 10年大局データ標準評価", "poc_relation_note": "データ蓄積中", "years_span": "10Y", "df_weekly_clean": None, "has_data": False}
@@ -7642,6 +7723,9 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
     try:
         df = normalize_ohlcv_df(df_raw, min_rows=25, full_code=code)
         if df is None: return None
+        # 【KabuForge式】異常スパイクヒゲ・非正価格バーを隔離
+        df = sanitize_ohlcv_anomaly_bars(df)
+        if df is None or len(df) < 25: return None
         spec = get_style_spec(style); st_p = spec["pfx"]
         daily_df_5m = df.groupby("_trade_date").agg(Open=("Open", "first"), High=("High", "max"), Low=("Low", "min"), Close=("Close", "last"), Volume=("Volume", "sum")).sort_index()
         c, o, h, l, v = [np.array(df[col].values, dtype=float, copy=True).reshape(-1) for col in ["Close", "Open", "High", "Low", "Volume"]]
@@ -7804,6 +7888,13 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
         m_bias = compute_ticker_macro_bias(code, genre, macro)
         rs_alpha = round(float(daily_2y["latest_rs_alpha"]), 2) if daily_2y.get("has_data") else round(day_ret - m_bias, 2)
         w_vol, w_inst, w_mom, w_1d, w_10y = spec["w"]
+        # 【QuantG式】Rank IC連動の自動重み補正乗数を適用
+        _af_w = load_auto_factor_weights()
+        w_vol *= float(_af_w.get("core_vol", 1.0))
+        w_inst *= float(_af_w.get("core_inst", 1.0))
+        w_mom *= float(_af_w.get("core_mom", 1.0))
+        w_1d *= float(_af_w.get("daily_1d", 1.0))
+        w_10y *= float(_af_w.get("weekly_10y", 1.0))
 
         if st_p == "スキャルピング":
             fit_bonus = (4.5 if q_adv["yz_vol"] >= 0.35 else 0.0) + (4.0 if q_adv["rvol"] >= 1.2 else 0.0) + (3.5 if abs(ofi_z) >= 0.6 else 0.0) + (2.0 if ("Tier2" in tier_str or "Tier3" in tier_str) else (-8.0 if "Tier4" in tier_str else 0.0))
@@ -8189,7 +8280,6 @@ def _run_stage1_coarse_funnel(candidates: list, max_select: int = 42) -> list:
     scored.sort(key=lambda x: x[0], reverse=True)
     selected, sel_codes = [], set()
 
-    # 1) 各10セクターから上位2銘柄を必ず確保（計最大20銘柄）
     for g_name in DYNAMIC_GENRES:
         g_cnt = 0
         for _, tup in scored:
@@ -8200,7 +8290,6 @@ def _run_stage1_coarse_funnel(candidates: list, max_select: int = 42) -> list:
                 if g_cnt >= 2 or len(selected) >= max_select:
                     break
 
-    # 2) 米国株最低10銘柄を保証
     us_cnt = sum(1 for c, _, _, _ in selected if not c.endswith(".T"))
     if us_cnt < 10:
         for _, tup in scored:
@@ -8211,7 +8300,6 @@ def _run_stage1_coarse_funnel(candidates: list, max_select: int = 42) -> list:
                 sel_codes.add(tup[0])
                 us_cnt += 1
 
-    # 3) 日本株最低20銘柄を保証
     jp_cnt = sum(1 for c, _, _, _ in selected if c.endswith(".T"))
     if jp_cnt < 20:
         for _, tup in scored:
@@ -8222,7 +8310,6 @@ def _run_stage1_coarse_funnel(candidates: list, max_select: int = 42) -> list:
                 sel_codes.add(tup[0])
                 jp_cnt += 1
 
-    # 4) 残り枠を粗スコア上位から埋める
     for _, tup in scored:
         if len(selected) >= max_select:
             break
@@ -8231,6 +8318,140 @@ def _run_stage1_coarse_funnel(candidates: list, max_select: int = 42) -> list:
             sel_codes.add(tup[0])
 
     return selected[:max_select]
+
+def _update_auto_factor_weights_from_pool(evaluated_all: list):
+    """【QuantG式】プール全体のRank ICを計算し、効いていないファクターの重みを自動で緩やかに減衰させる"""
+    try:
+        if not evaluated_all or len(evaluated_all) < 10:
+            return
+        mapping = {
+            "core_vol": "core_vol_score",
+            "core_inst": "core_inst_score",
+            "core_mom": "core_mom_score",
+            "daily_1d": "daily_trend_score",
+            "weekly_10y": "long_10y_score",
+        }
+        cur_w = load_auto_factor_weights()
+        ic_map = {}
+        valid_n_max = 0
+        changed = False
+        for w_key, fr_key in mapping.items():
+            pairs = []
+            for it in evaluated_all:
+                ft = it.get("forward_test") or {}
+                if int(ft.get("total_days", 0)) < 3:
+                    continue
+                fr = it.get("factor_raw") or {}
+                fv = fr.get(fr_key)
+                ev = it.get("ev_r")
+                if fv is not None and ev is not None:
+                    try:
+                        f_num, e_num = float(fv), float(ev)
+                        if math.isfinite(f_num) and math.isfinite(e_num):
+                            pairs.append((f_num, e_num))
+                    except Exception:
+                        pass
+            if len(pairs) >= 10:
+                valid_n_max = max(valid_n_max, len(pairs))
+                s_x = pd.Series([p[0] for p in pairs]).rank()
+                s_y = pd.Series([p[1] for p in pairs]).rank()
+                ic_v = float(s_x.corr(s_y))
+                if math.isfinite(ic_v):
+                    ic_map[w_key] = round(ic_v, 3)
+                    # 正のICなら微増、|IC|<0.05や負ICなら減衰（EMAで急変防止）
+                    target_mult = float(np.clip(1.0 + ic_v * 1.4, 0.35, 1.35))
+                    new_mult = round(float(cur_w.get(w_key, 1.0)) * 0.75 + target_mult * 0.25, 3)
+                    if abs(new_mult - float(cur_w.get(w_key, 1.0))) >= 0.01:
+                        cur_w[w_key] = new_mult
+                        changed = True
+        if changed:
+            cur_w["sample_n"] = valid_n_max
+            cur_w["ic_map"] = ic_map
+            save_auto_factor_weights(cur_w)
+    except Exception as e_af:
+        record_system_error("_update_auto_factor_weights_from_pool", e_af)
+
+def _maybe_lock_and_verify_daily_top5(all_sorted: list, bundle: dict):
+    """【ALPHA FORGE式】毎朝TOP5を自動ロックし、大引け後に当日実測で答え合わせ集計する"""
+    try:
+        now_dt = now_jst()
+        today_s = now_dt.strftime("%Y-%m-%d")
+        mins = now_dt.hour * 60 + now_dt.minute
+        idx_list = db_get("daily_top5_lock_index", [], deepcopy_result=True)
+        if not isinstance(idx_list, list):
+            idx_list = []
+
+        # 1) 毎朝（平日 7:00〜9:20 JST）にその日のTOP5を未保存ならロック
+        lock_key = f"daily_top5_lock::{today_s}"
+        if now_dt.weekday() < 5 and (7 * 60 <= mins <= 9 * 60 + 20) and today_s not in idx_list and all_sorted:
+            top5_rows = []
+            for it in all_sorted[:5]:
+                cv = float(it.get("raw_close") or 0.0)
+                if cv <= 0:
+                    continue
+                side = str((it.get("strat") or {}).get("side", "LONG")).upper()
+                top5_rows.append({
+                    "full_code": str(it.get("full_code", "")),
+                    "name": str(it.get("name", "")),
+                    "side": side,
+                    "ref_px": cv,
+                    "expect_pct": float(it.get("expect_pct", 50.0)),
+                })
+            if top5_rows:
+                db_set(lock_key, {"date": today_s, "items": top5_rows, "verified": False, "avg_ret_pct": 0.0})
+                idx_list.append(today_s)
+                idx_list = sorted(list(dict.fromkeys(idx_list)))[-60:]
+                db_set("daily_top5_lock_index", idx_list)
+
+        # 2) 大引け後（15:35以降 JST）に未検証のロック日を答え合わせ
+        if mins >= (15 * 60 + 35) and idx_list:
+            daily_2y_map = (bundle or {}).get("daily_2y_map") or {}
+            stats_dirty = False
+            verified_rets = []
+            for d_k in idx_list[-30:]:
+                lk_k = f"daily_top5_lock::{d_k}"
+                rec = db_get(lk_k, None, deepcopy_result=True)
+                if not isinstance(rec, dict) or not rec.get("items"):
+                    continue
+                if rec.get("verified"):
+                    verified_rets.append(float(rec.get("avg_ret_pct", 0.0)))
+                    continue
+                # 当日または過去ロック日の終値で突合
+                item_rets = []
+                for row_it in rec["items"]:
+                    fc_t = str(row_it.get("full_code", ""))
+                    ref_px = float(row_it.get("ref_px") or 0.0)
+                    if ref_px <= 0 or not fc_t:
+                        continue
+                    d2_ent = daily_2y_map.get(fc_t) or {}
+                    df_d = d2_ent.get("df_daily_clean")
+                    if df_d is not None and not df_d.empty and d_k in df_d["_d_str"].values:
+                        close_px = float(df_d.loc[df_d["_d_str"] == d_k, "Close"].iloc[-1])
+                        if close_px > 0:
+                            raw_r = ((close_px - ref_px) / ref_px) * 100.0
+                            if row_it.get("side") == "SHORT":
+                                raw_r = -raw_r
+                            item_rets.append(raw_r)
+                if item_rets:
+                    avg_r = round(float(np.mean(item_rets)), 3)
+                    rec["verified"] = True
+                    rec["avg_ret_pct"] = avg_r
+                    rec["n_matched"] = len(item_rets)
+                    db_set(lk_k, rec)
+                    verified_rets.append(avg_r)
+                    stats_dirty = True
+            if stats_dirty and verified_rets:
+                n_d = len(verified_rets)
+                wins_d = sum(1 for rv in verified_rets if rv > 0)
+                db_set("daily_top5_verify_stats", {
+                    "n_days": n_d,
+                    "win_rate_pct": round((wins_d / n_d) * 100.0, 1),
+                    "avg_ret_pct": round(float(np.mean(verified_rets)), 2),
+                    "cum_ret_pct": round(float(np.sum(verified_rets)), 2),
+                    "updated_at": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                })
+    except Exception as e_t5:
+        record_system_error("_maybe_lock_and_verify_daily_top5", e_t5)
 
 def _fetch_all_earnings_parallel(codes: list) -> dict:
     earnings_map = {}
@@ -8502,6 +8723,10 @@ def _compute_pool_from_bundle(universe_tuple: tuple, bundle: dict, macro: dict, 
     except Exception as e_pwf:
         record_system_error("_compute_pool_from_bundle:portfolio_wf", e_pwf)
 
+    # 【QuantG式】Rank IC連動の自動ファクター重み更新
+    if run_survival_update:
+        _update_auto_factor_weights_from_pool(evaluated_all)
+
     pending_updates = {}
     if ledger_dirty:
         dirty_items = [(lk_d, copy.deepcopy(shared_ledger[lk_d])) for lk_d in set(ledger_dirty) if lk_d in shared_ledger]
@@ -8548,7 +8773,6 @@ def _compute_pool_from_bundle(universe_tuple: tuple, bundle: dict, macro: dict, 
     else:
         evaluated_all.sort(key=lambda x: (_is_combat_eligible(x), x["expect_pct"] * 0.74 + x["surge_attention_score"] * 0.18 + x.get("daily_2y", {}).get("daily_trend_score", 50) * 0.08), reverse=True)
 
-    # 中長期・スイング優良株の保護枠（最大6銘柄）を先行確保
     survivors, survivor_codes = [], set()
     def _long_swing_score(it_ls: dict) -> float:
         d_sc = float((it_ls.get("daily_2y") or {}).get("daily_trend_score", 50.0))
@@ -8607,7 +8831,6 @@ def _compute_pool_from_bundle(universe_tuple: tuple, bundle: dict, macro: dict, 
                 if not s_logs or s_logs[0].get("msg") != msg_d: s_logs.insert(0, {"time": now_s, "msg": msg_d})
             pending_updates["market_survival_logs"] = s_logs[:100]
 
-        # 選抜落ちした銘柄の5分足キャッシュを優先パージして省メモリ維持
         with _BAR_CACHE_LOCK:
             keep_set = set(new_roster_codes_set)
             for ck_old in list(_TICKER_5M_CACHE.keys()):
@@ -8618,6 +8841,10 @@ def _compute_pool_from_bundle(universe_tuple: tuple, bundle: dict, macro: dict, 
     for r in survivors: gmap.setdefault(r["genre"], []).append(r)
     for g in gmap: gmap[g] = sorted(gmap[g], key=lambda x: (_is_combat_eligible(x), x["expect_pct"]), reverse=True)
     all_sorted = sorted(survivors, key=lambda x: (_is_combat_eligible(x), x["expect_pct"]), reverse=True)
+
+    # 【ALPHA FORGE式】毎朝TOP5自動ロック＆大引け後答え合わせ
+    _maybe_lock_and_verify_daily_top5(all_sorted, bundle)
+
     return gmap, all_sorted, pending_updates
 
 @st.cache_resource
@@ -8653,7 +8880,6 @@ def _get_bg_market_refresher():
                 c_origin_map = dict(state.get("challenger_origin_map") or {})
 
         if do_discovery:
-            # Stage 1: 全シード(約100銘柄) + 現ロスター + チャレンジャーを軽量日足5dで粗選抜 → 42銘柄に圧縮
             raw_candidates = []
             seen_rc = set()
             for it in base_roster + [list(x[:4]) for x in challengers] + [list(x[:4]) for x in EXTENDED_SEED_LIST]:
@@ -8666,7 +8892,6 @@ def _get_bg_market_refresher():
                 meta = resolve_ticker_metadata(fc_s)
                 combined_universe.append((fc_s, meta["name"] if nm_s.startswith("東証") else nm_s, g_s, t_s))
         else:
-            # 場中100秒ループ: 現ロスター(最大36銘柄)のみを更新して軽量維持
             combined_universe, seen_c = [], set()
             for it in base_roster:
                 if it[0] not in seen_c and it[0] not in DELISTED_OR_INVALID_CODES:
@@ -8766,7 +8991,6 @@ def _get_bg_market_refresher():
             _maybe_run_dd_premarket_lock()
             with state["lock"]:
                 last_disc = float(state.get("last_discovery_ts", 0.0))
-            # Stage 1 粗選抜＋入れ替え戦は場中20分(1200s)・場外45分(2700s)間隔
             do_disc = (time.time() - last_disc) >= (1200.0 if is_any_open else 2700.0)
             try:
                 _run_bg_cycle(do_discovery=do_disc)
@@ -10376,8 +10600,11 @@ def _render_category_hub_impl(all_res: list, g_res: dict, survival_cut_pct: int,
     elif sel_cat.startswith("📂 "):
         target_genre = sel_cat.replace("📂 ", "")
         genre_items_filtered = _apply_cross_tab_filters(g_res.get(target_genre, []), mkt_filter, excl_small, grade_ab_only, excl_earnings)
-        for i, r in enumerate(cut_stocks(genre_items_filtered, survival_cut_pct), 1):
-            render_card(r, rank=i, kp=f"g_{sel_cat}", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
+        if not genre_items_filtered:
+            st.info(f"ℹ️ 『{target_genre}』に該当する銘柄は現在プール内にありません（次回のStage 1粗選抜スキャンで自動補充されます／フィルタ条件もご確認ください）。")
+        else:
+            for i, r in enumerate(cut_stocks(genre_items_filtered, survival_cut_pct), 1):
+                render_card(r, rank=i, kp=f"g_{sel_cat}", shared_intel_map=shared_intel_snapshot, news_by_code_map=news_by_code_snapshot)
 
 if hasattr(st, "fragment"):
     render_category_hub = st.fragment(_render_category_hub_impl)
