@@ -199,6 +199,7 @@ GLOBAL_MARKET_TICKERS = [
 DELISTED_OR_INVALID_CODES = {"4483.T", "260A.T", "6594.T", "3436.T"}
 
 EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
+    # 半導体・前工程・検査 (15+銘柄)
     ("4063.T", "信越化学工業", "半導体・前工程・検査", "半導体シリコンウエハ世界首位"),
     ("6526.T", "ソシオネクスト", "半導体・前工程・検査", "先端カスタムSoCファブレス・AI半導体"),
     ("6525.T", "KOKUSAI ELECTRIC", "半導体・前工程・検査", "縦型成膜装置世界首位・最先端メモリ製造"),
@@ -212,6 +213,7 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("285A.T", "キオクシアHD", "半導体・前工程・検査", "次世代3D NANDフラッシュメモリ"),
     ("AVGO", "Broadcom", "半導体・前工程・検査", "カスタムAI ASIC・ネットワーク半導体"),
     ("AMD", "AMD", "半導体・前工程・検査", "AI GPU MIシリーズ・データセンターCPU"),
+    # AI・ソフトウェア・SaaS (15+銘柄)
     ("6701.T", "NEC", "AI・ソフトウェア・SaaS", "防衛通信・顔認証・国策AI"),
     ("6702.T", "富士通", "AI・ソフトウェア・SaaS", "スーパーコンピュータ・防衛DX"),
     ("6532.T", "ベイカレント", "AI・ソフトウェア・SaaS", "総合DX戦略コンサルティング・高収益成長"),
@@ -220,10 +222,12 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("3697.T", "SHIFT", "AI・ソフトウェア・SaaS", "ソフトウェアテスト・DX推進"),
     ("4194.T", "ビジョナル", "AI・ソフトウェア・SaaS", "ハイクラスHRテック・クラウド人材基盤"),
     ("9433.T", "KDDI", "AI・ソフトウェア・SaaS", "AIデータセンター・Starlink連携"),
+    ("4689.T", "LINEヤフー", "AI・ソフトウェア・SaaS", "国内最大級インターネット・AIプラットフォーム"),
     ("CRWD", "CrowdStrike", "AI・ソフトウェア・SaaS", "AIサイバーセキュリティ"),
     ("GOOGL", "Alphabet", "AI・ソフトウェア・SaaS", "Gemini AI・TPU・量子チップWillow"),
     ("META", "Meta Platforms", "AI・ソフトウェア・SaaS", "LlamaオープンAI・巨額GPU投資"),
     ("ORCL", "Oracle", "AI・ソフトウェア・SaaS", "OCI AIデータセンター・クラウド基盤"),
+    # 防衛・重工・造船 (12+銘柄)
     ("7014.T", "名村造船所", "防衛・重工・造船", "造船国策・防衛艦艇建造"),
     ("7003.T", "三井E&S", "防衛・重工・造船", "船舶エンジン・港湾クレーン国策"),
     ("6503.T", "三菱電機", "防衛・重工・造船", "防衛レーダー・パワー半導体"),
@@ -233,6 +237,7 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("4274.T", "細谷火工", "防衛・重工・造船", "自衛隊向け火工品・防衛関連"),
     ("LMT", "Lockheed Martin", "防衛・重工・造船", "米防衛最大手・F-35/ミサイル防衛"),
     ("NOC", "Northrop Grumman", "防衛・重工・造船", "ステルス爆撃機・宇宙防衛システム"),
+    # AI電力・原発・電線 (15+銘柄)
     ("6367.T", "ダイキン工業", "AI電力・原発・電線", "AIデータセンター向け高効率空調・冷却システム"),
     ("9432.T", "NTT", "AI電力・原発・電線", "IOWN光電融合・次世代通信インフラ"),
     ("9502.T", "中部電力", "AI電力・原発・電線", "浜岡原発・データセンター電力供給"),
@@ -243,6 +248,7 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("OKLO", "Oklo", "AI電力・原発・電線", "次世代SMR小型モジュール原子炉"),
     ("CEG", "Constellation Energy", "AI電力・原発・電線", "米最大原子力発電・データセンター電力"),
     ("SMR", "NuScale Power", "AI電力・原発・電線", "小型モジュール原子炉(SMR)開発"),
+    # 宇宙・量子・ロボット (15+銘柄)
     ("278A.T", "Terra Drone", "宇宙・量子・ロボット", "産業用ドローン・空飛ぶクルマ運航管理"),
     ("290A.T", "Synspective", "宇宙・量子・ロボット", "小型SAR衛星コンステレーション"),
     ("9348.T", "ispace", "宇宙・量子・ロボット", "民間月面探査・シスルナ経済圏"),
@@ -253,30 +259,44 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("ASTS", "AST SpaceMobile", "宇宙・量子・ロボット", "衛星直接スマホブロードバンド通信"),
     ("QBTS", "D-Wave Quantum", "宇宙・量子・ロボット", "量子アニーリング商用先駆"),
     ("QUBT", "Quantum Computing", "宇宙・量子・ロボット", "フォトニクス量子コンピュータ"),
+    # 金融・銀行・フィンテック (13銘柄へ拡充)
     ("8316.T", "三井住友フィナンシャルG", "金融・銀行・フィンテック", "高配当・金利上昇恩恵"),
     ("8411.T", "みずほフィナンシャルG", "金融・銀行・フィンテック", "メガバンク・金利上昇恩恵"),
     ("5838.T", "楽天銀行", "金融・銀行・フィンテック", "金利上昇恩恵・ネット銀行フィンテック首位"),
     ("8766.T", "東京海上HD", "金融・銀行・フィンテック", "損害保険最大手・海外保険事業"),
     ("8604.T", "野村HD", "金融・銀行・フィンテック", "国内証券最大手・資産運用拡大"),
     ("8473.T", "SBIホールディングス", "金融・銀行・フィンテック", "ネット金融総合グループ・暗号資産"),
+    ("8308.T", "りそなHD", "金融・銀行・フィンテック", "リテール特化メガバンク"),
+    ("8725.T", "MS&ADインシュアランスG", "金融・銀行・フィンテック", "大手損保・政策保有株売却還元"),
+    ("8630.T", "SOMPOホールディングス", "金融・銀行・フィンテック", "損保大手・海外保険・介護"),
+    ("8591.T", "オリックス", "金融・銀行・フィンテック", "総合リース・再エネ・事業投資"),
     ("JPM", "JPMorgan Chase", "金融・銀行・フィンテック", "米メガバンク首位・投資銀行"),
     ("HOOD", "Robinhood Markets", "金融・銀行・フィンテック", "個人投資家・暗号資産取引プラットフォーム"),
+    # 総合商社・資源・エネルギー (12銘柄へ拡充)
     ("8001.T", "伊藤忠商事", "総合商社・資源・エネルギー", "非資源ビジネス・高ROE商社"),
     ("8031.T", "三井物産", "総合商社・資源・エネルギー", "資源・LNG・エネルギー権益大手"),
     ("8002.T", "丸紅", "総合商社・資源・エネルギー", "電力・食料・非資源成長商社"),
     ("8053.T", "住友商事", "総合商社・資源・エネルギー", "インフラ・メディア・資源商社"),
     ("1605.T", "INPEX", "総合商社・資源・エネルギー", "国内最大エネルギー開発・原油/LNG"),
     ("5020.T", "ENEOSホールディングス", "総合商社・資源・エネルギー", "石油元売り首位・次世代エネルギー"),
+    ("2768.T", "双日", "総合商社・資源・エネルギー", "中堅総合商社・航空/資源"),
+    ("5019.T", "出光興産", "総合商社・資源・エネルギー", "石油元売り大手・全固体電池材料"),
+    ("5713.T", "住友金属鉱山", "総合商社・資源・エネルギー", "非鉄金属・EV電池正極材・銅/金"),
     ("XOM", "ExxonMobil", "総合商社・資源・エネルギー", "米エネルギーメジャー最大手"),
     ("CVX", "Chevron", "総合商社・資源・エネルギー", "総合エネルギー大手・高配当"),
+    # バイオ・創薬・ヘルスケア (12銘柄へ拡充)
     ("4592.T", "サンバイオ", "バイオ・創薬・ヘルスケア", "再生細胞薬バイオモメンタム"),
     ("190A.T", "Chordia Therapeutics", "バイオ・創薬・ヘルスケア", "創薬バイオベンチャー"),
     ("4568.T", "第一三共", "バイオ・創薬・ヘルスケア", "ADC抗がん剤世界展開・製薬主力"),
     ("4519.T", "中外製薬", "バイオ・創薬・ヘルスケア", "抗体医薬・創薬力国内トップクラス"),
     ("4502.T", "武田薬品工業", "バイオ・創薬・ヘルスケア", "グローバル製薬大手・高配当ディフェンシブ"),
     ("4503.T", "アステラス製薬", "バイオ・創薬・ヘルスケア", "がん・遺伝子治療パイプライン"),
+    ("4523.T", "エーザイ", "バイオ・創薬・ヘルスケア", "アルツハイマー病治療薬世界展開"),
+    ("4507.T", "塩野義製薬", "バイオ・創薬・ヘルスケア", "感染症創薬・高収益製薬大手"),
+    ("4543.T", "テルモ", "バイオ・創薬・ヘルスケア", "医療機器グローバル大手"),
     ("LLY", "Eli Lilly", "バイオ・創薬・ヘルスケア", "肥満症/糖尿病薬GLP-1世界首位"),
     ("NVO", "Novo Nordisk", "バイオ・創薬・ヘルスケア", "GLP-1創薬グローバルリーダー"),
+    # エンタメ・IP・消費グロース (13銘柄へ拡充)
     ("6758.T", "ソニーグループ", "エンタメ・IP・消費グロース", "イメージセンサ・エンタメIP"),
     ("7974.T", "任天堂", "エンタメ・IP・消費グロース", "次世代機サイクル・世界的IP"),
     ("9166.T", "GENDA", "エンタメ・IP・消費グロース", "エンタメM&Aロールアップ成長株"),
@@ -285,11 +305,16 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
     ("6098.T", "リクルートHD", "エンタメ・IP・消費グロース", "HRテック・AIマッチング"),
     ("9983.T", "ファーストリテイリング", "エンタメ・IP・消費グロース", "グローバルアパレル首位・ユニクロ"),
     ("8136.T", "サンリオ", "エンタメ・IP・消費グロース", "グローバルキャラクターIPライセンス"),
+    ("9697.T", "カプコン", "エンタメ・IP・消費グロース", "グローバルゲームIP・高利益率"),
+    ("7832.T", "バンダイナムコHD", "エンタメ・IP・消費グロース", "総合エンタメIP・ガンダム等"),
     ("NFLX", "Netflix", "エンタメ・IP・消費グロース", "動画配信世界首位・広告プラン拡大"),
+    # 小型急騰・仕手・モメンタム (12銘柄へ拡充)
     ("6619.T", "ダブル・スコープ", "小型急騰・仕手・モメンタム", "EV電池セパレータ・高ボラ銘柄"),
     ("2334.T", "イオレ", "小型急騰・仕手・モメンタム", "小型グロース・需給テーマ株"),
     ("3905.T", "データセクション", "小型急騰・仕手・モメンタム", "AIデータセンター・小型急騰常連"),
     ("4881.T", "ファンペップ", "小型急騰・仕手・モメンタム", "機能性ペプチド創薬・高ボラ小型"),
+    ("4588.T", "オンコリスバイオファーマ", "小型急騰・仕手・モメンタム", "創薬バイオ・材料急騰常連"),
+    ("219A.T", "Heartseed", "小型急騰・仕手・モメンタム", "iPS心筋再生医療・グロース注目"),
     ("MSTR", "Strategy", "小型急騰・仕手・モメンタム", "ビットコイン大量保有・レバレッジ連動"),
     ("COIN", "Coinbase", "小型急騰・仕手・モメンタム", "米暗号資産取引所最大手"),
     ("SOUN", "SoundHound AI", "小型急騰・仕手・モメンタム", "音声AIモメンタム・高ボラティリティ"),
@@ -298,161 +323,16 @@ EXTENDED_SEED_LIST = GLOBAL_MARKET_TICKERS + [
 EXTENDED_SEED_DICT = {c: {"code": c, "name": n, "genre": g, "theme": t} for c, n, g, t in EXTENDED_SEED_LIST if c not in DELISTED_OR_INVALID_CODES}
 STOCK_METADATA_CACHE = {c: {"name": n, "genre": g, "theme": t} for c, n, g, t in EXTENDED_SEED_LIST if c not in DELISTED_OR_INVALID_CODES}
 
-# 静的参考メモ: 最新の申請・上場状況・主幹事・事業規模は必ずJPX/SEC公式リンクで参照すること
 UPCOMING_IPO_WATCHLIST = [
-    {
-        "code": "未定",
-        "en_name": "Anthropic",
-        "is_us": True,
-        "stage_label": "🟣 米国メガIPO監視候補（生成AI・フロンティアモデル）",
-        "name": "Anthropic（アンソロピック）",
-        "market": "米国NASDAQ / NYSE（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場実態検証中",
-        "offer_info": "市場データ・SEC登録情報照合中",
-        "bb_info": "SEC EDGAR / 市場取引ステータス照合中",
-        "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス / JPモルガン（観測）（※静的参考メモ・最新状況は公式リンク参照）",
-        "absorption_scale": "超大型メガIPO（グローバルAI機関投資家集中）",
-        "theme": "次世代AIモデル『Claude』・AI安全基盤・Amazon/Google巨額出資パートナー",
-        "business_desc": "フロンティアAI『Claude』シリーズを開発する世界トップクラスのAI安全性・基盤モデル企業。Amazon（AWS）およびAlphabet（Google）から巨額の戦略出資とクラウド計算資源供給を受け、エンタープライズ向けAI実装で急成長。NVIDIA・Broadcom・データセンター電力株（VST/CEG/フジクラ等）へ強力な連想資金を波及させます。（※静的参考メモ・最新状況は公式リンク参照）",
-        "supply_outlook": "SEC提出書類や上場取引開始が確認され次第、既上場IPOサバイバルプールへ自動昇格し、日米のAI半導体・データセンター電力インフラ銘柄との連動需給をリアルタイム追跡します。",
-        "query": '("Anthropic" OR "アンソロピック") ("IPO" OR "上場" OR "S-1" OR "NASDAQ" OR "NYSE")'
-    },
-    {
-        "code": "未定",
-        "en_name": "OpenAI",
-        "is_us": True,
-        "stage_label": "🟣 米国メガIPO監視候補（生成AI・AGIインフラ）",
-        "name": "OpenAI（オープンAI）",
-        "market": "米国NASDAQ / NYSE（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場実態検証中",
-        "offer_info": "市場データ・SEC登録情報照合中",
-        "bb_info": "SEC EDGAR / 市場取引ステータス照合中",
-        "lead_underwriter": "ゴールドマン・サックス / モルガン・スタンレー（観測）（※静的参考メモ・最新状況は公式リンク参照）",
-        "absorption_scale": "世界最大級メガIPO（AIインフラ・半導体セクター中核）",
-        "theme": "ChatGPT・推論モデル群・Stargate超巨大AIデータセンター構想",
-        "business_desc": "生成AIブームを牽引する世界最大のAI開発企業。営利法人への組織再編と『Stargate』超大型AIデータセンター建設計画を進めており、ソフトバンクG・Microsoft・NVIDIA・Oracle等と巨大なAIエコシステムを形成しています。（※静的参考メモ・最新状況は公式リンク参照）",
-        "supply_outlook": "上場準備・再編ニュースやSEC登録進展が出るたびにソフトバンクG（9984）や半導体前工程・検査装置株（アドバンテスト・東京エレクトロン）のボラティリティが急拡大する最重要カタリストです。",
-        "query": '("OpenAI" OR "オープンAI") ("IPO" OR "上場" OR "S-1" OR "NASDAQ" OR "NYSE")'
-    },
-    {
-        "code": "未定",
-        "en_name": "Databricks",
-        "is_us": True,
-        "stage_label": "🟣 米国大型IPO監視候補（エンタープライズAI・データ基盤）",
-        "name": "Databricks（データブリックス）",
-        "market": "米国NASDAQ（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場実態検証中",
-        "offer_info": "市場データ・SEC登録情報照合中",
-        "bb_info": "SEC EDGAR / 市場取引ステータス照合中",
-        "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス（観測）（※静的参考メモ・最新状況は公式リンク参照）",
-        "absorption_scale": "超大型テックIPO（クラウド・AIソフトウェア中核）",
-        "theme": "データレイクハウス基盤・企業向け生成AIエージェント統合プラットフォーム",
-        "business_desc": "企業の膨大なデータを統合管理し、独自の生成AIモデル構築・運用を可能にする『データレイクハウス』のパイオニア。SnowflakeやPalantirと並ぶエンタープライズAIインフラの筆頭格であり、上場時期が常にウォール街で注目されています。（※静的参考メモ・最新状況は公式リンク参照）",
-        "supply_outlook": "AIソフトウェア・クラウド銘柄（Palantir・CrowdStrike・日本のDX/AI関連株）のバリュエーション再評価を促す大型IPO候補です。",
-        "query": '("Databricks" OR "データブリックス") ("IPO" OR "上場" OR "S-1" OR "NASDAQ" OR "NYSE")'
-    },
-    {
-        "code": "未定",
-        "en_name": "PayPay",
-        "is_us": False,
-        "stage_label": "🟠 上場準備・承認監視候補（大型フィンテック）",
-        "name": "PayPay（ペイペイ）",
-        "market": "東証プライム / 米国NASDAQ（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場実態検証中",
-        "offer_info": "JPX/SEC/市場データ照合中",
-        "bb_info": "JPX・Yahoo!ファイナンスIPO照合中",
-        "lead_underwriter": "野村證券 / 三菱UFJモルガン・スタンレー / ゴールドマン・サックス（観測）（※静的参考メモ・最新状況は公式リンク参照）",
-        "absorption_scale": "超大型（1,000億円超・機関投資家主導型）",
-        "theme": "国内QRコード決済シェア圧倒的首位・金融スーパーアプリ基盤",
-        "business_desc": "登録ユーザー6,500万人超を抱える国内最大のキャッシュレス決済プラットフォーム。PayPay銀行・PayPay証券・PayPayカードとの金融エコシステム統合により黒字化と高収益化を実現。ソフトバンクグループ・LYグループの中核フィンテック資産として国内外の機関投資家から最注目されています。（※静的参考メモ・最新状況は公式リンク参照）",
-        "supply_outlook": "超大型案件のため初値急騰（2倍超）よりも、公開価格近辺での落ち着いた初値形成後に海外パッシブ資金・指数組み入れ需要でじわじわ上昇する『セカンダリー順張り型』の需給構造が想定されます。",
-        "query": '"PayPay" ("上場" OR "IPO" OR "新規上場")'
-    },
-    {
-        "code": "未定",
-        "en_name": "SpaceX",
-        "is_us": True,
-        "stage_label": "🟣 米国メガIPO監視候補（宇宙・衛星通信）",
-        "name": "SpaceX / Starlink（スペースX・スターリンク）",
-        "market": "米国NASDAQ / NYSE（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場実態検証中",
-        "offer_info": "市場データ・SEC登録情報照合中",
-        "bb_info": "SEC EDGAR / 市場取引ステータス照合中",
-        "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス（観測）（※静的参考メモ・最新状況は公式リンク参照）",
-        "absorption_scale": "世界最大級メガIPO（グローバル機関投資家集中）",
-        "theme": "低軌道衛星ブロードバンド網Starlink・再使用型ロケットStarship世界独占",
-        "business_desc": "世界の軌道上打ち上げ重量の8割以上を独占する宇宙輸送インフラ企業であり、衛星通信事業『Starlink』は世界100ヶ国以上で契約数を急拡大中。日本の宇宙関連株（QPS研究所・アストロスケール・ispace）や通信株への連想買いを直接引き起こす最重要グローバルIPO候補です。（※静的参考メモ・最新状況は公式リンク参照）",
-        "supply_outlook": "上場承認報道が出た瞬間から国内の宇宙・衛星関連セクターへ強力なテーマ資金が波及します。本体またはStarlink上場時は米国市場での流動性爆発と初動ボラティリティ拡大に要注目です。",
-        "query": '("SpaceX" OR "Starlink") ("IPO" OR "上場" OR "S-1" OR "NASDAQ" OR "NYSE")'
-    },
-    {
-        "code": "未定",
-        "en_name": "Sakana AI",
-        "is_us": False,
-        "stage_label": "🟠 上場準備・承認監視候補（AI・クラウド）",
-        "name": "Sakana AI（サカナAI）",
-        "market": "東証プライム / グロース（マルチソース上場検証中）",
-        "listing_date_disp": "マルチソース上場実態検証中",
-        "offer_info": "JPX/市場データ照合中",
-        "bb_info": "JPX・Yahoo!ファイナンスIPO照合中",
-        "lead_underwriter": "野村證券 / SMBC日興証券 / モルガン・スタンレー（観測）（※静的参考メモ・最新状況は公式リンク参照）",
-        "absorption_scale": "大型グロース〜プライム（機関・海外勢参入型）",
-        "theme": "進化的モデルマージ技術・日本発の次世代生成AIユニコーン",
-        "business_desc": "元Google Brainのトップ研究者らが東京で創業した日本発のAIユニコーン企業。少量の計算資源で複数のAIモデルを自動融合させる独自技術を持ち、NVIDIAや国内メガバンク・大手通信各社が出資参画。日本の国策AI・ソブリンAI開発の中核を担う存在です。（※静的参考メモ・最新状況は公式リンク参照）",
-        "supply_outlook": "AI・半導体テーマとの親和性が極めて高く、上場承認が発表されれば国内AI関連株（さくらインターネット・PKSHA等）の連れ高トリガーになりやすい注目案件です。",
-        "query": '"Sakana AI" ("上場" OR "IPO" OR "資金調達" OR "新規上場")'
-    },
-    {
-        "code": "未定",
-        "en_name": "JSR",
-        "is_us": False,
-        "stage_label": "🟠 上場準備・承認監視候補（半導体・メモリ）",
-        "name": "JSR（次世代半導体フォトレジスト再上場観測）",
-        "market": "東証プライム（マルチソース再上場検証中）",
-        "listing_date_disp": "マルチソース上場実態検証中",
-        "offer_info": "JPX/市場データ照合中",
-        "bb_info": "JPX・Yahoo!ファイナンスIPO照合中",
-        "lead_underwriter": "野村證券 / 大和証券 / みずほ証券（観測）（※静的参考メモ・最新状況は公式リンク参照）",
-        "absorption_scale": "超大型プライム（半導体セクター中核）",
-        "theme": "EUVフォトレジスト世界首位級・最先端半導体材料インフラ",
-        "business_desc": "最先端半導体製造に不可欠なEUV（極端紫外線）露光用フォトレジストで世界トップシェアを誇る化学材料メーカー。JICによる非公開化を経て業界再編と研究開発投資を加速させており、半導体前工程セクターのバリュエーション基準となる大型再上場候補です。（※静的参考メモ・最新状況は公式リンク参照）",
-        "supply_outlook": "東京エレクトロン・SCREEN・トリケミカル研究所など半導体材料・装置株と強い相関を持ち、再上場観測報道が出るたびに材料セクター全体の再評価買いを誘発します。",
-        "query": '"JSR" ("再上場" OR "IPO" OR "新規上場" OR "半導体")'
-    },
-    {
-        "code": "285A",
-        "en_name": "Kioxia Holdings",
-        "is_us": False,
-        "stage_label": "🟢 既上場大型IPO（マルチソース検証対象）",
-        "name": "キオクシアホールディングス",
-        "market": "東証プライム（2024年12月18日上場）",
-        "listing_date_disp": "2024-12-18 上場済（プライム大型）",
-        "offer_info": "公開価格 1,455円 ／ 初値 1,440円（公募比 -1.0%）",
-        "bb_info": "BB完了・東証プライム売買代金上位常連",
-        "lead_underwriter": "三菱UFJモルガン・スタンレー / 野村 / SMBC日興（※静的参考メモ・最新状況は公式リンク参照）",
-        "absorption_scale": "約1,200億円（超大型プライム・高流動性）",
-        "theme": "AIデータセンター向け大容量エンタープライズSSD・3D NANDフラッシュ世界大手",
-        "business_desc": "旧東芝メモリを源流とする世界屈指のフラッシュメモリ専業メーカー。AIサーバーの学習・推論データ爆発に伴うエンタープライズ向け大容量SSD需要の急拡大を背景に、業績回復と設備投資サイクルの恩恵を直接受ける東証プライムの大型IPO銘柄です。（※静的参考メモ・最新状況は公式リンク参照）",
-        "supply_outlook": "超大型上場のため初値は公募価格近辺で落ち着いたものの、上場後の業績モメンタムとAIメモリ需要を背景に機関投資家の組み入れが進み、セカンダリー相場で強いトレンドを形成しやすい典型例です。",
-        "query": '"キオクシア" 株価'
-    },
-    {
-        "code": "290A",
-        "en_name": "Synspective",
-        "is_us": False,
-        "stage_label": "🟢 既上場グロースIPO（マルチソース検証対象）",
-        "name": "Synspective（シンスペクティブ）",
-        "market": "東証グロース（2024年12月19日上場）",
-        "listing_date_disp": "2024-12-19 上場済（宇宙グロース）",
-        "offer_info": "公開価格 480円 ／ 初値 603円（公募比 +25.6%）",
-        "bb_info": "BB完了・防衛省/官公庁向けSAR衛星案件",
-        "lead_underwriter": "野村證券（※静的参考メモ・最新状況は公式リンク参照）",
-        "absorption_scale": "約138億円（中型グロース・テーマ性特化）",
-        "theme": "小型SAR（合成開口レーダー）衛星コンステレーション開発・安全保障ソリューション",
-        "business_desc": "天候や昼夜を問わず地表を高精細観測できる小型SAR衛星を自社開発・打ち上げ・解析まで一気通貫で提供する宇宙ベンチャー。防衛省や防災インフラ向けの長期契約が拡大しており、QPS研究所と並ぶ日本の宇宙国策グロースの双璧です。（※静的参考メモ・最新状況は公式リンク参照）",
-        "supply_outlook": "公開価格480円から初値603円（+25.6%）と健全な初値形成後、宇宙・防衛予算関連の材料が出るたびに短期資金が集中しやすい高ボラティリティ銘柄です。ロックアップ解除期日とVWAP支持帯を意識した押し目狙いが有効です。",
-        "query": '"Synspective" 株価'
-    }
+    {"code": "未定", "en_name": "Anthropic", "is_us": True, "stage_label": "🟣 米国メガIPO監視候補（生成AI・フロンティアモデル）", "name": "Anthropic（アンソロピック）", "market": "米国NASDAQ / NYSE（マルチソース上場検証中）", "listing_date_disp": "マルチソース上場実態検証中", "offer_info": "市場データ・SEC登録情報照合中", "bb_info": "SEC EDGAR / 市場取引ステータス照合中", "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス / JPモルガン（観測）", "absorption_scale": "超大型メガIPO（グローバルAI機関投資家集中）", "theme": "次世代AIモデル『Claude』・AI安全基盤・Amazon/Google巨額出資パートナー", "business_desc": "フロンティアAI『Claude』シリーズを開発する世界トップクラスのAI安全性・基盤モデル企業。", "supply_outlook": "SEC提出書類や上場取引開始が確認され次第、既上場IPOサバイバルプールへ自動昇格します。", "query": '("Anthropic" OR "アンソロピック") ("IPO" OR "上場" OR "S-1" OR "NASDAQ" OR "NYSE")'},
+    {"code": "未定", "en_name": "OpenAI", "is_us": True, "stage_label": "🟣 米国メガIPO監視候補（生成AI・AGIインフラ）", "name": "OpenAI（オープンAI）", "market": "米国NASDAQ / NYSE（マルチソース上場検証中）", "listing_date_disp": "マルチソース上場実態検証中", "offer_info": "市場データ・SEC登録情報照合中", "bb_info": "SEC EDGAR / 市場取引ステータス照合中", "lead_underwriter": "ゴールドマン・サックス / モルガン・スタンレー（観測）", "absorption_scale": "世界最大級メガIPO（AIインフラ・半導体セクター中核）", "theme": "ChatGPT・推論モデル群・Stargate超巨大AIデータセンター構想", "business_desc": "生成AIブームを牽引する世界最大のAI開発企業。", "supply_outlook": "ソフトバンクGや半導体前工程・検査装置株のボラティリティ拡大カタリストです。", "query": '("OpenAI" OR "オープンAI") ("IPO" OR "上場" OR "S-1" OR "NASDAQ" OR "NYSE")'},
+    {"code": "未定", "en_name": "Databricks", "is_us": True, "stage_label": "🟣 米国大型IPO監視候補（エンタープライズAI・データ基盤）", "name": "Databricks（データブリックス）", "market": "米国NASDAQ（マルチソース上場検証中）", "listing_date_disp": "マルチソース上場実態検証中", "offer_info": "市場データ・SEC登録情報照合中", "bb_info": "SEC EDGAR / 市場取引ステータス照合中", "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス（観測）", "absorption_scale": "超大型テックIPO（クラウド・AIソフトウェア中核）", "theme": "データレイクハウス基盤・企業向け生成AIエージェント統合プラットフォーム", "business_desc": "企業の膨大なデータを統合管理し、独自の生成AIモデル構築・運用を可能にする『データレイクハウス』のパイオニア。", "supply_outlook": "AIソフトウェア・クラウド銘柄のバリュエーション再評価を促す大型IPO候補です。", "query": '("Databricks" OR "データブリックス") ("IPO" OR "上場" OR "S-1" OR "NASDAQ" OR "NYSE")'},
+    {"code": "未定", "en_name": "PayPay", "is_us": False, "stage_label": "🟠 上場準備・承認監視候補（大型フィンテック）", "name": "PayPay（ペイペイ）", "market": "東証プライム / 米国NASDAQ（マルチソース上場検証中）", "listing_date_disp": "マルチソース上場実態検証中", "offer_info": "JPX/SEC/市場データ照合中", "bb_info": "JPX・Yahoo!ファイナンスIPO照合中", "lead_underwriter": "野村證券 / 三菱UFJモルガン・スタンレー / ゴールドマン・サックス（観測）", "absorption_scale": "超大型（1,000億円超・機関投資家主導型）", "theme": "国内QRコード決済シェア圧倒的首位・金融スーパーアプリ基盤", "business_desc": "登録ユーザー6,500万人超を抱える国内最大のキャッシュレス決済プラットフォーム。", "supply_outlook": "公開価格近辺での落ち着いた初値形成後に海外パッシブ資金で上昇しやすい需給構造が想定されます。", "query": '"PayPay" ("上場" OR "IPO" OR "新規上場")'},
+    {"code": "未定", "en_name": "SpaceX", "is_us": True, "stage_label": "🟣 米国メガIPO監視候補（宇宙・衛星通信）", "name": "SpaceX / Starlink（スペースX・スターリンク）", "market": "米国NASDAQ / NYSE（マルチソース上場検証中）", "listing_date_disp": "マルチソース上場実態検証中", "offer_info": "市場データ・SEC登録情報照合中", "bb_info": "SEC EDGAR / 市場取引ステータス照合中", "lead_underwriter": "モルガン・スタンレー / ゴールドマン・サックス（観測）", "absorption_scale": "世界最大級メガIPO（グローバル機関投資家集中）", "theme": "低軌道衛星ブロードバンド網Starlink・再使用型ロケットStarship世界独占", "business_desc": "世界の軌道上打ち上げ重量の8割以上を独占する宇宙輸送インフラ企業。", "supply_outlook": "日本の宇宙関連株や通信株への連想買いを引き起こす最重要グローバルIPO候補です。", "query": '("SpaceX" OR "Starlink") ("IPO" OR "上場" OR "S-1" OR "NASDAQ" OR "NYSE")'},
+    {"code": "未定", "en_name": "Sakana AI", "is_us": False, "stage_label": "🟠 上場準備・承認監視候補（AI・クラウド）", "name": "Sakana AI（サカナAI）", "market": "東証プライム / グロース（マルチソース上場検証中）", "listing_date_disp": "マルチソース上場実態検証中", "offer_info": "JPX/市場データ照合中", "bb_info": "JPX・Yahoo!ファイナンスIPO照合中", "lead_underwriter": "野村證券 / SMBC日興証券 / モルガン・スタンレー（観測）", "absorption_scale": "大型グロース〜プライム（機関・海外勢参入型）", "theme": "進化的モデルマージ技術・日本発の次世代生成AIユニコーン", "business_desc": "元Google Brainのトップ研究者らが東京で創業した日本発のAIユニコーン企業。", "supply_outlook": "国内AI関連株の連れ高トリガーになりやすい注目案件です。", "query": '"Sakana AI" ("上場" OR "IPO" OR "資金調達" OR "新規上場")'},
+    {"code": "未定", "en_name": "JSR", "is_us": False, "stage_label": "🟠 上場準備・承認監視候補（半導体・メモリ）", "name": "JSR（次世代半導体フォトレジスト再上場観測）", "market": "東証プライム（マルチソース再上場検証中）", "listing_date_disp": "マルチソース上場実態検証中", "offer_info": "JPX/市場データ照合中", "bb_info": "JPX・Yahoo!ファイナンスIPO照合中", "lead_underwriter": "野村證券 / 大和証券 / みずほ証券（観測）", "absorption_scale": "超大型プライム（半導体セクター中核）", "theme": "EUVフォトレジスト世界首位級・最先端半導体材料インフラ", "business_desc": "最先端半導体製造に不可欠なEUV露光用フォトレジストで世界トップシェアを誇る化学材料メーカー。", "supply_outlook": "半導体材料・装置株と強い相関を持つ大型再上場候補です。", "query": '"JSR" ("再上場" OR "IPO" OR "新規上場" OR "半導体")'},
+    {"code": "285A", "en_name": "Kioxia Holdings", "is_us": False, "stage_label": "🟢 既上場大型IPO（マルチソース検証対象）", "name": "キオクシアホールディングス", "market": "東証プライム（2024年12月18日上場）", "listing_date_disp": "2024-12-18 上場済（プライム大型）", "offer_info": "公開価格 1,455円 ／ 初値 1,440円（公募比 -1.0%）", "bb_info": "BB完了・東証プライム売買代金上位常連", "lead_underwriter": "三菱UFJモルガン・スタンレー / 野村 / SMBC日興", "absorption_scale": "約1,200億円（超大型プライム・高流動性）", "theme": "AIデータセンター向け大容量エンタープライズSSD・3D NANDフラッシュ世界大手", "business_desc": "旧東芝メモリを源流とする世界屈指のフラッシュメモリ専業メーカー。", "supply_outlook": "業績モメンタムとAIメモリ需要を背景にトレンドを形成しやすい大型IPO銘柄です。", "query": '"キオクシア" 株価'},
+    {"code": "290A", "en_name": "Synspective", "is_us": False, "stage_label": "🟢 既上場グロースIPO（マルチソース検証対象）", "name": "Synspective（シンスペクティブ）", "market": "東証グロース（2024年12月19日上場）", "listing_date_disp": "2024-12-19 上場済（宇宙グロース）", "offer_info": "公開価格 480円 ／ 初値 603円（公募比 +25.6%）", "bb_info": "BB完了・防衛省/官公庁向けSAR衛星案件", "lead_underwriter": "野村證券", "absorption_scale": "約138億円（中型グロース・テーマ性特化）", "theme": "小型SAR衛星コンステレーション開発・安全保障ソリューション", "business_desc": "小型SAR衛星を自社開発・打ち上げ・解析まで一気通貫で提供する宇宙ベンチャー。", "supply_outlook": "宇宙・防衛予算関連の材料が出るたびに短期資金が集中しやすい高ボラティリティ銘柄です。", "query": '"Synspective" 株価'},
 ]
 
 REAL_IPO_GROWTH_UNIVERSE = [
@@ -1845,15 +1725,129 @@ with st.sidebar:
         st.rerun()
 
 def _render_factor_ablation_audit_expander():
+    """【L】管理画面用：ファクター寄与分布・Rank IC・アブレーション＆3本並列検証監査 + QuantG自動重み + ALPHA FORGE TOP5実績"""
     with st.expander("🧪 ファクター寄与・Rank IC・自動重み補正＆TOP5フォワード実績", expanded=False):
+        pool_items = []
+        for k_s, v_s in st.session_state.items():
+            if str(k_s).startswith("pool_v28_full_") and isinstance(v_s, tuple) and len(v_s) == 2 and isinstance(v_s[1], list):
+                pool_items = v_s[1]
+                break
+        if pool_items:
+            f_keys = [
+                "base_tech_score", "daily_trend_score", "long_10y_score",
+                "core_vol_score", "core_inst_score", "core_mom_score",
+                "style_fit_bonus", "vwap_band_adj", "rvol_penalty",
+                "news_catalyst_adj", "ft_bonus", "sector_mom_adj",
+                "pre_bayes_expect", "emp_implied_expect", "bayes_w",
+                "q_fft_diag", "daily_cvar99",
+            ]
+            rows_f = ""
+            for fk in f_keys:
+                vals = []
+                ic_pairs = []
+                for it in pool_items:
+                    fr = it.get("factor_raw")
+                    if isinstance(fr, dict) and fr.get(fk) is not None:
+                        try:
+                            fv = float(fr[fk])
+                            if math.isfinite(fv):
+                                vals.append(fv)
+                                ft_it = it.get("forward_test") or {}
+                                if int(ft_it.get("total_days", 0)) >= 3 and it.get("ev_r") is not None:
+                                    ev_v = float(it["ev_r"])
+                                    if math.isfinite(ev_v):
+                                        ic_pairs.append((fv, ev_v))
+                        except Exception:
+                            pass
+                if vals:
+                    ic_disp = "-"
+                    if len(ic_pairs) >= 8:
+                        try:
+                            s_x = pd.Series([p[0] for p in ic_pairs]).rank()
+                            s_y = pd.Series([p[1] for p in ic_pairs]).rank()
+                            ic_v = float(s_x.corr(s_y))
+                            if math.isfinite(ic_v):
+                                ic_disp = f"{ic_v:+.3f}" + (" (剪定候補)" if abs(ic_v) < 0.05 else "")
+                        except Exception:
+                            ic_disp = "-"
+                    rows_f += (
+                        f"<tr><td><b>{html.escape(fk)}</b></td>"
+                        f"<td style='font-family:monospace;'>{len(vals)}</td>"
+                        f"<td style='font-family:monospace;'>{float(np.mean(vals)):+.2f}</td>"
+                        f"<td style='font-family:monospace;'>{float(np.std(vals)):.2f}</td>"
+                        f"<td style='font-family:monospace;'>{float(np.min(vals)):+.2f} 〜 {float(np.max(vals)):+.2f}</td>"
+                        f"<td style='font-family:monospace;'>{html.escape(ic_disp)}</td></tr>"
+                    )
+            if rows_f:
+                st.markdown(
+                    f'<div class="admin-table-container"><table class="admin-table">'
+                    f'<thead><tr><th>ファクター生値キー</th><th>N</th><th>平均</th><th>標準偏差</th><th>最小〜最大</th><th>IC (N>=8)</th></tr></thead>'
+                    f'<tbody>{rows_f}</tbody></table></div>',
+                    unsafe_allow_html=True,
+                )
+        else:
+            st.caption("ℹ️ メイン画面のプール評価後にファクター寄与分布が表示されます。")
+
         af_w = load_auto_factor_weights()
-        st.markdown(f'<div style="margin-top:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.3);border-radius:7px;padding:7px 10px;font-size:11px;font-family:\'JetBrains Mono\',monospace;">🧬 QuantG 自動ファクター重み (N={af_w.get("sample_n",0)} / 更新:{html.escape(af_w.get("updated_at","-"))}): Vol=<b>{af_w.get("core_vol",1.0):.2f}</b> / Inst=<b>{af_w.get("core_inst",1.0):.2f}</b> / Mom=<b>{af_w.get("core_mom",1.0):.2f}</b> / 1D=<b>{af_w.get("daily_1d",1.0):.2f}</b> / 10Y=<b>{af_w.get("weekly_10y",1.0):.2f}</b></div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div style="margin-top:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.3);border-radius:7px;padding:7px 10px;font-size:11px;font-family:\'JetBrains Mono\',monospace;">'
+            f'🧬 QuantG 自動ファクター重み (N={af_w.get("sample_n",0)} / 更新:{html.escape(af_w.get("updated_at","-"))}): '
+            f'Vol=<b>{af_w.get("core_vol",1.0):.2f}</b> / Inst=<b>{af_w.get("core_inst",1.0):.2f}</b> / Mom=<b>{af_w.get("core_mom",1.0):.2f}</b> / 1D=<b>{af_w.get("daily_1d",1.0):.2f}</b> / 10Y=<b>{af_w.get("weekly_10y",1.0):.2f}</b>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
         af_stats = db_get("daily_top5_verify_stats", {})
         if isinstance(af_stats, dict) and int(af_stats.get("n_days", 0)) > 0:
-            st.markdown(f'<div style="margin-top:6px;background:rgba(15,23,42,0.85);border:1px solid rgba(250,204,21,0.35);border-radius:7px;padding:7px 10px;font-size:11px;font-family:\'JetBrains Mono\',monospace;">📌 ALPHA FORGE 毎朝TOP5答え合わせ (N={int(af_stats.get("n_days",0))}日): 勝率=<b>{float(af_stats.get("win_rate_pct",0.0)):.1f}%</b> / 平均リターン=<b>{float(af_stats.get("avg_ret_pct",0.0)):+.2f}%</b> / 累計=<b>{float(af_stats.get("cum_ret_pct",0.0)):+.2f}%</b></div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div style="margin-top:6px;background:rgba(15,23,42,0.85);border:1px solid rgba(250,204,21,0.35);border-radius:7px;padding:7px 10px;font-size:11px;font-family:\'JetBrains Mono\',monospace;">'
+                f'📌 ALPHA FORGE 毎朝TOP5答え合わせ (N={int(af_stats.get("n_days",0))}日): '
+                f'勝率=<b>{float(af_stats.get("win_rate_pct",0.0)):.1f}%</b> / 平均リターン=<b>{float(af_stats.get("avg_ret_pct",0.0)):+.2f}%</b> / 累計=<b>{float(af_stats.get("cum_ret_pct",0.0)):+.2f}%</b>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+
         pwf = db_get("last_portfolio_wf_stats", {})
         if isinstance(pwf, dict) and int(pwf.get("n_trades", 0)) > 0:
-            st.markdown(f'<div style="margin-top:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(16,185,129,0.35);border-radius:7px;padding:8px 10px;font-size:11.5px;font-family:\'JetBrains Mono\',monospace;">ユニバース全体ポートフォリオ検証 (N={int(pwf.get("n_trades",0))}): 勝率=<b>{float(pwf.get("win_rate_pct",0.0)):.1f}%</b> ｜ 期待R=<b>{float(pwf.get("expectancy_r",0.0)):+.2f}R</b> ｜ PF(R)=<b>{float(pwf.get("pf_r",0.0)):.2f}</b> ｜ 累計=<b>{float(pwf.get("total_r",0.0)):+.2f}R</b> ｜ 最大DD=<b>{float(pwf.get("max_dd_r",0.0)):.2f}R</b></div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div style="margin-top:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(16,185,129,0.35);border-radius:7px;padding:8px 10px;font-size:11.5px;font-family:\'JetBrains Mono\',monospace;">'
+                f'ユニバース全体ポートフォリオ検証 (N={int(pwf.get("n_trades",0))}): '
+                f'勝率=<b>{float(pwf.get("win_rate_pct",0.0)):.1f}%</b> ｜ '
+                f'期待R=<b>{float(pwf.get("expectancy_r",0.0)):+.2f}R</b> ｜ '
+                f'PF(R)=<b>{float(pwf.get("pf_r",0.0)):.2f}</b> ｜ '
+                f'累計=<b>{float(pwf.get("total_r",0.0)):+.2f}R</b> ｜ '
+                f'最大DD=<b>{float(pwf.get("max_dd_r",0.0)):.2f}R</b> ｜ '
+                f'Sharpe=<b>{float(pwf.get("sharpe_r",0.0)):.2f}</b> ｜ '
+                f'Sortino=<b>{float(pwf.get("sortino_r",0.0)):.2f}</b> ｜ '
+                f'Calmar=<b>{float(pwf.get("calmar_r",0.0)):.2f}</b>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+
+        v_idx = db_get("dd_ledger_verify_index", [])
+        if isinstance(v_idx, list) and v_idx:
+            v_3 = [r for r in v_idx if isinstance(r, dict) and r.get("err_lab") is not None and r.get("err_dd") is not None]
+            if v_3:
+                mae_u = float(np.mean([float(r.get("err_unified", r.get("err_pct", 0.0))) for r in v_3]))
+                mae_l = float(np.mean([float(r["err_lab"]) for r in v_3]))
+                mae_d = float(np.mean([float(r["err_dd"]) for r in v_3]))
+                w_u = sum(1 for r in v_3 if r.get("winner") == "UNIFIED")
+                w_l = sum(1 for r in v_3 if r.get("winner") == "LAB")
+                w_d = sum(1 for r in v_3 if r.get("winner") == "DD")
+                st.markdown(
+                    f'<div style="margin-top:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.3);border-radius:7px;padding:8px 10px;font-size:11.5px;font-family:\'JetBrains Mono\',monospace;">'
+                    f'3本並列検証 (N={len(v_3)}): '
+                    f'統合MAE=<b>{mae_u:.2f}%</b> ({w_u}勝) ｜ '
+                    f'LAB単独MAE=<b>{mae_l:.2f}%</b> ({w_l}勝) ｜ '
+                    f'DD単独MAE=<b>{mae_d:.2f}%</b> ({w_d}勝)'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.caption(f"ℹ️ dd_ledger_verify_index は {len(v_idx)} 件ありますが、3本並列検証（LAB単独・DD単独揃い）はまだ蓄積中です。")
+        else:
+            st.caption("ℹ️ 3本並列検証インデックス（dd_ledger_verify_index）はまだ蓄積中です。")
+
 
 def render_admin_control_center():
     adm_c_page = ADMIN_EMAIL.strip().lower()
@@ -1862,57 +1856,259 @@ def render_admin_control_center():
     db_dd_chk = load_mem()
     dd_wait_cnt = sum(1 for u in db_dd_chk.values() if u.get("deep_dive_status") == "pending")
     tab_gemini_sys, tab_users, tab_employment, tab_apply_wait, tab_dd_wait, tab_error_logs = st.tabs([
-        "🔑 Gemini / moomoo API・システム設定", "👥 会員情報管理", "🧠 クオンツエンジン稼働状態＆データ整合性監査",
-        "📩 会員申し込み審査", f"🔥 ディープサーチ申請待ち ({dd_wait_cnt})", "⚠️ システムエラーログ"
+        "🔑 Gemini / moomoo API・システム設定",
+        "👥 会員情報管理",
+        "🧠 クオンツエンジン稼働状態＆データ整合性監査",
+        "📩 会員申し込み審査",
+        f"🔥 ディープサーチ申請待ち ({dd_wait_cnt})",
+        "⚠️ システムエラーログ",
     ])
     with tab_gemini_sys:
+        has_sec_secret = storage_kv.is_secret_key_persistent()
+        has_sb_secret = bool(_get_supabase_config()[0])
+        if not has_sec_secret:
+            st.warning("⚠️ **SECRET_KEY が `st.secrets` / 環境変数に固定されていません。** コンテナ再起動時に暗号化済みAPIキーや会員トークンが復号できなくなる恐れがあります。Streamlit Cloud の Secrets に `SECRET_KEY` を設定することを強く推奨します。")
+        sb_st_adm = storage_kv.get_supabase_status()
+        sb_ok_t = str(sb_st_adm.get("last_ok_at") or "-")
+        sb_err_t = str(sb_st_adm.get("last_err_at") or "-")
+        sb_err_m = str(sb_st_adm.get("last_err") or "")
+        st.caption(f"🛡️ 永続化ステータス: SECRET_KEY={'🟢 st.secrets固定済' if has_sec_secret else '🟡 ローカル自動生成'} ｜ 外部永続DB(Supabase)={'🟢 永続化ON (kv_store同期中)' if has_sb_secret else '🟡 ローカルSQLite一時保存モード'}")
+        if has_sb_secret:
+            sb_detail_col = "#fca5a5" if sb_err_m else "#6ee7b7"
+            sb_err_html = f'<br><span style="color:#fca5a5;">直近エラー ({html.escape(sb_err_t)}): {html.escape(sb_err_m)}</span>' if sb_err_m else ""
+            st.markdown(f'<div style="background:rgba(15,23,42,0.85);border:1px solid {sb_detail_col};border-radius:6px;padding:6px 10px;font-size:11px;margin-bottom:8px;font-family:\'JetBrains Mono\',monospace;">Supabase最終成功: <b style="color:#6ee7b7;">{html.escape(sb_ok_t)}</b>{sb_err_html}</div>', unsafe_allow_html=True)
         st.markdown("#### 🔵 Google Gemini API 暗号化設定")
-        gem_cur = load_gemini_cfg(); cur_m, cur_k = gem_cur.get("model", "gemini-3-flash-preview"), gem_cur.get("api_key", "")
-        in_gem_key = sanitize_api_key(st.text_input("🔑 Google Gemini API Key (AQ.〜 または AIza〜)", value=cur_k, type="password", key="admin_gem_key_input"))
+        gem_cur = load_gemini_cfg()
+        cur_m, cur_k = gem_cur.get("model", "gemini-3-flash-preview"), gem_cur.get("api_key", "")
+        show_plain_key = st.checkbox("👁️ APIキーを平文表示して確認する", value=False, key="chk_show_gem_key")
+        in_gem_key = sanitize_api_key(st.text_input("🔑 Google Gemini API Key (AQ.〜 または AIza〜)", value=cur_k, type="default" if show_plain_key else "password", key="admin_gem_key_input"))
         in_gem_mod = st.selectbox("🧠 デフォルト Gemini モデル選択", GEMINI_MODELS, index=GEMINI_MODELS.index(cur_m) if cur_m in GEMINI_MODELS else 0, format_func=lambda m: GEMINI_MODEL_DISPLAY_NAMES.get(m, m), key="admin_gem_mod_select")
         col_g1, col_g2 = st.columns([1, 1])
-        if col_g1.button("💾 Gemini API設定を暗号化保存", type="primary", use_container_width=True): save_llm_encrypted(in_gem_mod, in_gem_key); st.success("✅ Gemini API設定を暗号化保存しました。")
+        if col_g1.button("💾 Gemini API設定を暗号化保存", type="primary", use_container_width=True):
+            save_llm_encrypted(in_gem_mod, in_gem_key)
+            st.session_state["council_threads"] = {}; st.session_state["council_meta"] = {}; st.session_state["news_ai_deep_cache"] = {}
+            st.success("✅ Gemini API設定を暗号化保存しました。")
         if col_g2.button("⚡ Gemini API 接続テスト実行", use_container_width=True):
-            ok, t_msg = test_single_llm_api(in_gem_mod, in_gem_key)
-            st.success(f"✅ {t_msg}") if ok else st.error(f"❌ 接続テスト失敗:\n{t_msg}")
-        st.markdown("<hr style='margin:14px 0; border-color:rgba(56,189,248,0.25);'><h4>🐂 moomoo証券 API 暗号化設定</h4>", unsafe_allow_html=True)
+            with st.spinner("接続テスト実行中..."):
+                ok, t_msg = test_single_llm_api(in_gem_mod, in_gem_key)
+                if ok:
+                    save_llm_encrypted(in_gem_mod, in_gem_key)
+                    st.session_state["council_threads"] = {}; st.session_state["council_meta"] = {}; st.session_state["news_ai_deep_cache"] = {}
+                    st.success(f"✅ {t_msg}")
+                else:
+                    st.error(f"❌ 接続テスト失敗:\n{t_msg}")
+
+        st.markdown("<hr style='margin:14px 0; border-color:rgba(56,189,248,0.25);'><h4>🐂 moomoo証券 API 暗号化設定（日米リアルタイム優先連携 ／ 自動売買は保留）</h4>", unsafe_allow_html=True)
         mm_cur = load_moomoo_cfg()
-        in_mm_ak = st.text_input("🔑 moomoo AppKey ID", value=mm_cur.get("app_key", ""), type="password", key="admin_mm_ak_input")
-        in_mm_pk = st.text_area("🔐 moomoo Private Key PEM全文", value=mm_cur.get("private_key", ""), height=95, key="admin_mm_pk_input")
+        st.caption("🔒 取引パスコード（暗証番号）は一切登録不要です。日本株・米国株ともに moomoo リアルタイム情報を優先利用し、エラーや権限不足時は yfinance へ自動フォールバックします。")
+        in_mm_ak = st.text_input("🔑 moomoo AppKey ID (MOOMOO_APP_KEY)", value=mm_cur.get("app_key", ""), type="password", key="admin_mm_ak_input")
+        in_mm_pk = st.text_area("🔐 moomoo Private Key PEM全文 (MOOMOO_PRIVATE_KEY)", value=mm_cur.get("private_key", ""), height=95, key="admin_mm_pk_input", placeholder="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----")
         in_mm_url = st.text_input("🌐 REST Base URL", value=mm_cur.get("base_url", "https://webapi.moomoo.com"), key="admin_mm_url_input")
-        if st.button("💾 moomoo API設定を暗号化保存", use_container_width=True): save_moomoo_encrypted(in_mm_ak, in_mm_pk, True, in_mm_url); st.success("✅ 保存しました。")
+        mb1, mb2, mb3 = st.columns([1, 1, 1])
+        if mb1.button("💾 moomoo API設定を暗号化保存", use_container_width=True):
+            ok_sv_m = save_moomoo_encrypted(in_mm_ak, in_mm_pk, True, in_mm_url)
+            if not ok_sv_m:
+                st.warning("⚠️ Supabase同期に失敗した可能性があります（ローカルSQLiteのみ保存済）。")
+            st.success("✅ moomoo AppKey / 秘密鍵を暗号化保存し、moomoo・プール関連キャッシュを即時リセットしました。")
+        if mb2.button("⚡ moomoo API 接続テスト実行", use_container_width=True):
+            with st.spinner("moomoo WebAPI (Ed25519署名) 接続テスト中..."):
+                ok_m, msg_m = test_moomoo_readonly_api(in_mm_ak, in_mm_pk, in_mm_url)
+                if ok_m:
+                    ok_sv_m = save_moomoo_encrypted(in_mm_ak, in_mm_pk, True, in_mm_url)
+                    if not ok_sv_m:
+                        st.warning("⚠️ Supabase同期に失敗した可能性があります（ローカルSQLiteのみ保存済）。")
+                    st.success(f"✅ {msg_m}")
+                else:
+                    st.error(f"❌ 接続テスト失敗: {msg_m}")
+        if mb3.button("🔍 v1利用可能機能を一括プローブ", use_container_width=True):
+            with st.spinner("全9エンドポイントの疎通・権限を一括診断中..."):
+                st.session_state["mm_probe_results"] = probe_moomoo_v1_capabilities(in_mm_ak, in_mm_pk, in_mm_url)
+
+        probe_res = st.session_state.get("mm_probe_results")
+        if isinstance(probe_res, list) and probe_res:
+            p_rows = "".join([
+                f"<tr><td><b>{html.escape(str(pr.get('name','')))}</b></td>"
+                f"<td style='font-family:monospace;font-size:10.5px;'>{html.escape(str(pr.get('endpoint','')))}</td>"
+                f"<td><b>{html.escape(str(pr.get('status','')))}</b></td>"
+                f"<td style='font-size:10.5px;color:#cbd5e1;'>{html.escape(str(pr.get('detail','')))}</td></tr>"
+                for pr in probe_res
+            ])
+            st.markdown(
+                f'<div class="admin-table-container" style="margin-top:8px;margin-bottom:8px;"><table class="admin-table">'
+                f'<thead><tr><th>機能名</th><th>エンドポイント</th><th>疎通結果</th><th>詳細 / 応答構造</th></tr></thead>'
+                f'<tbody>{p_rows}</tbody></table></div>',
+                unsafe_allow_html=True,
+            )
+
+        mm_diag_snap = moomoo_client.get_moomoo_diag_snapshot()
+        mm_cb_snap = moomoo_client.get_moomoo_cb_snapshot()
+        if mm_diag_snap:
+            diag_lines = "".join([
+                f'<div style="font-family:\'JetBrains Mono\',monospace;font-size:11px;padding:3px 0;border-bottom:1px solid rgba(148,163,184,0.12);">'
+                f'{"🟢" if v.get("ok") else "🔴"} <b>{html.escape(k)}</b> <span style="color:#94a3b8;">[{html.escape(v.get("time",""))}]</span>: '
+                f'<span style="color:{"#6ee7b7" if v.get("ok") else "#fca5a5"};">{html.escape(v.get("detail",""))}</span></div>'
+                for k, v in mm_diag_snap.items()
+            ])
+        else:
+            diag_lines = '<div style="font-size:11px;color:#94a3b8;">まだmoomoo APIリクエスト履歴はありません（相場・ニュース取得時に自動記録されます）。</div>'
+        cb_note_html = f'<div style="font-size:10.5px;color:#fde047;margin-top:4px;">⏸️ サーキットブレーカー自動遮断中: {html.escape(", ".join(f"{k}(残{sec}s)" for k, sec in mm_cb_snap.items()))}</div>' if mm_cb_snap else ""
+        st.markdown(
+            f'<div style="background:rgba(15,23,42,0.88);border:1px solid rgba(56,189,248,0.32);border-left:3px solid #38bdf8;border-radius:7px;padding:8px 11px;margin-top:8px;">'
+            f'<div style="font-size:11.5px;font-weight:800;color:#7dd3fc;margin-bottom:4px;">📡 moomoo API リアルタイム稼働診断</div>'
+            f'{diag_lines}{cb_note_html}</div>',
+            unsafe_allow_html=True,
+        )
+
+        st.markdown("<hr style='margin:14px 0; border-color:rgba(56,189,248,0.25);'><h4>📧 SMTPメール通知サーバー設定</h4>", unsafe_allow_html=True)
+        smtp_cur = load_smtp()
+        with st.form("admin_smtp_form"):
+            sc1, sc2 = st.columns(2)
+            s_user, s_pass = sc1.text_input("SMTP ユーザー", value=smtp_cur.get("smtp_user", ADMIN_EMAIL)), sc2.text_input("SMTP パスワード", value=smtp_cur.get("smtp_pass", ""), type="password")
+            sc3, sc4 = st.columns([3, 1])
+            s_srv, s_port = sc3.text_input("SMTP サーバーホスト", value=smtp_cur.get("smtp_server", "smtp.mail.yahoo.co.jp")), sc4.number_input("ポート番号", min_value=1, max_value=65535, value=int(smtp_cur.get("smtp_port", 465)))
+            if st.form_submit_button("💾 SMTPメール設定を保存", use_container_width=True):
+                save_smtp(s_user, s_pass, s_srv, int(s_port))
+                st.success("✅ SMTP設定を保存しました。")
+
+        st.markdown("<hr style='margin:14px 0; border-color:rgba(56,189,248,0.25);'><h4>⚔️ 市場サバイバル入れ替え戦ログ</h4>", unsafe_allow_html=True)
+        disc_aud_adm = db_get("last_discovery_audit", {})
+        if isinstance(disc_aud_adm, dict) and disc_aud_adm:
+            st.caption(f"📡 直近全市場スキャン実測 ({disc_aud_adm.get('time','-')}): moomoo {disc_aud_adm.get('mm_screener_cnt',0)}件 / 東証ランキング {disc_aud_adm.get('jp_rank_cnt',0)}件 / 米国スクリーナー {disc_aud_adm.get('us_screener_cnt',0)}件 / 日米ニュース {disc_aud_adm.get('rss_cnt',0)}件 / シード補完 {disc_aud_adm.get('seed_cnt',0)}件")
+        surv_logs = db_get("market_survival_logs", [])
+        if surv_logs:
+            for sl in surv_logs[:20]:
+                st.markdown(f'<div style="background:rgba(15,23,42,0.85);border-left:3px solid #f59e0b;padding:6px 10px;margin-bottom:6px;border-radius:4px;font-size:11.5px;"><span style="color:#94a3b8;font-size:10px;">{html.escape(sl.get("time",""))}</span><br><span style="color:#f8fafc;">{html.escape(sl.get("msg",""))}</span></div>', unsafe_allow_html=True)
+        else:
+            st.info("現在記録されている入れ替え戦ログはありません。")
+
     with tab_users:
         st.markdown("#### 📋 登録済み会員一覧")
-        db_m = load_mem()
-        rows = "".join([f"<tr><td><b>{html.escape(u.get('name',''))}</b></td><td>{html.escape(em)}</td><td>{html.escape(u.get('status',''))}</td></tr>" for em, u in list(db_m.items())[:200]])
-        st.markdown(f'<div class="admin-table-container"><table class="admin-table"><thead><tr><th>お名前</th><th>メールアドレス</th><th>状態</th></tr></thead><tbody>{rows}</tbody></table></div>', unsafe_allow_html=True)
+        st.caption("🛡️ 端末識別・なりすまし検知の技術仕様:（※HTTPヘッダー環境ハッシュ＆日次HMACトークン照合）によりアクセス整合性を管理しています（ハードウェア生体認証ではありません）。")
+        db_m, sec_m = load_mem(), load_sec()
+        rows = ""
+        for em, u in list(db_m.items())[:200]:
+            dd_ok_u = (adm_c_page and em == adm_c_page) or (u.get("deep_dive_status") == "approved") or bool(u.get("deep_dive_allowed", False))
+            dd_lbl = "<span style='color:#10b981;font-weight:800;'>🔥 許可済</span>" if dd_ok_u else ("<span style='color:#fde047;font-weight:800;'>⏳ 申請中</span>" if u.get("deep_dive_status") == "pending" else "<span style='color:#64748b;'>🔒 未許可</span>")
+            rows += f"<tr><td><b>{html.escape(u.get('name',''))}</b></td><td>{html.escape(em)}</td><td style='color:#38bdf8;font-family:monospace;'>{html.escape(u.get('passcode','-'))}</td><td>{dd_lbl}</td><td style='color:#fde047;font-family:monospace;'>{html.escape(u.get('fp','-'))}</td><td>{html.escape(u.get('applied_at','-'))}</td><td><span style='color:{'#10b981' if u.get('status')=='approved' else ('#ef4444' if u.get('status')=='banned' else '#f59e0b')}'><b>{html.escape(u.get('status',''))}</b></span></td></tr>"
+        st.markdown(f'<div class="admin-table-container"><table class="admin-table"><thead><tr><th>お名前</th><th>メールアドレス</th><th>専用パスコード</th><th>DD権限</th><th>環境ハッシュ(FP)</th><th>登録日</th><th>状態</th></tr></thead><tbody>{rows}</tbody></table></div>', unsafe_allow_html=True)
+        spoof_logs = sec_m.get("spoof_logs", [])
+        if spoof_logs:
+            st.markdown("##### 🚨 なりすまし検知・BAN遮断ログ（※HTTPヘッダー環境ハッシュ＆日次HMACトークン照合）")
+            s_rows = "".join([f"<tr><td>{html.escape(sl.get('time','-'))}</td><td>{html.escape(sl.get('action','-'))}</td><td>{html.escape(sl.get('input_email','-'))}</td><td style='font-family:monospace;color:#fde047;'>{html.escape(sl.get('fp','-'))}</td><td>{html.escape(sl.get('reason','-'))}</td></tr>" for sl in spoof_logs[:30]])
+            st.markdown(f'<div class="admin-table-container"><table class="admin-table"><thead><tr><th>日時</th><th>検知種別（※HTTPヘッダー環境ハッシュ＆日次HMACトークン照合）</th><th>入力メール</th><th>環境ハッシュ(FP)</th><th>詳細理由</th></tr></thead><tbody>{s_rows}</tbody></table></div>', unsafe_allow_html=True)
+        target_em = st.selectbox("操作対象会員を選択", list(db_m.keys()))
+        if target_em and (not adm_c_page or target_em != adm_c_page):
+            u_status = db_m[target_em].get("status", "")
+            b1, b2, b3, b4 = st.columns(4)
+            if u_status == "approved":
+                if b1.button("⏸️ 一時停止", use_container_width=True): db_m[target_em]["status"] = "suspended"; db_set("mem", db_m, sync_supabase=True); st.rerun()
+            elif b1.button("▶️ 利用再開", use_container_width=True): db_m[target_em]["status"] = "approved"; db_set("mem", db_m, sync_supabase=True); st.rerun()
+            if b2.button("🚫 永久BAN", use_container_width=True):
+                db_m[target_em]["status"] = "banned"; now_s = now_jst().strftime("%Y-%m-%d %H:%M:%S")
+                fp_v, rhfp_v = db_m[target_em].get("fp"), db_m[target_em].get("raw_hfp")
+                if fp_v and fp_v != "-" and fp_v != rhfp_v:
+                    sec_m.setdefault("banned_fps", {})[fp_v] = {"email": target_em, "banned_at": now_s, "reason": "管理者強制永久BAN（※HTTPヘッダー環境ハッシュ＆日次HMACトークン照合）"}
+                sec_m.setdefault("banned_emails", {})[target_em] = {"banned_at": now_s, "orig": target_em}
+                db_set("mem", db_m, sync_supabase=True); db_set("sec", sec_m, sync_supabase=True); st.rerun()
+            if b3.button("🗑️ 完全削除", use_container_width=True): del db_m[target_em]; db_set("mem", db_m, sync_supabase=True); st.rerun()
+            dd_is_ok = (db_m[target_em].get("deep_dive_status") == "approved") or bool(db_m[target_em].get("deep_dive_allowed", False))
+            if b4.button("🔥 DD取消" if dd_is_ok else "🔓 DD許可", use_container_width=True):
+                db_m[target_em]["deep_dive_status"] = "none" if dd_is_ok else "approved"
+                db_m[target_em]["deep_dive_allowed"] = not dd_is_ok
+                db_set("mem", db_m, sync_supabase=True); st.rerun()
+
     with tab_employment:
+        st.markdown("#### 🧠 クオンツエンジン稼働状態＆データ整合性監査")
         audit_m = _compute_real_audit_metrics()
-        st.info(f"📊 システム整合性スコア: {audit_m['health_score']}点 ｜ 例外ログ件数: {audit_m['err_cnt']}件")
+        h_col = "#10b981" if audit_m["health_score"] >= 90 else ("#fde047" if audit_m["health_score"] >= 75 else "#ef4444")
+        gem_stat_txt = "🟢 Gemini API 接続済 (AIマルチペルソナ合議稼働中)" if audit_m["gem_ok"] else "🟡 Gemini API 未接続 (統計ルールベース精密推論モード稼働中)"
+        mm_cfg_e = load_moomoo_cfg()
+        mm_stat_txt = "🟢 moomoo WebAPI 接続済 (日米リアルタイム優先)" if (mm_cfg_e.get("app_key") and mm_cfg_e.get("private_key")) else "🟡 moomoo API 未設定 (yfinance＋RSS標準モード)"
+        sb_stat_txt = "🟢 Supabase正常" if audit_m.get("sb_ok") else (f"🔴 Supabase異常 ({audit_m.get('sb_last_err','')})" if audit_m.get("sb_last_err") else "🟡 Supabase未設定(SQLiteのみ)")
+        legacy_note = f" / 旧台帳:{audit_m.get('legacy_ledger_entries',0)}件" if audit_m.get("legacy_ledger_entries", 0) > 0 else ""
+        sb_fwd_s = f"{audit_m.get('sb_ledger_entries', -1)}件" if int(audit_m.get("sb_ledger_entries", -1)) >= 0 else "未取得"
+        sb_dd_s = f"{audit_m.get('sb_dd_ledger_entries', -1)}件" if int(audit_m.get("sb_dd_ledger_entries", -1)) >= 0 else "未取得"
+        bg_err_n = int(audit_m.get("bg_save_err_cnt", 0))
+        bg_err_html = f' ｜ <b style="color:#ef4444;">⚠️ 裏保存エラー: {bg_err_n}件</b>' if bg_err_n > 0 else f' ｜ 裏保存エラー: <b>0件</b>'
+        st.markdown(f'<div style="background:rgba(16,185,129,0.12);border:1px solid #38bdf8;padding:10px 14px;border-radius:8px;font-size:12px;margin-bottom:12px;line-height:1.7;">📊 <b>システム整合性スコア:</b> <b style="color:{h_col};">{audit_m["health_score"]}点</b> ｜ <b>LLM推論状態:</b> {gem_stat_txt}<br>🐂 <b>moomooハイブリッド状態:</b> {mm_stat_txt} ｜ <b>永続DB:</b> {html.escape(sb_stat_txt)}<br>📁 <b>リークフリー検証台帳レコード数:</b> <b>SQLite LAB {audit_m["ledger_entries"]}件 / DD {audit_m.get("dd_ledger_entries",0)}件 ｜ Supabase LAB {sb_fwd_s} / DD {sb_dd_s}{legacy_note}</b> ｜ <b>例外ログ件数:</b> <b>{audit_m["err_cnt"]}件</b>{bg_err_html} ｜ <b>対話品質重複ペナルティ:</b> <b>{audit_m["sim_pen"]}pt</b></div>', unsafe_allow_html=True)
+        d_col1, d_col2 = st.columns([3.0, 1.4])
+        d_col1.warning(f"⚠️ **DELISTED_OR_INVALID_CODES 要手動確認リマインダー**: `{', '.join(sorted(DELISTED_OR_INVALID_CODES))}` の現在の上場・取引ステータスを根拠日付付きで確認し、維持または除外してください。")
+        if d_col2.button("🔍 上場ステータスを今すぐyfinance実測確認", key="btn_check_delisted_live", use_container_width=True):
+            chk_rows = []
+            with st.spinner("yfinance 直近5営業日の実約定データを照会中..."):
+                for dc in sorted(DELISTED_OR_INVALID_CODES):
+                    try:
+                        hdf_d = yf.Ticker(dc).history(period="5d", interval="1d", auto_adjust=True)
+                        if hdf_d is not None and not hdf_d.empty and len(hdf_d.dropna(subset=["Close"])) > 0:
+                            last_r = hdf_d.dropna(subset=["Close"]).iloc[-1]
+                            last_dt = hdf_d.dropna(subset=["Close"]).index[-1].strftime("%Y-%m-%d")
+                            chk_rows.append({"code": dc, "status": "🟢 取引データあり", "date": last_dt, "close": f"{float(last_r['Close']):,.1f}", "vol": f"{int(last_r['Volume']):,}"})
+                        else:
+                            chk_rows.append({"code": dc, "status": "🔴 データなし(廃止/停止候補)", "date": "-", "close": "-", "vol": "0"})
+                    except Exception as e_dc:
+                        chk_rows.append({"code": dc, "status": f"🟡 取得例外: {type(e_dc).__name__}", "date": "-", "close": "-", "vol": "-"})
+            st.session_state["delisted_live_check_res"] = chk_rows
+        chk_res = st.session_state.get("delisted_live_check_res")
+        if isinstance(chk_res, list) and chk_res:
+            cr_html = "".join([f"<tr><td><b>{html.escape(r['code'])}</b></td><td>{html.escape(r['status'])}</td><td style='font-family:monospace;'>{html.escape(r['date'])}</td><td style='font-family:monospace;'>{html.escape(r['close'])}</td><td style='font-family:monospace;'>{html.escape(r['vol'])}</td></tr>" for r in chk_res])
+            st.markdown(f'<div class="admin-table-container" style="margin-top:4px;margin-bottom:10px;"><table class="admin-table"><thead><tr><th>コード</th><th>実測ステータス</th><th>最終取引日</th><th>終値</th><th>出来高</th></tr></thead><tbody>{cr_html}</tbody></table></div>', unsafe_allow_html=True)
         _render_factor_ablation_audit_expander()
+        st.markdown("##### 🏛️ 5名固定プロフェッショナル・クオンツ監査官プロファイル")
+        for ak, av in DEFAULT_AGENTS.items():
+            st.markdown(f'<div style="background:rgba(15,23,42,0.88);border:1px solid rgba(56,189,248,0.3);border-left:4px solid #38bdf8;border-radius:6px;padding:8px 12px;margin-bottom:7px;font-size:12px;"><div style="display:flex;justify-content:space-between;align-items:center;"><span style="font-weight:800;color:#f8fafc;font-size:13px;">{html.escape(av["icon"])} {html.escape(av["name"])} <span style="color:#38bdf8;font-size:11px;">[{html.escape(av["role_title"])}]</span></span><span style="background:rgba(16,185,129,0.2);border:1px solid #10b981;color:#6ee7b7;padding:2px 8px;border-radius:4px;font-size:10.5px;font-weight:800;">🟢 常時稼働中</span></div><div style="color:#cbd5e1;margin-top:4px;font-size:11.5px;"><b>専門監査領域:</b> {html.escape(av["good"])}</div><div style="color:#94a3b8;margin-top:2px;font-size:11px;"><b>監査基準・制約:</b> {html.escape(av["bad"])}</div></div>', unsafe_allow_html=True)
+
     with tab_apply_wait:
-        db_all = load_mem(); pending = {em: u for em, u in db_all.items() if u.get("status") == "pending"}
+        st.markdown("#### 📩 新規会員登録 審査待ちリスト")
+        db_all = load_mem()
+        pending = {em: u for em, u in db_all.items() if u.get("status") == "pending"}
         if pending:
             for pem, pu in list(pending.items()):
-                cb1, cb2 = st.columns(2)
-                if cb1.button(f"✅ 承認 ({pu.get('name','')})", key=f"appr_{pem}", use_container_width=True): db_all[pem]["status"] = "approved"; db_set("mem", db_all, sync_supabase=True); st.rerun()
-                if cb2.button(f"🚫 却下 ({pu.get('name','')})", key=f"rej_{pem}", use_container_width=True): del db_all[pem]; db_set("mem", db_all, sync_supabase=True); st.rerun()
-        else: st.info("承認待ちの新規申請はありません。")
+                st.markdown(f'<div style="background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.3);border-radius:8px;padding:10px 14px;margin-bottom:8px;"><b>{html.escape(pu.get("name","未入力"))}</b> ({html.escape(pem)})</div>', unsafe_allow_html=True)
+                cb1, cb2 = st.columns([1, 1])
+                if cb1.button(f"✅ 承認 ({pu.get('name','')})", key=f"appr_{pem}", use_container_width=True):
+                    db_all[pem]["status"], db_all[pem]["approved_at"] = "approved", now_jst().strftime("%Y-%m-%d %H:%M")
+                    db_set("mem", db_all, sync_supabase=True)
+                    send_mail(pem, "【YAMASHISHI LAB】会員登録承認", f"{pu.get('name','')} 様\n専用アクセスコードは【 {db_all[pem]['passcode']} 】です。")
+                    st.rerun()
+                if cb2.button(f"🚫 却下 ({pu.get('name','')})", key=f"rej_{pem}", use_container_width=True):
+                    del db_all[pem]; db_set("mem", db_all, sync_supabase=True); st.rerun()
+        else:
+            st.info("承認待ちの新規申請はありません。")
+
     with tab_dd_wait:
-        db_all = load_mem(); dd_pending = {em: u for em, u in db_all.items() if u.get("deep_dive_status") == "pending"}
+        st.markdown("#### 🔥 ディープサーチ（DEEP DIVE）利用権限 申請待ちリスト")
+        db_all = load_mem()
+        dd_pending = {em: u for em, u in db_all.items() if u.get("deep_dive_status") == "pending"}
         if dd_pending:
             for pem, pu in list(dd_pending.items()):
-                dc1, dc2 = st.columns(2)
-                if dc1.button(f"✅ 許可 ({pu.get('name','')})", key=f"dd_ok_{pem}", use_container_width=True): db_all[pem]["deep_dive_status"] = "approved"; db_all[pem]["deep_dive_allowed"] = True; db_set("mem", db_all, sync_supabase=True); st.rerun()
-                if dc2.button(f"🚫 却下 ({pu.get('name','')})", key=f"dd_ng_{pem}", use_container_width=True): db_all[pem]["deep_dive_status"] = "none"; db_all[pem]["deep_dive_allowed"] = False; db_set("mem", db_all, sync_supabase=True); st.rerun()
-        else: st.info("現在、ディープサーチ利用権限の申請待ちはありません。")
+                st.markdown(
+                    f'<div style="background:rgba(15,23,42,0.85);border:1px solid rgba(245,158,11,0.4);border-left:4px solid #f59e0b;border-radius:8px;padding:10px 14px;margin-bottom:8px;">'
+                    f'<b>{html.escape(pu.get("name","未入力"))}</b> ({html.escape(pem)}) '
+                    f'<span style="color:#94a3b8;font-size:11px;margin-left:8px;">申請日時: {html.escape(pu.get("deep_dive_applied_at","-"))}</span></div>',
+                    unsafe_allow_html=True,
+                )
+                dc1, dc2 = st.columns([1, 1])
+                if dc1.button(f"✅ 許可する ({pu.get('name','')})", key=f"dd_ok_{pem}", use_container_width=True, type="primary"):
+                    db_all[pem]["deep_dive_status"] = "approved"; db_all[pem]["deep_dive_allowed"] = True
+                    db_set("mem", db_all, sync_supabase=True); st.rerun()
+                if dc2.button(f"🚫 却下する ({pu.get('name','')})", key=f"dd_ng_{pem}", use_container_width=True):
+                    db_all[pem]["deep_dive_status"] = "none"; db_all[pem]["deep_dive_allowed"] = False
+                    db_set("mem", db_all, sync_supabase=True); st.rerun()
+        else:
+            st.info("現在、ディープサーチ利用権限の申請待ちはありません。")
+
     with tab_error_logs:
+        st.markdown("#### ⚠️ システムエラーログ管理")
         err_list = get_system_error_logs()
         if err_list:
-            if st.button("🗑️ 全消去", use_container_width=True): clear_system_error_logs(); st.rerun()
-            rows_err = "".join([f"<tr><td>{html.escape(e.get('time','-'))}</td><td>{html.escape(e.get('module','-'))}</td><td>{html.escape(str(e.get('message','-'))[:60])}</td></tr>" for e in err_list[:20]])
-            st.markdown(f'<div class="admin-table-container"><table class="admin-table"><thead><tr><th>日時</th><th>モジュール</th><th>メッセージ</th></tr></thead><tbody>{rows_err}</tbody></table></div>', unsafe_allow_html=True)
-        else: st.success("🎉 エラーはありません。")
+            col_down, col_clear = st.columns([2, 2])
+            col_down.download_button("📥 JSONエクスポート", data=json.dumps(err_list[:100], ensure_ascii=False), file_name="yamashishi_error_logs.json", mime="application/json", use_container_width=True)
+            if col_clear.button("🗑️ 全消去", use_container_width=True):
+                clear_system_error_logs(); st.rerun()
+            rows_err = "".join([f"<tr><td>{html.escape(e.get('time','-'))}</td><td>{html.escape(e.get('module','-'))}</td><td>{html.escape(e.get('error_type','-'))}</td><td style='font-family:monospace;'>{int(e.get('count',1))}</td><td>{html.escape(str(e.get('message','-'))[:60])}</td></tr>" for e in err_list[:20]])
+            st.markdown(f'<div class="admin-table-container"><table class="admin-table"><thead><tr><th>日時</th><th>モジュール</th><th>例外</th><th>回数</th><th>メッセージ</th></tr></thead><tbody>{rows_err}</tbody></table></div>', unsafe_allow_html=True)
+        else:
+            st.success("🎉 エラーはありません。")
     render_disclaimer_footer()
 # === app.py PART 1/5 END ===
 # === app.py PART 2/5 START ===
@@ -5745,7 +5941,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
         existing_sl = load_single_fwd_ledger(ledger_key)
         stock_ledger = {"signals": dict(existing_sl.get("signals", {})), "verified": dict(existing_sl.get("verified", {})), "algo_ver": existing_sl.get("algo_ver", "")} if isinstance(existing_sl, dict) else {"signals": {}, "verified": {}, "algo_ver": ""}
 
-    ALGO_VERSION_TAG = "QWM37_EXIT_RELAX_V1"
+    ALGO_VERSION_TAG = "QWM38_DUAL_GEAR_V1"
     ledger_mutated = False
     if stock_ledger.get("algo_ver") != ALGO_VERSION_TAG:
         stock_ledger["verified"], stock_ledger["algo_ver"] = {}, ALGO_VERSION_TAG
@@ -6014,6 +6210,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                         entered, avg_entry_px, first_entry_bar, entry_hm_act, exit_hm_act, half_hm_act = False, 0.0, -1, "-", "-", ""
                         skip_reason_override, skip_reason_code, pending_entry_side, pending_exit_reason = "", "", "", ""
                         pending_entry_lows, pending_entry_highs = np.array([]), np.array([])
+                        pending_boost_gear, active_boost_gear = False, False
                         half_tp_done, half_tp_px, half_tp_bar_idx, pending_be_sl = False, 0.0, -1, None
                         highest_high_5m, lowest_low_5m = 0.0, float("inf")
                         eff_tp, eff_sl, tp_delta, sl_delta, pullback_touched = 0.0, 0.0, 0.0, 0.0, False
@@ -6063,6 +6260,7 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                 if not tp_valid_c:
                                     skip_reason_override, skip_reason_code = skip_msg_c, skip_code_c; break
                                 avg_entry_px, entered, first_entry_bar, entry_hm_act = cand_entry_px, True, b_i, str(n_hms[b_i])
+                                active_boost_gear = bool(pending_boost_gear)
                                 highest_high_5m, lowest_low_5m = avg_entry_px, avg_entry_px
                                 eff_tp, eff_sl, tp_delta, sl_delta = eff_tp_c, eff_sl_c, tp_d_c, sl_d_c
 
@@ -6072,19 +6270,20 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                             if entered:
                                 side_tag = "[空売り]" if is_short_sig else "[買い]"
                                 trip_cost_cur = BASE_COST_RATE + (((0.0006 if is_tier3_small else 0.0) + 0.0002) if is_short_sig else 0.0)
+                                gear_half_mult = 1.5 if active_boost_gear else 1.3
                                 if pending_exit_reason and b_i > first_entry_bar:
                                     exec_out_px = apply_unfavorable_tick_slip(bo, full_code, is_long_entry_or_short_exit=is_short_sig)
                                     final_exit_px_raw = round_to_tse_tick(exec_out_px, full_code, "nearest")
                                     realized_ret_rate, exit_px = _finalize_split_exit(exec_out_px); exit_hm_act = str(n_hms[b_i])
-                                    win_lbl_p = "35%利確後EMAトレール利確" if pending_exit_reason == "TRAIL_EMA" else ("失速早期利確撤退" if pending_exit_reason == "STALL" else "時間軸プラス手仕舞い")
+                                    win_lbl_p = "35%利確後トレール利確" if pending_exit_reason == "TRAIL_EMA" else ("失速早期利確撤退" if pending_exit_reason == "STALL" else "時間軸プラス手仕舞い")
                                     outcome, result_category, r_multiple_final = _classify_r_outcome(realized_ret_rate, avg_entry_px, sl_delta, side_tag, win_lbl_p, "モメンタム失速早期撤退" if pending_exit_reason == "STALL" else "時間軸手仕舞い")
                                     break
                                 if half_tp_done and b_i > half_tp_bar_idx:
-                                    trail_buf_5m = max(p_atr * 0.50, avg_entry_px * 0.0065)
+                                    trail_buf_5m = max(p_atr * (0.85 if active_boost_gear else 0.55), avg_entry_px * (0.011 if active_boost_gear else 0.0065))
                                     eff_sl = min(eff_sl, round_to_tse_tick(avg_entry_px * (1.0 - trip_cost_cur - 0.0005), full_code, "floor"), round_to_tse_tick(lowest_low_5m + trail_buf_5m, full_code, "ceil")) if is_short_sig else max(eff_sl, round_to_tse_tick(avg_entry_px * (1.0 + trip_cost_cur + 0.0005), full_code, "ceil"), round_to_tse_tick(highest_high_5m - trail_buf_5m, full_code, "floor"))
                                 bars_held = b_i - first_entry_bar
                                 if is_short_sig:
-                                    raw_half_s = avg_entry_px - sl_delta * 1.3
+                                    raw_half_s = avg_entry_px - sl_delta * gear_half_mult
                                     half_trigger_px = round_to_tse_tick(max(raw_half_s, avg_entry_px - max(avg_entry_px - eff_tp, 0.0) * 0.65) if eff_tp < avg_entry_px else raw_half_s, full_code, "floor")
                                     if (b_i > first_entry_bar and bo >= eff_sl) or bh >= eff_sl:
                                         sl_fill = apply_unfavorable_tick_slip(max(bo, eff_sl) if (b_i > first_entry_bar and bo >= eff_sl) else eff_sl, full_code, True)
@@ -6099,12 +6298,16 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                     if (not half_tp_done) and (bl <= half_trigger_px):
                                         half_tp_done, half_tp_bar_idx, half_hm_act, half_tp_px = True, b_i, str(n_hms[b_i]), (min(bo, half_trigger_px) if (b_i > first_entry_bar and bo <= half_trigger_px) else half_trigger_px)
                                         pending_be_sl = round_to_tse_tick(avg_entry_px * (1.0 - trip_cost_cur - 0.0005), full_code, "floor")
-                                    if half_tp_done and b_i > half_tp_bar_idx and (not pending_exit_reason) and bc > ema5 and bc > avg_entry_px * (1.0 - trip_cost_cur - 0.001): pending_exit_reason = "TRAIL_EMA"
-                                    elif (not half_tp_done) and (bars_held >= 12) and (bc > avg_entry_px * 0.9985) and (bc > curr_vwap * 1.003) and (bc > ema5): pending_exit_reason = "STALL"
+                                    if half_tp_done and b_i > half_tp_bar_idx and (not pending_exit_reason):
+                                        if active_boost_gear:
+                                            if bc > curr_vwap * 1.004 and bc > avg_entry_px * (1.0 - trip_cost_cur - 0.001): pending_exit_reason = "TRAIL_EMA"
+                                        else:
+                                            if bc > ema5 and bc > avg_entry_px * (1.0 - trip_cost_cur - 0.001): pending_exit_reason = "TRAIL_EMA"
+                                    elif (not half_tp_done) and (bars_held >= (18 if active_boost_gear else 12)) and (bc > avg_entry_px * (1.002 if active_boost_gear else 0.9985)) and (bc > curr_vwap * (1.006 if active_boost_gear else 1.003)): pending_exit_reason = "STALL"
                                     elif is_late_session and bc <= avg_entry_px * (1.0 - trip_cost_cur - 0.0020): pending_exit_reason = "TIME"
                                     elif is_afternoon_protect and bc <= avg_entry_px * (1.0 - trip_cost_cur - 0.0015): pending_be_sl = min(pending_be_sl if pending_be_sl is not None else eff_sl, round_to_tse_tick(avg_entry_px * (1.0 - trip_cost_cur - 0.0005), full_code, "floor"))
                                 else:
-                                    raw_half_l = avg_entry_px + sl_delta * 1.3
+                                    raw_half_l = avg_entry_px + sl_delta * gear_half_mult
                                     half_trigger_px = round_to_tse_tick(min(raw_half_l, avg_entry_px + max(eff_tp - avg_entry_px, 0.0) * 0.65) if eff_tp > avg_entry_px else raw_half_l, full_code, "ceil")
                                     lim_dn_chk = max(p_close - get_tse_price_limit(p_close), 1.0) if (is_jp and p_close > 0) else 0.0
                                     is_limit_down_locked = bool(is_jp and lim_dn_chk > 0 and bl <= lim_dn_chk and bc <= lim_dn_chk)
@@ -6125,8 +6328,12 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                     if (not half_tp_done) and (bh >= half_trigger_px):
                                         half_tp_done, half_tp_bar_idx, half_hm_act, half_tp_px = True, b_i, str(n_hms[b_i]), (max(bo, half_trigger_px) if (b_i > first_entry_bar and bo >= half_trigger_px) else half_trigger_px)
                                         pending_be_sl = round_to_tse_tick(avg_entry_px * (1.0 + trip_cost_cur + 0.0005), full_code, "ceil")
-                                    if half_tp_done and b_i > half_tp_bar_idx and (not pending_exit_reason) and bc < ema5 and bc < avg_entry_px * (1.0 + trip_cost_cur + 0.001): pending_exit_reason = "TRAIL_EMA"
-                                    elif (not half_tp_done) and (bars_held >= 12) and (bc < avg_entry_px * 1.0015) and (bc < curr_vwap * 0.997) and (bc < ema5): pending_exit_reason = "STALL"
+                                    if half_tp_done and b_i > half_tp_bar_idx and (not pending_exit_reason):
+                                        if active_boost_gear:
+                                            if bc < curr_vwap * 0.996 and bc < avg_entry_px * (1.0 + trip_cost_cur + 0.001): pending_exit_reason = "TRAIL_EMA"
+                                        else:
+                                            if bc < ema5 and bc < avg_entry_px * (1.0 + trip_cost_cur + 0.001): pending_exit_reason = "TRAIL_EMA"
+                                    elif (not half_tp_done) and (bars_held >= (18 if active_boost_gear else 12)) and (bc < avg_entry_px * (0.998 if active_boost_gear else 1.0015)) and (bc < curr_vwap * (0.994 if active_boost_gear else 0.997)): pending_exit_reason = "STALL"
                                     elif is_late_session and bc >= avg_entry_px * (1.0 + trip_cost_cur + 0.0020): pending_exit_reason = "TIME"
                                     elif is_afternoon_protect and bc >= avg_entry_px * (1.0 + trip_cost_cur + 0.0015): pending_be_sl = max(pending_be_sl if pending_be_sl is not None else eff_sl, round_to_tse_tick(avg_entry_px * (1.0 + trip_cost_cur + 0.0005), full_code, "ceil"))
 
@@ -6137,26 +6344,30 @@ def record_and_verify_daily_Forward_test(df: pd.DataFrame, full_code: str, strat
                                 vwap_slope_val = float(np.polyfit(np.arange(len(vw_win)), vw_win, 1)[0]) if len(vw_win) >= 3 else 0.0
                                 slot_med_v = hist_slot_vol_med.get(str(n_hms[b_i]), 0.0)
                                 break_vol_ok = bool(bv >= slot_med_v * 1.05) if slot_med_v > 0.0 else (True if len(n_bv[max(1, b_i - 5):b_i]) == 0 else bool(bv >= float(np.mean(n_bv[max(1, b_i - 5):b_i])) * 1.05))
+                                strong_rvol_day = bool(slot_med_v > 0.0 and bv >= slot_med_v * 1.5)
                                 if not break_vol_ok: saw_vol_fail = True
                                 if is_short_sig:
                                     if vwap_slope_val > 0.0: saw_slope_fail = True
                                     if (expect_pct_p < 72.0 or is_prev_trend_weak) and (vwap_slope_val <= 0.0) and break_vol_ok and (((bc <= curr_vwap * 1.001 or bc <= ema5) and bc <= bo) or (b_i >= 2 and bl <= or15_low and bc < prev_close_bar)):
-                                        pending_entry_side, pending_entry_lows, pending_entry_highs = "SHORT", rec_lows, rec_highs
+                                        pending_entry_side, pending_entry_lows, pending_entry_highs, pending_boost_gear = "SHORT", rec_lows, rec_highs, strong_rvol_day
                                 elif b_i >= 2 and (expect_pct_p >= 50.0):
-                                    not_overheated_vwap = bool(((bc - curr_vwap) / max(curr_vwap, 1e-4) <= 0.022) and ((bc - curr_vwap) <= 0.65 * p_atr) and (curr_vwap_std <= 0 or bc <= curr_vwap_p2))
-                                    high_gap_ok = True if open_gap_pct <= 1.8 else bool((bl >= float(n_bl[b_i - 1]) * 0.999) and ((bh - bc) <= (bc - bo) * 0.6))
+                                    # 【2レーン執行】高RVOL日(レーンB)はVWAP乖離3.5%・ATR 0.95・GU 2.5%まで緩和
+                                    max_vwap_dev = 0.035 if strong_rvol_day else 0.022
+                                    max_atr_dev = 0.95 if strong_rvol_day else 0.65
+                                    not_overheated_vwap = bool(((bc - curr_vwap) / max(curr_vwap, 1e-4) <= max_vwap_dev) and ((bc - curr_vwap) <= max_atr_dev * p_atr) and (strong_rvol_day or curr_vwap_std <= 0 or bc <= curr_vwap_p2))
+                                    high_gap_ok = True if open_gap_pct <= (2.5 if strong_rvol_day else 1.8) else bool((bl >= float(n_bl[b_i - 1]) * 0.999) and ((bh - bc) <= (bc - bo) * 0.6))
                                     if vwap_slope_val < 0.0: saw_slope_fail = True
                                     if not not_overheated_vwap: saw_overheat_fail = True
                                     if (vwap_slope_val >= 0.0) and break_vol_ok and (bc >= or15_low) and (bc >= curr_vwap * 0.998) and (bc > bo) and (bc > prev_high_bar) and not_overheated_vwap and high_gap_ok:
-                                        near_vwap_or_ema = bool((bl <= curr_vwap * 1.006) or (bl <= ema5 * 1.006) or (bc <= curr_vwap * 1.006) or (bc <= ema5 * 1.006))
+                                        near_vwap_or_ema = bool((bl <= curr_vwap * (1.008 if strong_rvol_day else 1.006)) or (bl <= ema5 * (1.008 if strong_rvol_day else 1.006)) or (bc <= curr_vwap * (1.008 if strong_rvol_day else 1.006)) or (bc <= ema5 * (1.008 if strong_rvol_day else 1.006)))
                                         higher_lows_3 = bool(n_bl[b_i] >= n_bl[b_i - 1] >= n_bl[b_i - 2])
                                         if near_vwap_or_ema or higher_lows_3: pullback_touched = True
                                         if sig_tactic == "Type-D" and (((prev_close_bar >= prev_vwap_for_entry * 0.997) and (bc >= or15_high) and open_gap_pct <= max_gu_limit) or pullback_touched):
-                                            pending_entry_side, pending_entry_lows, pending_entry_highs = "LONG", rec_lows, rec_highs
+                                            pending_entry_side, pending_entry_lows, pending_entry_highs, pending_boost_gear = "LONG", rec_lows, rec_highs, strong_rvol_day
                                         elif sig_tactic == "Type-E" and (higher_lows_3 or pullback_touched):
-                                            pending_entry_side, pending_entry_lows, pending_entry_highs = "LONG", rec_lows, rec_highs
+                                            pending_entry_side, pending_entry_lows, pending_entry_highs, pending_boost_gear = "LONG", rec_lows, rec_highs, strong_rvol_day
                                         elif sig_tactic not in ("Type-D", "Type-E") and (pullback_touched or (bc >= or15_high)):
-                                            pending_entry_side, pending_entry_lows, pending_entry_highs = "LONG", rec_lows, rec_highs
+                                            pending_entry_side, pending_entry_lows, pending_entry_highs, pending_boost_gear = "LONG", rec_lows, rec_highs, strong_rvol_day
 
                         if not entered:
                             if skip_reason_override: no_trade_reason, nt_code = skip_reason_override, (skip_reason_code or "トリガー未達")
@@ -6482,7 +6693,7 @@ def analyze_df(df_raw, code, name, theme, genre, macro, buzz_map, style, core_vo
 # === app.py PART 4/5 END ===
 # === app.py PART 5/5 START ===
 _TICKER_5M_CACHE = {}
-_MAX_5M_CACHE_ITEMS = 100
+_MAX_5M_CACHE_ITEMS = 120
 
 def _download_5m_pool(codes: list) -> dict:
     now_t = time.time()
@@ -6557,8 +6768,8 @@ def _download_5m_pool(codes: list) -> dict:
         _prune_cache_dict(_TICKER_5M_CACHE, _MAX_5M_CACHE_ITEMS)
     return merged_map
 
-def _run_stage1_coarse_funnel(candidates: list, max_select: int = 42) -> list:
-    """【v37 2段階ファンネル Stage 1】全候補(約100〜120銘柄)を日足5d一括取得し、各10セクター上位2銘柄・米国10・日本20を保証して最大42銘柄に圧縮"""
+def _run_stage1_coarse_funnel(candidates: list, max_select: int = 50) -> list:
+    """【v38 2段階ファンネル Stage 1】全候補を日足5d一括取得し、各10セクター上位4銘柄・米国10・日本20を保証して最大50銘柄に圧縮"""
     if not candidates:
         return []
     uniq_cands, seen_c = [], set()
@@ -6601,6 +6812,7 @@ def _run_stage1_coarse_funnel(candidates: list, max_select: int = 42) -> list:
     scored.sort(key=lambda x: x[0], reverse=True)
     selected, sel_codes = [], set()
 
+    # 各10セクター上位4銘柄を最低保証 (10×4=40銘柄)
     for g_name in DYNAMIC_GENRES:
         g_cnt = 0
         for _, tup in scored:
@@ -6608,7 +6820,7 @@ def _run_stage1_coarse_funnel(candidates: list, max_select: int = 42) -> list:
                 selected.append(tup)
                 sel_codes.add(tup[0])
                 g_cnt += 1
-                if g_cnt >= 2 or len(selected) >= max_select:
+                if g_cnt >= 4 or len(selected) >= max_select:
                     break
 
     us_cnt = sum(1 for c, _, _, _ in selected if not c.endswith(".T"))
@@ -7054,12 +7266,13 @@ def _compute_pool_from_bundle(universe_tuple: tuple, bundle: dict, macro: dict, 
     for item in jp_evals[:18]:
         if item["full_code"] not in survivor_codes:
             survivors.append(item); survivor_codes.add(item["full_code"])
+    # 各10セクター上位4銘柄を優先確保（上限50銘柄）
     for g in DYNAMIC_GENRES:
-        for item in [x for x in evaluated_all if x["genre"] == g and float(x.get("expect_pct", 0.0)) >= 55.0][:2]:
-            if len(survivors) >= 36: break
+        for item in [x for x in evaluated_all if x["genre"] == g][:4]:
+            if len(survivors) >= 50: break
             if item["full_code"] not in survivor_codes: survivors.append(item); survivor_codes.add(item["full_code"])
     for item in evaluated_all:
-        if len(survivors) >= 36: break
+        if len(survivors) >= 50: break
         if item["full_code"] not in survivor_codes: survivors.append(item); survivor_codes.add(item["full_code"])
 
     if run_survival_update and len(survivors) >= 15:
@@ -7092,7 +7305,7 @@ def _compute_pool_from_bundle(universe_tuple: tuple, bundle: dict, macro: dict, 
         with _BAR_CACHE_LOCK:
             keep_set = set(new_roster_codes_set)
             for ck_old in list(_TICKER_5M_CACHE.keys()):
-                if ck_old not in keep_set and len(_TICKER_5M_CACHE) > 50:
+                if ck_old not in keep_set and len(_TICKER_5M_CACHE) > 65:
                     _TICKER_5M_CACHE.pop(ck_old, None)
 
     gmap = {g: [] for g in DYNAMIC_GENRES}
@@ -7143,9 +7356,9 @@ def _get_bg_market_refresher():
                 if len(it) >= 4 and it[0] not in seen_rc and it[0] not in DELISTED_OR_INVALID_CODES:
                     seen_rc.add(it[0])
                     raw_candidates.append((it[0], it[1], it[2], it[3]))
-            selected_42 = _run_stage1_coarse_funnel(raw_candidates, max_select=42)
+            selected_50 = _run_stage1_coarse_funnel(raw_candidates, max_select=50)
             combined_universe = []
-            for fc_s, nm_s, g_s, t_s in selected_42:
+            for fc_s, nm_s, g_s, t_s in selected_50:
                 meta = resolve_ticker_metadata(fc_s)
                 combined_universe.append((fc_s, meta["name"] if nm_s.startswith("東証") else nm_s, g_s, t_s))
         else:
@@ -7155,7 +7368,7 @@ def _get_bg_market_refresher():
                     seen_c.add(it[0])
                     meta = resolve_ticker_metadata(it[0])
                     combined_universe.append((it[0], meta["name"] if it[1].startswith("東証") else it[1], it[2], it[3]))
-            combined_universe = combined_universe[:36]
+            combined_universe = combined_universe[:50]
 
         u_tup = tuple(combined_universe)
         target_codes = tuple(c for c, _, _, _ in u_tup)
@@ -7348,7 +7561,7 @@ def _fetch_pool_batch_core(macro_sig: tuple, style: str, core_vol: bool, core_in
                 seen_c.add(it[0])
                 meta = resolve_ticker_metadata(it[0])
                 combined_universe.append((it[0], meta["name"] if it[1].startswith("東証") else it[1], it[2], it[3]))
-        universe_tuple = tuple(combined_universe[:42])
+        universe_tuple = tuple(combined_universe[:50])
 
     bundle = snap if isinstance(snap, dict) else _fetch_raw_market_bundle(universe_tuple)
     if snap is None:
@@ -7775,7 +7988,7 @@ if active_nav_page == "DEEP_DIVE":
             snap_dd = bg_m_dd.get("snapshot")
         if isinstance(snap_dd, dict) and isinstance(snap_dd.get("raw_5m"), (pd.DataFrame, dict)):
             raw_5m_dd = snap_dd["raw_5m"]
-            tot_c_dd = int(snap_dd.get("total_codes") or 42)
+            tot_c_dd = int(snap_dd.get("total_codes") or 50)
             df_yf_pref = _extract_ticker_df(raw_5m_dd, dd_tgt_fc, tot_c_dd)
             mm_ov_pref = (snap_dd.get("mm_5m_overrides") or {}).get(dd_tgt_fc)
             mm_ex_pref = (snap_dd.get("mm_extra_map") or {}).get(dd_tgt_fc) or {}
@@ -8086,7 +8299,7 @@ if focused_item:
         df_yf_f = None
         if isinstance(snap_f.get("raw_5m"), (pd.DataFrame, dict)):
             raw_5m_snap = snap_f["raw_5m"]
-            tot_codes_snap = int(snap_f.get("total_codes") or (len(snap_f.get("universe") or ()) or 42))
+            tot_codes_snap = int(snap_f.get("total_codes") or (len(snap_f.get("universe") or ()) or 50))
             df_yf_f = _extract_ticker_df(raw_5m_snap, foc_fc, tot_codes_snap)
         merged_f = merge_5m_with_moomoo(df_yf_f, mm_ov_f.get(foc_fc), foc_fc, snap_last_price=snap_px_f)
         if merged_f is not None and not merged_f.empty:
