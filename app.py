@@ -1125,6 +1125,161 @@ DEFAULT_AGENTS = {
 
 def load_quant_auditors() -> dict:
     return dict(DEFAULT_AGENTS)
+
+def _cb_reset_to_top():
+    st.session_state["navigation_page"] = "TOP"
+    st.session_state["focused_stock_item"] = None
+    st.session_state["prev_focused_stock_item"] = None
+    st.session_state["custom_search_code"] = ""
+    st.session_state["selected_news_item"] = None
+    st.session_state["active_parent_group"] = "🏆 ランキング"
+    st.session_state["active_category"] = "🏆 総合TOP5"
+    st.session_state["last_cat"] = "🏆 総合TOP5"
+    if "search_code_input" in st.session_state:
+        st.session_state["search_code_input"] = ""
+    try:
+        st.query_params["page"] = "TOP"
+        st.query_params.pop("code", None)
+        st.query_params.pop("style", None)
+    except Exception:
+        pass
+    now_ms = int(time.time() * 1000)
+    st.session_state["scroll_top_trig"] = now_ms
+    st.session_state["force_close_sidebar_trig"] = now_ms
+
+def _cb_open_page(page_name: str):
+    st.session_state["navigation_page"] = page_name
+    if page_name == "TOP":
+        try:
+            st.query_params["page"] = "TOP"
+            st.query_params.pop("code", None)
+            st.query_params.pop("style", None)
+        except Exception:
+            pass
+    now_ms = int(time.time() * 1000)
+    st.session_state["force_close_sidebar_trig"] = now_ms
+    st.session_state["scroll_top_trig"] = now_ms
+
+def render_disclaimer_footer():
+    st.markdown('<div class="disclaimer-banner"><b>⚖️ 重要免責事項・法的表示</b><br>本システム「YAMASHISHI LAB」が提供するすべての指標および売買プランは、過去の四本値・出来高(OHLCV)データと数理アルゴリズムに基づく研究シミュレーション・情報提供を目的としたものであり、特定の有価証券の売買推奨や投資助言を行うものではありません。最終的な投資判断および資金配分は、必ず利用者ご自身の自己責任にて行ってください。</div>', unsafe_allow_html=True)
+
+def render_user_manual_page():
+    st.markdown('<div class="glass-header" style="border-left:4px solid #38bdf8;"><div style="font-size:18px;font-weight:800;color:#f8fafc;">📖 YAMASHISHI LAB 公式説明書・用語＆アルゴリズム辞典</div></div>', unsafe_allow_html=True)
+    st.button("⬅️ メイン画面に戻る", key="manual_back_top", use_container_width=True, type="primary", on_click=_cb_open_page, args=("TOP",))
+    st.info("各銘柄カードの『📂 3階層MTF・東証プロファイル・全クオンツ指標を展開』から詳細指標を確認できます。")
+    render_disclaimer_footer()
+
+def _render_factor_ablation_audit_expander():
+    with st.expander("🧪 ファクター寄与・Rank IC・自動重み補正＆TOP5フォワード実績", expanded=False):
+        af_w = load_auto_factor_weights()
+        st.markdown(
+            f'<div style="margin-top:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.3);border-radius:7px;padding:7px 10px;font-size:11px;font-family:\'JetBrains Mono\',monospace;">'
+            f'🧬 QuantG 自動ファクター重み (N={af_w.get("sample_n",0)} / 更新:{html.escape(af_w.get("updated_at","-"))}): '
+            f'Vol=<b>{af_w.get("core_vol",1.0):.2f}</b> / Inst=<b>{af_w.get("core_inst",1.0):.2f}</b> / Mom=<b>{af_w.get("core_mom",1.0):.2f}</b> / 1D=<b>{af_w.get("daily_1d",1.0):.2f}</b> / 10Y=<b>{af_w.get("weekly_10y",1.0):.2f}</b>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+        af_stats = db_get("daily_top5_verify_stats", {})
+        if isinstance(af_stats, dict) and int(af_stats.get("n_days", 0)) > 0:
+            st.markdown(
+                f'<div style="margin-top:6px;background:rgba(15,23,42,0.85);border:1px solid rgba(250,204,21,0.35);border-radius:7px;padding:7px 10px;font-size:11px;font-family:\'JetBrains Mono\',monospace;">'
+                f'📌 ALPHA FORGE 毎朝TOP5答え合わせ (N={int(af_stats.get("n_days",0))}日): '
+                f'勝率=<b>{float(af_stats.get("win_rate_pct",0.0)):.1f}%</b> / 平均リターン=<b>{float(af_stats.get("avg_ret_pct",0.0)):+.2f}%</b> / 累計=<b>{float(af_stats.get("cum_ret_pct",0.0)):+.2f}%</b>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+
+def render_admin_control_center():
+    st.markdown("### 👑 統合管理コントロールセンター (MASTER TERMINAL)")
+    st.button("⬅️ メイン画面に戻る", use_container_width=True, type="primary", on_click=_cb_open_page, args=("TOP",))
+    _render_factor_ablation_audit_expander()
+    render_disclaimer_footer()
+
+# --- セッション初期化＆サイドバーUI（investment_style / ac_b / total_capital 等を定義） ---
+saved_agents = load_quant_auditors()
+cu_active = st.session_state.get("authenticated_user", "")
+user_saved_prefs, user_saved_watchlist = load_user_prefs(cu_active), load_watchlist(cu_active)
+
+if "user_prefs_loaded" not in st.session_state or st.session_state.get("last_loaded_user") != cu_active:
+    st.session_state["investment_style_choice"] = user_saved_prefs.get("investment_style", "⚡ デイトレード (前場・後場の波及を狙う)")
+    st.session_state["total_capital_input"] = int(user_saved_prefs.get("total_capital", 1000000))
+    st.session_state["risk_tolerance_input"] = float(user_saved_prefs.get("risk_tolerance_pct", 2.0))
+    st.session_state["survival_cut_input"] = int(user_saved_prefs.get("survival_cut_pct", 75))
+    st.session_state["chk_api_saver_mode"] = bool(user_saved_prefs.get("api_saver_mode", True))
+    saved_boosts = set(_normalize_boost_keys(user_saved_prefs.get("active_boosts", ["core_vol", "core_inst", "core_mom"])))
+    for bk in ["core_vol", "core_inst", "core_mom"]:
+        st.session_state[f"chk_{bk}"] = (bk in saved_boosts)
+    st.session_state["watchlist"] = user_saved_watchlist
+    st.session_state["user_prefs_loaded"] = True
+    st.session_state["last_loaded_user"] = cu_active
+    st.session_state["_last_saved_prefs_hash"] = hashlib.md5(json.dumps({"user": cu_active, "prefs": user_saved_prefs}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+defaults = {
+    "active_debates": {}, "council_threads": {}, "council_meta": {}, "debate_round_seed": {},
+    "watchlist": user_saved_watchlist, "navigation_page": "TOP", "selected_news_item": None,
+    "custom_search_code": "", "active_parent_group": "🏆 ランキング", "active_category": "🏆 総合TOP5",
+    "last_cat": "🏆 総合TOP5", "nav_history": [], "scroll_top_trig": 0, "scroll_target_id": "",
+    "focused_stock_item": None, "prev_focused_stock_item": None, "agent_roster": saved_agents,
+    "stock_dialogue_signatures": {}, "news_ai_deep_cache": {}, "last_audit_similarity_penalty": 0,
+    "last_working_gemini_model": "", "last_working_gemini_auth": "", "force_close_sidebar_trig": 0,
+    "last_synced_style": "", "journal_audit_results": {}, "dd_lab_ctx": None,
+    "shared_ticker_intel": db_get("shared_ticker_intel", {})
+}
+for k, v in defaults.items():
+    if k not in st.session_state:
+        st.session_state[k] = v
+if not isinstance(st.session_state.get("shared_ticker_intel"), dict):
+    st.session_state["shared_ticker_intel"] = {}
+st.session_state["agent_roster"] = dict(DEFAULT_AGENTS)
+
+with st.sidebar:
+    cu = st.session_state.get("authenticated_user", "")
+    adm_c_sb = ADMIN_EMAIL.strip().lower()
+    is_admin_user = bool(adm_c_sb and cu == adm_c_sb)
+    if cu:
+        role_badge = "👑 MASTER ADMIN" if is_admin_user else "⚛️ MEMBER SESSION ACTIVE"
+        st.markdown(f'<div class="sidebar-section-card"><div class="sidebar-header-badge">{role_badge}</div><div style="color:#f8fafc;font-size:12px;font-weight:700;">会員: {html.escape(cu)}</div></div>', unsafe_allow_html=True)
+    st.button("📖 説明書・用語＆アルゴリズム辞典を開く", key="sidebar_open_manual_btn", use_container_width=True, type="primary", on_click=_cb_open_page, args=("MANUAL",))
+    if is_admin_user:
+        st.button("🖥️ 統合管理コントロールセンター起動", use_container_width=True, on_click=_cb_open_page, args=("ADMIN",))
+
+    with st.expander("🎯 投資スタイル ＆ 3大コア・エンジン選択", expanded=True):
+        style_list = ["⚡ デイトレード (前場・後場の波及を狙う)", "🚀 スキャルピング (秒〜分単位のモメンタム)", "📈 スイングトレード (数日〜数週間のトレンド)", "💎 バイ＆ホールド (中長期・IPO分散投資)"]
+        cur_style_saved = st.session_state.get("investment_style_choice", style_list[0])
+        if "_prev_style_for_council" not in st.session_state:
+            st.session_state["_prev_style_for_council"] = cur_style_saved
+        idx = style_list.index(cur_style_saved) if cur_style_saved in style_list else 0
+        investment_style = st.selectbox("トレードスタイル", style_list, index=idx, key="investment_style_choice")
+        if investment_style != st.session_state.get("_prev_style_for_council"):
+            st.session_state["council_threads"] = {}
+            st.session_state["council_meta"] = {}
+            st.session_state["_prev_style_for_council"] = investment_style
+        st.caption(f"選択中: **{investment_style.split(' ')[1]}**")
+        st.markdown("<hr style='margin:8px 0; border-color:rgba(56,189,248,0.2);'><b>3大コア・エンジン（週足10Y×日足2Y×5分足60D連動）</b>", unsafe_allow_html=True)
+        BOOST_MAP = {"⚛️ 量子ボラティリティ＆BBスクイーズ突破 (WKB・位相・Exp-Ratio)": "core_vol", "🏛️ 機関ミクロ需給＆ステルス吸収 (Kyle-λ・Hurst・BVC-VPIN・CLV)": "core_inst", "🔥 初動モメンタム＆ヒゲ拒絶スパイク (時間帯RVOL・Vol-Spike・WRV・報道熱量)": "core_mom"}
+        ac_b = {k for l, k in BOOST_MAP.items() if st.checkbox(l, value=st.session_state.get(f"chk_{k}", True), key=f"chk_{k}")}
+        if not ac_b:
+            ac_b = {"core_vol", "core_inst", "core_mom"}
+        st.markdown("<hr style='margin:8px 0; border-color:rgba(56,189,248,0.2);'><b>🔋 無料API枠保護設定</b>", unsafe_allow_html=True)
+        api_saver_mode = st.checkbox("節約モード：AI合議はボタン押下時のみ生成する", value=bool(st.session_state.get("chk_api_saver_mode", True)), key="chk_api_saver_mode")
+
+    with st.expander("💰 資金管理＆選抜フィルタ", expanded=False):
+        if "total_capital_input" not in st.session_state:
+            st.session_state["total_capital_input"] = int(user_saved_prefs.get("total_capital", 1000000))
+        if "risk_tolerance_input" not in st.session_state:
+            st.session_state["risk_tolerance_input"] = float(user_saved_prefs.get("risk_tolerance_pct", 2.0))
+        if "survival_cut_input" not in st.session_state:
+            st.session_state["survival_cut_input"] = int(user_saved_prefs.get("survival_cut_pct", 75))
+        total_capital = st.number_input("総投資資金 (円)", min_value=10000, max_value=1000000000, step=50000, key="total_capital_input")
+        risk_tolerance_pct = st.slider("1トレード許容リスク (%)", 0.5, 5.0, step=0.5, key="risk_tolerance_input")
+        survival_cut_pct = st.slider("選抜合格率 (%)", 40, 100, step=5, key="survival_cut_input")
+
+    if cu:
+        prefs_payload = {"investment_style": investment_style, "active_boosts": sorted(list(ac_b)), "total_capital": int(total_capital), "risk_tolerance_pct": float(risk_tolerance_pct), "survival_cut_pct": int(survival_cut_pct), "api_saver_mode": bool(api_saver_mode)}
+        prefs_hash = hashlib.md5(json.dumps({"user": cu, "prefs": prefs_payload}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        if st.session_state.get("_last_saved_prefs_hash") != prefs_hash:
+            save_user_prefs(cu, prefs_payload)
+            st.session_state["_last_saved_prefs_hash"] = prefs_hash
 # === app.py PART 1/5 END ===
 # === app.py PART 2/5 START ===
 def _parse_news_age_hours(pub_str: str, default_tz=None) -> float:
