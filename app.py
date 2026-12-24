@@ -1126,76 +1126,548 @@ DEFAULT_AGENTS = {
 def load_quant_auditors() -> dict:
     return dict(DEFAULT_AGENTS)
 
-def _cb_reset_to_top():
-    st.session_state["navigation_page"] = "TOP"
-    st.session_state["focused_stock_item"] = None
-    st.session_state["prev_focused_stock_item"] = None
-    st.session_state["custom_search_code"] = ""
-    st.session_state["selected_news_item"] = None
-    st.session_state["active_parent_group"] = "🏆 ランキング"
-    st.session_state["active_category"] = "🏆 総合TOP5"
-    st.session_state["last_cat"] = "🏆 総合TOP5"
-    if "search_code_input" in st.session_state:
-        st.session_state["search_code_input"] = ""
-    try:
-        st.query_params["page"] = "TOP"
-        st.query_params.pop("code", None)
-        st.query_params.pop("style", None)
-    except Exception:
-        pass
-    now_ms = int(time.time() * 1000)
-    st.session_state["scroll_top_trig"] = now_ms
-    st.session_state["force_close_sidebar_trig"] = now_ms
+def check_and_log_ban_spoof(em: str, nm: str, cfp: str, rhfp: str, p_h: str = "", act: str = "アクセス") -> tuple:
+    em_c = em.strip().lower()
+    if ADMIN_EMAIL and em_c == ADMIN_EMAIL.strip().lower(): return False, ""
+    sec, db = load_sec(deepcopy_result=False), load_mem(deepcopy_result=False)
+    bf, be, urec = sec.get("banned_fps", {}), sec.get("banned_emails", {}), db.get(em_c, {})
+    has_client_entropy = bool(st.session_state.get("client_dfp") or st.query_params.get("dfp") or st.query_params.get("dtok") or st.session_state.get("client_dtok"))
+    rs, tgt = [], ""
+    if urec.get("status") == "banned" or em_c in be: rs.append("永久BAN対象メールアドレス一致"); tgt = em_c
+    if has_client_entropy and cfp and cfp != "-" and cfp != rhfp and cfp in bf: rs.append(f"永久BAN環境ハッシュ(FP:{cfp})一致"); tgt = tgt or bf[cfp].get("email", "不明")
+    if rhfp and rhfp != "-" and rhfp in bf and not rs:
+        sec_w = load_sec(deepcopy_result=True)
+        now = now_jst().strftime("%Y-%m-%d %H:%M:%S")
+        logs = sec_w.get("spoof_logs", [])
+        log = {"time": now, "action": f"ℹ️ 同一HTTPヘッダー参考記録({act})", "input_email": em_c or "未入力", "input_name": nm.strip() or urec.get("name", "不明"), "orig_banned_email": bf[rhfp].get("email", "不明"), "fp": cfp, "raw_hfp": rhfp, "reason": f"同一UA・言語ヘッダー(HFP:{rhfp})一致（ハードブロックなし）"}
+        if not logs or logs[0].get("input_email") != log["input_email"] or logs[0].get("action") != log["action"] or (logs[0].get("time", "")[:16] != now[:16]):
+            logs.insert(0, log); sec_w["spoof_logs"] = logs[:150]; db_set("sec", sec_w)
+    if rs:
+        sec_w = load_sec(deepcopy_result=True)
+        now, r_str, is_sp = now_jst().strftime("%Y-%m-%d %H:%M:%S"), " / ".join(rs), bool(tgt and em_c and em_c != tgt)
+        log = {"time": now, "action": f"🚨 なりすまし{act}検知（※HTTPヘッダー環境ハッシュ＆日次HMACトークン照合）" if is_sp else f"🚫 永久BAN遮断({act})", "input_email": em_c or "未入力", "input_name": nm.strip() or urec.get("name", "不明"), "orig_banned_email": tgt or em_c, "fp": cfp, "raw_hfp": rhfp, "reason": r_str}
+        logs = sec_w.get("spoof_logs", [])
+        if not logs or logs[0].get("input_email") != log["input_email"] or logs[0].get("action") != log["action"] or (logs[0].get("time", "")[:16] != now[:16]):
+            logs.insert(0, log); sec_w["spoof_logs"] = logs[:150]
+        if has_client_entropy and cfp and cfp != "-" and cfp != rhfp:
+            sec_w.setdefault("banned_fps", {})[cfp] = {"email": tgt or em_c, "name": log["input_name"], "banned_at": now, "reason": r_str}
+        if em_c: sec_w.setdefault("banned_emails", {})[em_c] = {"name": log["input_name"], "banned_at": now, "orig": tgt or em_c}
+        db_set("sec", sec_w, sync_supabase=True)
+        return True, r_str
+    return False, ""
 
-def _cb_open_page(page_name: str):
-    st.session_state["navigation_page"] = page_name
-    if page_name == "TOP":
+def send_mail(to_em: str, subj: str, body: str, cat: str = "自動通知") -> bool:
+    to_c, now, route, c = to_em.strip().lower(), now_jst().strftime("%Y-%m-%d %H:%M:%S"), "アプリ内暗号化メールBOX", load_smtp()
+    u, p, srv, port = c.get("smtp_user", "").strip(), c.get("smtp_pass", "").strip(), c.get("smtp_server", "").strip(), int(c.get("smtp_port", 465))
+    if u and p:
         try:
-            st.query_params["page"] = "TOP"
-            st.query_params.pop("code", None)
-            st.query_params.pop("style", None)
-        except Exception:
-            pass
-    now_ms = int(time.time() * 1000)
-    st.session_state["force_close_sidebar_trig"] = now_ms
-    st.session_state["scroll_top_trig"] = now_ms
+            m = MIMEText(body, "plain", "utf-8"); m["Subject"], m["From"], m["To"] = subj, u, to_c; ctx = ssl.create_default_context()
+            with (smtplib.SMTP_SSL(srv, port, context=ctx, timeout=2.5) if port == 465 else smtplib.SMTP(srv, port, timeout=2.5)) as s:
+                if port != 465: s.starttls(context=ctx)
+                s.login(u, p); s.send_message(m)
+            route = "SMTP直送信＋暗号化BOX"
+        except Exception as e: record_system_error("send_mail:smtp", e, f"To: {to_c}")
+    mdb = load_mail_db()
+    mdb.setdefault("logs", []).insert(0, {"id": hashlib.md5(f"{to_c}_{now}".encode()).hexdigest()[:8], "time": now, "to": to_c, "from": ADMIN_EMAIL, "subject": subj, "body": body, "category": cat, "route": route})
+    mdb["logs"] = mdb["logs"][:120]; db_set("mail", mdb)
+    return True
 
-def render_disclaimer_footer():
-    st.markdown('<div class="disclaimer-banner"><b>⚖️ 重要免責事項・法的表示</b><br>本システム「YAMASHISHI LAB」が提供するすべての指標および売買プランは、過去の四本値・出来高(OHLCV)データと数理アルゴリズムに基づく研究シミュレーション・情報提供を目的としたものであり、特定の有価証券の売買推奨や投資助言を行うものではありません。最終的な投資判断および資金配分は、必ず利用者ご自身の自己責任にて行ってください。</div>', unsafe_allow_html=True)
+def build_gemini_url(model: str, key: str = "") -> str:
+    clean_m = str(model or "").strip()
+    if clean_m.startswith("models/"): clean_m = clean_m[7:]
+    clean_m = re.sub(r"[^A-Za-z0-9_\-\.]", "", clean_m) or "gemini-3-flash-preview"
+    return f"https://generativelanguage.googleapis.com/v1beta/models/{clean_m}:generateContent"
 
-def render_user_manual_page():
-    st.markdown('<div class="glass-header" style="border-left:4px solid #38bdf8;"><div style="font-size:18px;font-weight:800;color:#f8fafc;">📖 YAMASHISHI LAB 公式説明書・用語＆アルゴリズム辞典</div></div>', unsafe_allow_html=True)
-    st.button("⬅️ メイン画面に戻る", key="manual_back_top", use_container_width=True, type="primary", on_click=_cb_open_page, args=("TOP",))
-    st.info("各銘柄カードの『📂 3階層MTF・東証プロファイル・全クオンツ指標を展開』から詳細指標を確認できます。")
-    render_disclaimer_footer()
+def _gemini_safety_settings() -> list: return [{"category": c, "threshold": "BLOCK_NONE"} for c in ["HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"]]
 
-def _render_factor_ablation_audit_expander():
-    with st.expander("🧪 ファクター寄与・Rank IC・自動重み補正＆TOP5フォワード実績", expanded=False):
-        af_w = load_auto_factor_weights()
-        st.markdown(
-            f'<div style="margin-top:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.3);border-radius:7px;padding:7px 10px;font-size:11px;font-family:\'JetBrains Mono\',monospace;">'
-            f'🧬 QuantG 自動ファクター重み (N={af_w.get("sample_n",0)} / 更新:{html.escape(af_w.get("updated_at","-"))}): '
-            f'Vol=<b>{af_w.get("core_vol",1.0):.2f}</b> / Inst=<b>{af_w.get("core_inst",1.0):.2f}</b> / Mom=<b>{af_w.get("core_mom",1.0):.2f}</b> / 1D=<b>{af_w.get("daily_1d",1.0):.2f}</b> / 10Y=<b>{af_w.get("weekly_10y",1.0):.2f}</b>'
-            f'</div>',
-            unsafe_allow_html=True,
-        )
-        af_stats = db_get("daily_top5_verify_stats", {})
-        if isinstance(af_stats, dict) and int(af_stats.get("n_days", 0)) > 0:
-            st.markdown(
-                f'<div style="margin-top:6px;background:rgba(15,23,42,0.85);border:1px solid rgba(250,204,21,0.35);border-radius:7px;padding:7px 10px;font-size:11px;font-family:\'JetBrains Mono\',monospace;">'
-                f'📌 ALPHA FORGE 毎朝TOP5答え合わせ (N={int(af_stats.get("n_days",0))}日): '
-                f'勝率=<b>{float(af_stats.get("win_rate_pct",0.0)):.1f}%</b> / 平均リターン=<b>{float(af_stats.get("avg_ret_pct",0.0)):+.2f}%</b> / 累計=<b>{float(af_stats.get("cum_ret_pct",0.0)):+.2f}%</b>'
-                f'</div>',
-                unsafe_allow_html=True,
-            )
+def _gemini_headers(api_key: str = "", use_bearer: bool = False) -> dict:
+    h, clean_k_val = {"Content-Type": "application/json", "User-Agent": "YamashishiLab/3.0"}, sanitize_api_key(api_key)
+    if clean_k_val:
+        if use_bearer: h["Authorization"] = f"Bearer {clean_k_val}"
+        else: h["x-goog-api-key"] = clean_k_val
+    return h
 
-def render_admin_control_center():
-    st.markdown("### 👑 統合管理コントロールセンター (MASTER TERMINAL)")
-    st.button("⬅️ メイン画面に戻る", use_container_width=True, type="primary", on_click=_cb_open_page, args=("TOP",))
-    _render_factor_ablation_audit_expander()
-    render_disclaimer_footer()
+@st.cache_data(ttl=3600)
+def fetch_available_gemini_models(api_key: str) -> list:
+    clean_k_val = sanitize_api_key(api_key)
+    if not clean_k_val: return []
+    url = "https://generativelanguage.googleapis.com/v1beta/models"
+    for use_bearer in ([False, True] if clean_k_val.startswith("AQ.") else [False]):
+        try:
+            raw_b = http_get_bytes(url, headers=_gemini_headers(clean_k_val, use_bearer=use_bearer), timeout=8.0)
+            data = json.loads(raw_b.decode("utf-8"))
+            avail = [m.get("name", "").replace("models/", "") for m in data.get("models", []) if "generateContent" in m.get("supportedGenerationMethods", []) and not any(old in m.get("name", "") for old in ["gemini-1.", "gemini-2.0"]) and any(k in m.get("name", "") for k in ["flash", "pro"]) and not any(x in m.get("name", "") for x in ["image", "tts", "audio", "embedding", "vision", "deep-research"])]
+            if avail:
+                avail.sort(key=lambda n: (0 if ("gemini-3" in n and "flash" in n and "lite" not in n) else (1 if ("gemini-3" in n and "pro" in n) else (2 if "gemini-3" in n else (3 if n == "gemini-2.5-flash" else (4 if n == "gemini-2.5-pro" else 5)))), n))
+                return avail
+        except Exception: continue
+    return []
 
-# --- セッション初期化＆サイドバーUI（investment_style / ac_b / total_capital 等を定義） ---
+def _build_fallback_chain(primary_model: str, api_key: str = "") -> list:
+    chain = []
+    last_m = ""
+    try: last_m = str(st.session_state.get("last_working_gemini_model", "") or "").strip()
+    except Exception: last_m = ""
+    for cand in [last_m, str(primary_model or "").strip()] + GEMINI_MODELS:
+        if cand and cand not in chain: chain.append(cand)
+    return chain[:4]
+
+def _get_ordered_auth_attempts(api_key: str) -> list:
+    all_auths = [("x-goog-api-key", False, False), ("Authorization: Bearer", True, False), ("URL ?key=", False, True)] if api_key.startswith("AQ.") else [("x-goog-api-key", False, False), ("URL ?key=", False, True)]
+    cached_auth = ""
+    try: cached_auth = str(st.session_state.get("last_working_gemini_auth", "") or "").strip()
+    except Exception: cached_auth = ""
+    if cached_auth:
+        hit = [a for a in all_auths if a[0] == cached_auth]
+        if hit:
+            return hit
+    return all_auths
+
+def _extract_gemini_response_text(resp_data: dict) -> str:
+    cands = resp_data.get("candidates", [])
+    if not cands or "content" not in cands[0]: return ""
+    parts = cands[0]["content"].get("parts", [])
+    non_thought = [p.get("text", "") for p in parts if "text" in p and not p.get("thought")]
+    return "".join(non_thought) if non_thought else "".join([p.get("text", "") for p in parts if "text" in p])
+
+def test_single_llm_api(mod: str, key: str) -> tuple:
+    clean_api_k = sanitize_api_key(key)
+    if not clean_api_k: return False, "Gemini APIキーが空です。キーを入力してからEnterを押してください。"
+    if not _is_valid_gemini_key(clean_api_k): return False, f"APIキーの形式が正しくありません（入力値: {clean_api_k[:4]}...({len(clean_api_k)}文字)）。Google AI Studioのキー（AQ.〜 または AIza〜）を入力してください。"
+    st.session_state["last_working_gemini_model"] = ""
+    st.session_state["last_working_gemini_auth"] = ""
+    avail_list = fetch_available_gemini_models(clean_api_k)
+    candidates = []
+    for c_m in ([str(mod or "").strip()] + avail_list + GEMINI_MODELS):
+        if c_m and c_m not in candidates: candidates.append(c_m)
+    candidates = candidates[:5]
+    model_errors = []
+    key_preview = f"{clean_api_k[:6]}...{clean_api_k[-4:]} ({len(clean_api_k)}文字)"
+    auth_attempts = [("x-goog-api-key", False, False), ("Authorization: Bearer", True, False), ("URL ?key=", False, True)] if clean_api_k.startswith("AQ.") else [("x-goog-api-key", False, False), ("URL ?key=", False, True)]
+    for idx, m_test in enumerate(candidates):
+        base_url = build_gemini_url(m_test, clean_api_k)
+        payload = {"contents": [{"role": "user", "parts": [{"text": "Respond with OK"}]}], "generationConfig": {"maxOutputTokens": 64}, "safetySettings": _gemini_safety_settings()}
+        for auth_label, use_bearer, use_query_key in auth_attempts:
+            try:
+                target_u = f"{base_url}?key={urllib.parse.quote(clean_api_k)}" if use_query_key else base_url
+                hdrs = _gemini_headers("") if use_query_key else _gemini_headers(clean_api_k, use_bearer=use_bearer)
+                _, resp_b = http_post_json(target_u, payload, headers=hdrs, timeout=12.0)
+                txt = _extract_gemini_response_text(json.loads(resp_b.decode("utf-8")))
+                st.session_state["last_working_gemini_model"] = m_test
+                st.session_state["last_working_gemini_auth"] = auth_label
+                return True, f"接続成功 [認識キー: {key_preview}] (稼働モデル: {m_test}{' (※' + mod + 'から自動フォールバック)' if m_test != mod else ''}{' / 認証方式: ' + auth_label if (use_bearer or use_query_key) else ''})\n応答: {txt.strip()[:40]}"
+            except HttpResponseError as he:
+                clean_body = re.sub(r"\s+", " ", he.body)[:120] or he.reason
+                model_errors.append(f"・{m_test} [{auth_label}]: HTTP {he.code} ({clean_body})")
+                if he.code == 404: break
+                if he.code in (400, 401, 403): time.sleep(0.05); continue
+                break
+            except Exception as e:
+                model_errors.append(f"・{m_test} [{auth_label}]: 通信例外 ({str(e)})")
+                if not use_query_key: time.sleep(0.05); continue
+                break
+        if idx < len(candidates) - 1: time.sleep(0.05)
+    return False, f"全候補モデルの接続テストに失敗しました [送信キー: {key_preview}]:\n" + ("\n".join(model_errors) if model_errors else "詳細エラー情報なし")
+
+def call_real_llm_api(sys_p: str, user_p: str, expect_json: bool = False, max_tokens: int = 2048, timeout: float = 25.0) -> tuple:
+    cfg = load_gemini_cfg(); api_key, sel_mod = sanitize_api_key(cfg.get("api_key", "")), cfg.get("model", "gemini-3-flash-preview")
+    if not api_key: return None, ""
+    candidates = _build_fallback_chain(sel_mod, api_key)
+    auth_attempts = _get_ordered_auth_attempts(api_key)
+
+    def _build_payload_for_model(cand_m: str, allow_thinking: bool = True) -> dict:
+        gen_cfg = {"temperature": 0.85, "maxOutputTokens": int(max_tokens)}
+        if expect_json:
+            gen_cfg["responseMimeType"] = "application/json"
+        if allow_thinking and ("2.5" in str(cand_m)):
+            t_budget = 1024 if int(max_tokens) >= 2560 else 512
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": t_budget}
+            gen_cfg["maxOutputTokens"] = max(int(max_tokens), t_budget + (1536 if expect_json else 1024))
+        return {
+            "systemInstruction": {"parts": [{"text": sys_p}]},
+            "contents": [{"role": "user", "parts": [{"text": user_p}]}],
+            "generationConfig": gen_cfg,
+            "safetySettings": _gemini_safety_settings(),
+        }
+
+    def _try_single_model(cand_m: str):
+        base_url = build_gemini_url(cand_m, api_key)
+        for auth_label, use_bearer, use_query_key in auth_attempts:
+            target_u = f"{base_url}?key={urllib.parse.quote(api_key)}" if use_query_key else base_url
+            hdrs = _gemini_headers("") if use_query_key else _gemini_headers(api_key, use_bearer=use_bearer)
+            for allow_thk in ([True, False] if ("2.5" in str(cand_m)) else [False]):
+                payload = _build_payload_for_model(cand_m, allow_thinking=allow_thk)
+                try:
+                    _, resp_b = http_post_json(target_u, payload, headers=hdrs, timeout=float(timeout))
+                    resp_obj = json.loads(resp_b.decode("utf-8"))
+                    out_txt = _extract_gemini_response_text(resp_obj)
+                    if out_txt:
+                        cands = resp_obj.get("candidates") or []
+                        fin_reason = str(cands[0].get("finishReason", "")) if (cands and isinstance(cands[0], dict)) else ""
+                        if fin_reason == "MAX_TOKENS" and (not expect_json):
+                            out_txt = out_txt.rstrip() + "\n\n（※文字数上限のため一部省略されました）"
+                        try:
+                            st.session_state["last_working_gemini_model"] = cand_m
+                            st.session_state["last_working_gemini_auth"] = auth_label
+                        except Exception: pass
+                        return out_txt, cand_m, 200
+                    break
+                except HttpResponseError as he:
+                    record_system_error("call_real_llm_api:http", he, f"Model: {cand_m}, Auth: {auth_label}, Code: {he.code}")
+                    if he.code == 400 and allow_thk:
+                        continue
+                    if he.code == 429:
+                        return None, cand_m, 429
+                    if he.code == 404:
+                        return None, cand_m, 404
+                    if he.code in (400, 401, 403):
+                        time.sleep(0.05)
+                        break
+                    return None, cand_m, he.code
+                except Exception as e:
+                    record_system_error("call_real_llm_api", e, f"Model: {cand_m}, Auth: {auth_label}")
+                    if not use_query_key:
+                        time.sleep(0.05)
+                        break
+                    return None, cand_m, 500
+        return None, cand_m, 403
+
+    primary_m = candidates[0] if candidates else sel_mod
+    txt1, used1, code1 = _try_single_model(primary_m)
+    if txt1:
+        return txt1, used1
+    if code1 == 429:
+        lite_fb = next((m for m in ("gemini-3.1-flash-lite-preview", "gemini-2.5-flash") if m != primary_m), "")
+        if lite_fb:
+            txt_fb, used_fb, _ = _try_single_model(lite_fb)
+            if txt_fb:
+                return txt_fb, used_fb
+        return None, ""
+    for cand in candidates[1:3]:
+        txt_n, used_n, code_n = _try_single_model(cand)
+        if txt_n:
+            return txt_n, used_n
+        if code_n == 429:
+            break
+    return None, ""
+
+def inject_css():
+    font_links = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Plus+Jakarta+Sans:wght@400;600;800&family=JetBrains+Mono:wght@500;700;800&display=swap" media="print" onload="this.media=\'all\'">'
+    css = """
+html,body,[class*="css"]{font-family:'Plus Jakarta Sans',sans-serif;font-size:14px;background-color:#070b14;color:#e2e8f0;}
+[data-stale="true"] { opacity: 0.72 !important; transition: opacity 0.15s ease !important; filter: none !important; }
+.stApp, [data-testid="stAppViewContainer"], section.main, [data-testid="stVerticalBlock"] { opacity: 1 !important; transition: none !important; filter: none !important; }
+[data-testid="stStatusWidget"]{opacity:0!important;pointer-events:none!important;}
+.block-container{padding-top:2.85rem!important;}
+div[data-baseweb="popover"],div[data-baseweb="menu"],div[role="listbox"],ul[role="listbox"]{z-index:2147483647!important;pointer-events:auto!important;}
+header[data-testid="stHeader"]{background:transparent!important;pointer-events:none!important;height:3.2rem!important;z-index:999980!important;}
+header[data-testid="stHeader"] [data-testid="stToolbar"],header[data-testid="stHeader"] [data-testid="stActionButtons"]{display:none!important;}
+section[data-testid="stSidebar"]{position:fixed!important;top:0!important;left:0!important;height:100vh!important;z-index:999995!important;width:330px!important;max-width:88vw!important;min-width:320px!important;background:rgba(7,11,20,0.98)!important;backdrop-filter:blur(8px)!important;border-right:1px solid rgba(56,189,248,0.35)!important;visibility:visible!important;transition:transform 0.24s cubic-bezier(0.4,0,0.2,1)!important;}
+section[data-testid="stSidebar"]:not([aria-expanded="true"]){transform:translateX(-120%)!important;pointer-events:none!important;}
+section[data-testid="stSidebar"][aria-expanded="true"]{transform:translateX(0)!important;pointer-events:auto!important;}
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"]{pointer-events:auto!important;}
+[data-testid="collapsedControl"],[data-testid="stSidebarCollapsedControl"],[data-testid="stSidebarCollapseButton"],header button[kind="headerNoPadding"],section[data-testid="stSidebar"] button[aria-label*="Close"],section[data-testid="stSidebar"] button[aria-label*="閉じる"],section[data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"]{display:none!important;opacity:0!important;position:absolute!important;width:0!important;height:0!important;overflow:hidden!important;pointer-events:none!important;z-index:-1!important;}
+section[data-testid="stSidebar"]+div,section.main,.stApp>header+div>div{margin-left:0!important;width:100%!important;max-width:100%!important;}
+.sidebar-section-card{background:rgba(15,23,42,0.72);border:1px solid rgba(56,189,248,0.22);border-radius:10px;padding:10px 12px;margin-bottom:12px;}
+.sidebar-header-badge{font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:800;color:#38bdf8;letter-spacing:1px;margin-bottom:6px;display:flex;align-items:center;gap:5px;}
+.stButton > button, .stFormSubmitButton > button{min-height:30px!important;padding:3px 10px!important;font-size:11.5px!important;font-weight:700!important;border-radius:7px!important;transition:transform 0.12s ease, border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease!important;-webkit-tap-highlight-color:transparent!important;}
+.stButton > button:active, .stFormSubmitButton > button:active{transform:scale(0.97)!important;}
+.fixed-top-nav-bar,div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"] div.top-nav-marker){position:fixed!important;top:8px!important;left:50%!important;transform:translateX(-50%)!important;z-index:999980!important;width:min(168px,calc(100vw - 8.5rem))!important;background:transparent!important;border:none!important;margin:0!important;padding:0!important;pointer-events:auto!important;}
+div[data-testid="stElementContainer"]:has(div.top-nav-marker),div.element-container:has(div.top-nav-marker){display:none!important;height:0!important;margin:0!important;padding:0!important;border:none!important;}
+.fixed-top-nav-bar div[data-testid="stHorizontalBlock"]{background:transparent!important;border:none!important;width:100%!important;display:flex!important;justify-content:center!important;}
+.fixed-top-nav-bar button,div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"] div.top-nav-marker) button{width:100%!important;height:28px!important;min-height:28px!important;max-height:28px!important;padding:0 12px!important;background:rgba(11,15,25,0.92)!important;color:#7dd3fc!important;border:1.5px solid rgba(56,189,248,0.55)!important;border-radius:8px!important;box-shadow:0 4px 14px rgba(0,0,0,0.65),0 0 10px rgba(56,189,248,0.2)!important;font-family:'JetBrains Mono',monospace!important;font-size:11px!important;font-weight:800!important;letter-spacing:0.6px!important;cursor:pointer!important;transition:all 0.12s ease!important;}
+.fixed-top-nav-bar button:hover{background:rgba(15,23,42,0.98)!important;border-color:#38bdf8!important;color:#ffffff!important;box-shadow:0 4px 16px rgba(56,189,248,0.35)!important;}
+.fixed-top-nav-bar button:active{background:rgba(56,189,248,0.22)!important;border-color:#fde047!important;color:#fde047!important;transform:scale(0.96)!important;}
+div[data-testid="stElementContainer"]:has(div.top-breaking-news-marker),div.element-container:has(div.top-breaking-news-marker){display:none!important;height:0!important;margin:0!important;padding:0!important;}
+div[data-testid="stElementContainer"]:has(div.top-breaking-news-marker) + div[data-testid="stElementContainer"],
+div.element-container:has(div.top-breaking-news-marker) + div.element-container{margin-top:-10px!important;}
+div[data-testid="stElementContainer"]:has(div.top-breaking-news-marker) + div[data-testid="stElementContainer"] button,
+div.element-container:has(div.top-breaking-news-marker) + div.element-container button{
+    width:100%!important;
+    background:linear-gradient(90deg,rgba(127,29,29,0.95) 0%,rgba(185,28,28,0.95) 55%,rgba(127,29,29,0.95) 100%)!important;
+    color:#ffffff!important;font-weight:800!important;font-size:11px!important;
+    border:1px solid rgba(252,165,165,0.75)!important;border-left:4px solid #fde047!important;
+    border-radius:7px!important;padding:4px 10px!important;min-height:30px!important;height:30px!important;
+    margin-top:0px!important;margin-bottom:4px!important;
+    box-shadow:0 3px 12px rgba(220,38,38,0.35)!important;
+    text-align:left!important;justify-content:flex-start!important;
+    overflow:hidden!important;white-space:nowrap!important;text-overflow:ellipsis!important;
+}
+div[data-testid="stElementContainer"]:has(div.top-breaking-news-marker) + div[data-testid="stElementContainer"] button:hover,
+div.element-container:has(div.top-breaking-news-marker) + div.element-container button:hover{border-color:#ffffff!important;filter:brightness(1.1)!important;}
+div[data-testid="stElementContainer"]:has(div.news-banner-btn-marker),div.element-container:has(div.news-banner-btn-marker){display:none!important;height:0!important;margin:0!important;padding:0!important;}
+div[data-testid="stElementContainer"]:has(div.news-banner-btn-marker) + div[data-testid="stElementContainer"] button,
+div.element-container:has(div.news-banner-btn-marker) + div.element-container button{
+    background:linear-gradient(90deg,rgba(127,29,29,0.88) 0%,rgba(153,27,27,0.88) 100%)!important;
+    color:#fef2f2!important;font-weight:700!important;font-size:10.5px!important;
+    border:1px solid rgba(248,113,113,0.55)!important;border-left:3px solid #ef4444!important;
+    border-radius:6px!important;padding:2px 8px!important;min-height:25px!important;height:25px!important;
+    margin-bottom:2px!important;box-shadow:0 2px 8px rgba(0,0,0,0.35)!important;
+    text-align:left!important;justify-content:flex-start!important;
+}
+div[data-testid="stElementContainer"]:has(div.news-banner-btn-marker) + div[data-testid="stElementContainer"] button:hover,
+div.element-container:has(div.news-banner-btn-marker) + div.element-container button:hover{filter:brightness(1.12)!important;border-color:#fca5a5!important;}
+div[data-testid="stElementContainer"]:has(div.card-action-dock-marker),div.element-container:has(div.card-action-dock-marker){display:none!important;height:0!important;margin:0!important;padding:0!important;}
+div[data-testid="stElementContainer"]:has(div.card-action-dock-marker) + div[data-testid="stHorizontalBlock"]{
+    display:grid!important;grid-template-columns:repeat(4,1fr)!important;gap:4px!important;
+    margin-top:2px!important;margin-bottom:8px!important;background:rgba(7,11,20,0.85)!important;
+    border:1px solid rgba(56,189,248,0.22)!important;border-radius:8px!important;padding:4px!important;
+}
+div[data-testid="stElementContainer"]:has(div.card-action-dock-marker) + div[data-testid="stHorizontalBlock"] > div[data-testid="column"]{width:100%!important;min-width:0!important;flex:unset!important;}
+div[data-testid="stElementContainer"]:has(div.card-action-dock-marker) + div[data-testid="stHorizontalBlock"] [data-testid="stVerticalBlock"]{gap:0!important;}
+div[data-testid="stElementContainer"]:has(div.card-action-dock-marker) + div[data-testid="stHorizontalBlock"] button{
+    height:26px!important;min-height:26px!important;max-height:26px!important;padding:0 4px!important;
+    font-family:'Plus Jakarta Sans','JetBrains Mono',sans-serif!important;font-size:10.2px!important;font-weight:800!important;letter-spacing:0.1px!important;
+    border-radius:6px!important;background:linear-gradient(180deg,rgba(15,23,42,0.95) 0%,rgba(2,6,23,0.98) 100%)!important;
+    color:#e2e8f0!important;border:1px solid rgba(56,189,248,0.32)!important;
+    box-shadow:0 1px 4px rgba(0,0,0,0.45),inset 0 1px 0 rgba(255,255,255,0.05)!important;
+    white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;
+}
+div[data-testid="stElementContainer"]:has(div.card-action-dock-marker) + div[data-testid="stHorizontalBlock"] button:hover{
+    background:linear-gradient(180deg,rgba(30,41,59,0.95) 0%,rgba(15,23,42,0.98) 100%)!important;
+    border-color:#38bdf8!important;color:#ffffff!important;box-shadow:0 0 8px rgba(56,189,248,0.28)!important;
+}
+div[data-testid="stElementContainer"]:has(div.card-action-dock-marker) + div[data-testid="stHorizontalBlock"] button[kind="primary"]{
+    background:linear-gradient(135deg,rgba(14,116,144,0.48) 0%,rgba(30,58,138,0.58) 100%)!important;
+    border:1px solid rgba(56,189,248,0.75)!important;color:#7dd3fc!important;box-shadow:0 0 10px rgba(56,189,248,0.22)!important;
+}
+div[data-testid="stElementContainer"]:has(div.card-action-dock-short) + div[data-testid="stHorizontalBlock"] button[kind="primary"]{
+    background:linear-gradient(135deg,rgba(159,18,57,0.48) 0%,rgba(136,19,55,0.58) 100%)!important;
+    border:1px solid rgba(251,113,133,0.75)!important;color:#fecdd3!important;box-shadow:0 0 10px rgba(244,63,94,0.22)!important;
+}
+div[data-testid="stPills"] > div, div[data-testid="stPills"] [role="radiogroup"], div[data-testid="stRadio"] [role="radiogroup"]{
+    display:flex!important;flex-wrap:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;
+    -webkit-overflow-scrolling:touch!important;scrollbar-width:none!important;gap:5px!important;padding-bottom:3px!important;
+}
+div[data-testid="stPills"] > div::-webkit-scrollbar, div[data-testid="stPills"] [role="radiogroup"]::-webkit-scrollbar, div[data-testid="stRadio"] [role="radiogroup"]::-webkit-scrollbar{display:none!important;}
+div[data-testid="stPills"] button, div[data-testid="stRadio"] label{flex-shrink:0!important;white-space:nowrap!important;font-size:11px!important;padding:4px 9px!important;min-height:28px!important;}
+.cross-filter-count{font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#7dd3fc;font-weight:700;margin:0 0 6px 2px;}
+.tab-guide-banner{background:rgba(14,165,233,0.12);border:1px solid rgba(56,189,248,0.34);border-left:3px solid #38bdf8;border-radius:7px;padding:6px 10px;margin:4px 0 8px 0;font-size:11px;color:#e0f2fe;line-height:1.55;}
+.brand-luxury{font-family:'Cinzel',serif!important;font-size:clamp(16px,4.2vw,23px)!important;font-weight:800!important;letter-spacing:clamp(1px,0.5vw,3px)!important;background:linear-gradient(90deg,#f8fafc 0%,#38bdf8 50%,#a855f7 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;line-height:1.25;white-space:nowrap!important;display:block;width:100%;}
+.glass-header{background:radial-gradient(circle at top right,rgba(168,85,247,0.14),transparent 60%),linear-gradient(145deg,#0f172a 0%,#070b14 100%);border:1px solid rgba(148,163,184,0.2);border-radius:12px;padding:8px 13px;margin-bottom:2px;box-shadow:0 8px 24px rgba(0,0,0,0.5);}
+.lab-thin-ribbon{display:flex!important;flex-wrap:nowrap!important;align-items:center!important;overflow-x:auto!important;-webkit-overflow-scrolling:touch!important;scrollbar-width:none!important;gap:6px!important;padding:2px 2px!important;margin-bottom:6px!important;white-space:nowrap!important;}
+.lab-thin-ribbon::-webkit-scrollbar{display:none!important;}
+.lab-ribbon-chip{display:inline-flex;align-items:center;gap:4px;background:rgba(15,23,42,0.88);border:1px solid rgba(148,163,184,0.2);border-radius:6px;padding:3px 8px;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;font-size:10.5px;flex-shrink:0;}
+.rank-card,.search-result-card{background:linear-gradient(180deg,#0f172a 0%,#070b14 100%)!important;color:#f8fafc!important;border-radius:12px;padding:10px 12px;margin-top:6px;margin-bottom:3px;box-shadow:0 8px 22px rgba(0,0,0,0.55);border:1px solid rgba(148,163,184,0.22);border-left:4px solid #10b981;font-variant-numeric:tabular-nums;}
+.rank-card.card-short{border-left-color:#f43f5e;}
+.rank-card.card-dd-fused{border-left-color:#f97316;box-shadow:0 8px 24px rgba(0,0,0,0.58),inset 0 1px 0 rgba(249,115,22,0.22);}
+.search-result-card{border-left-color:#f59e0b;}
+.card-top-meta{display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;margin-bottom:4px;}
+.card-hero-row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;}
+.card-kpi-right{text-align:right;flex-shrink:0;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;background:rgba(2,6,23,0.72);border:1px solid rgba(148,163,184,0.2);border-radius:8px;padding:4px 7px;}
+.prob-badge{font-family:'JetBrains Mono',monospace;font-size:clamp(13px,3.5vw,15px);font-weight:800;color:#38bdf8!important;}
+.expect-badge{font-family:'JetBrains Mono',monospace;font-size:clamp(15.5px,4vw,18.5px);font-weight:900;color:#fde047!important;line-height:1.1;}
+.card-expect-bar-bg{width:100%;height:4px;background:rgba(15,23,42,0.95);border-radius:3px;overflow:hidden;margin-top:5px;border:1px solid rgba(148,163,184,0.16);}
+.card-expect-bar-fill{height:100%;border-radius:3px;}
+.card-mtf-strip{display:flex;align-items:center;justify-content:space-between;gap:4px;background:rgba(15,23,42,0.76);border:1px solid rgba(56,189,248,0.18);border-radius:6px;padding:3px 7px;margin-top:5px;font-family:'JetBrains Mono',monospace;font-size:9.8px;color:#cbd5e1;overflow-x:auto;scrollbar-width:none;white-space:nowrap;}
+.card-mtf-strip::-webkit-scrollbar{display:none;}
+.card-action-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:rgba(2,6,23,0.85);border:1px solid rgba(148,163,184,0.18);border-radius:8px;padding:5px;margin-top:5px;text-align:center;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;}
+@media (max-width:640px){.card-action-grid{grid-template-columns:repeat(2,1fr);}}
+.card-action-cell{padding:2px 4px;background:rgba(15,23,42,0.52);border-radius:5px;}
+.card-action-lbl{font-size:9px;color:#94a3b8;font-family:'Plus Jakarta Sans',sans-serif;font-weight:700;}
+.card-action-val{font-size:11.5px;font-weight:800;margin-top:1px;}
+.card-rr-track-wrap{margin-top:5px;background:rgba(2,6,23,0.75);border:1px solid rgba(148,163,184,0.16);border-radius:6px;padding:3px 7px;font-family:'JetBrains Mono',monospace;font-size:9px;}
+.card-rr-bar{position:relative;width:100%;height:5px;background:linear-gradient(90deg,rgba(239,68,68,0.45) 0%,rgba(56,189,248,0.45) 45%,rgba(250,204,21,0.5) 72%,rgba(16,185,129,0.55) 100%);border-radius:3px;margin:2px 0;}
+.card-rr-pin{position:absolute;top:-2.5px;width:3px;height:10px;border-radius:2px;transform:translateX(-50%);}
+.card-perf-strip{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px;background:rgba(15,23,42,0.82);border:1px solid rgba(56,189,248,0.22);border-radius:6px;padding:4px 8px;margin-top:5px;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;font-size:10.2px;color:#cbd5e1;}
+.winrate-bar{display:grid;grid-template-columns:repeat(auto-fit,minmax(65px,1fr));gap:6px;background:rgba(15,23,42,0.88)!important;border:1px solid rgba(148,163,184,0.18);border-radius:8px;padding:7px 6px;margin-top:6px!important;text-align:center;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;}
+.trade-plan-box{display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));gap:6px;margin-top:6px!important;background:rgba(2,6,23,0.78)!important;padding:7px 6px;border-radius:8px;border:1px solid rgba(148,163,184,0.18);text-align:center;font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums;}
+.order-ticket-box{background:linear-gradient(135deg,#0f172a 0%,#082f49 100%);border:1.5px solid #38bdf8;border-radius:10px;padding:10px 12px;margin-bottom:10px;box-shadow:0 4px 16px rgba(56,189,248,0.18);font-variant-numeric:tabular-nums;}
+.order-ticket-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;margin-top:6px;}
+.order-ticket-cell{background:rgba(2,6,23,0.82);border:1px solid rgba(148,163,184,0.22);border-radius:6px;padding:6px 8px;font-family:'JetBrains Mono',monospace;}
+.admin-table-container{width:100%;overflow-x:auto;background:#0b0f19;border:1px solid rgba(56,189,248,0.25);border-radius:10px;margin-top:10px;}
+.admin-table{width:100%;border-collapse:collapse;font-size:11.5px;text-align:left;color:#e2e8f0;}
+.admin-table th{background:#1e293b;color:#38bdf8;padding:8px 10px;border-bottom:1px solid rgba(56,189,248,0.3);font-weight:700;white-space:nowrap;}
+.admin-table td{padding:8px 10px;border-bottom:1px solid rgba(148,163,184,0.1);white-space:nowrap;}
+.admin-table tr:hover{background:rgba(56,189,248,0.05);}
+.ai-council-box{background:#080c16;border:1px solid rgba(56,189,248,0.35);border-radius:10px;padding:12px;margin-top:10px;}
+.ai-engine-status-pill{background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.4);color:#6ee7b7;font-size:10.5px;font-weight:700;padding:4px 10px;border-radius:6px;margin-bottom:8px;display:block;}
+.council-scroll-window{max-height:440px!important;height:400px!important;overflow-y:auto!important;overflow-x:hidden!important;padding-right:8px;padding-top:4px;display:flex;flex-direction:column;gap:6px;scroll-behavior:smooth;will-change:scroll-position;}
+.council-scroll-window::-webkit-scrollbar{width:6px;}
+.council-scroll-window::-webkit-scrollbar-track{background:rgba(15,23,42,0.6);border-radius:4px;}
+.council-scroll-window::-webkit-scrollbar-thumb{background:#38bdf8;border-radius:4px;}
+.chat-bubble-ai,.chat-bubble-user,.chat-bubble-agree,.chat-bubble-doubt,.chat-bubble-rage{padding:9px 12px;border-radius:8px;margin-bottom:4px;font-size:12px;line-height:1.5;word-break:break-word;}
+.chat-bubble-ai{background:rgba(15,23,42,0.9);border-left:3px solid #38bdf8;}
+.chat-bubble-agree{background:rgba(6,78,59,0.68);border-left:3px solid #10b981;}
+.chat-bubble-doubt{background:rgba(120,53,15,0.68);border-left:3px solid #f59e0b;}
+.chat-bubble-rage{background:rgba(127,29,29,0.68);border-left:3px solid #ef4444;}
+.chat-bubble-user{background:rgba(56,189,248,0.24);border-left:4px solid #38bdf8;border-right:2px solid rgba(56,189,248,0.4);text-align:left;padding:10px 14px;margin-bottom:6px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,0.4);scroll-margin-top:6px!important;}
+.round-divider{font-size:11px;font-weight:800;color:#94a3b8;text-align:center;margin:6px 0;letter-spacing:1px;}
+.beginner-action-box{background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.4);border-radius:10px;padding:12px 14px;font-size:12px;line-height:1.7;color:#d1fae5;}
+.combat-guide-box{background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.26);padding:7px 10px;border-radius:6px;margin-top:6px;font-size:10.8px;color:#bae6fd;line-height:1.55;}
+.macro10y-box{background:rgba(168,85,247,0.10);border:1px solid rgba(168,85,247,0.32);padding:7px 10px;border-radius:6px;margin-top:6px;font-size:10.8px;color:#e9d5ff;line-height:1.55;}
+.daily2y-box{background:rgba(14,165,233,0.10);border:1px solid rgba(14,165,233,0.34);padding:7px 10px;border-radius:6px;margin-top:6px;font-size:10.8px;color:#bae6fd;line-height:1.55;}
+.forward-verify-bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px;background:linear-gradient(90deg,rgba(16,185,129,0.14),rgba(56,189,248,0.14));border:1px solid rgba(56,189,248,0.35);padding:6px 10px;border-radius:6px;margin-top:6px;font-size:11px;color:#e2e8f0;font-variant-numeric:tabular-nums;}
+.quant-detail-drawer{margin-top:5px;background:rgba(2,6,23,0.72);border:1px solid rgba(148,163,184,0.18);border-radius:7px;padding:5px 9px;font-size:11px;cursor:pointer;}
+.quant-detail-drawer summary{font-weight:800;color:#7dd3fc;outline:none;}
+.pill-badge{font-size:clamp(9px,2.3vw,10px);padding:1.5px 5px;border-radius:5px;border:1px solid rgba(148,163,184,0.28);margin-right:3px;display:inline-block;white-space:nowrap!important;font-family:'JetBrains Mono',monospace;}
+.ipo-status-pill{display:inline-block!important;max-width:100%!important;box-sizing:border-box!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;font-size:clamp(9.5px,2.7vw,11px)!important;padding:2px 7px!important;border-radius:5px!important;vertical-align:middle!important;}
+.quantum-badge{font-size:clamp(9.5px,2.4vw,10.5px);padding:2px 6px;border-radius:5px;background:rgba(168,85,247,0.15);border:1px solid rgba(168,85,247,0.4);color:#c084fc;margin-right:3px;display:inline-block;white-space:nowrap!important;font-family:'JetBrains Mono',monospace;}
+.inst-badge{font-size:clamp(9.5px,2.4vw,10.5px);padding:2px 6px;border-radius:5px;background:rgba(56,189,248,0.15);border:1px solid rgba(56,189,248,0.4);color:#38bdf8;margin-right:3px;display:inline-block;white-space:nowrap!important;font-family:'JetBrains Mono',monospace;}
+.compact-bar-label{font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:800;color:#38bdf8;letter-spacing:0.6px;margin:4px 0 4px 2px;}
+.ipo-link-btn{display:inline-block;padding:5px 12px;background:rgba(245,158,11,0.2);border:1px solid #f59e0b;border-radius:6px;color:#fde047;text-decoration:none;font-size:11.5px;font-weight:700;margin-right:6px;margin-top:4px;}
+.consensus-banner{background:#0f172a;border:1px solid rgba(250,204,21,0.4);border-radius:10px;padding:12px;margin-top:10px;}
+.disclaimer-banner{background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.15);border-radius:8px;padding:10px 14px;margin-top:25px;margin-bottom:15px;font-size:11px;line-height:1.6;color:#94a3b8;}
+.svg-chart-wrap{background:#020617;border:1px solid rgba(56,189,248,0.32);border-radius:10px;padding:8px 10px;margin-top:8px;margin-bottom:8px;overflow-x:auto;}
+.manual-card{background:#0f172a;border:1px solid rgba(56,189,248,0.28);border-left:4px solid #38bdf8;border-radius:10px;padding:12px 14px;margin-bottom:10px;}
+@keyframes alert-pulse{0%{box-shadow:0 0 0 0 rgba(239,68,68,0.8);}70%{box-shadow:0 0 0 10px rgba(239,68,68,0);}100%{box-shadow:0 0 0 0 rgba(239,68,68,0);}}"""
+    st.markdown(f'<div id="page_top_anchor"></div>{font_links}<style>{css}</style>', unsafe_allow_html=True)
+
+inject_css()
+
+def check_auth():
+    single_mode_on = _safe_get_env_or_secret("ENABLE_SINGLE_USER_MODE").lower() in ("1", "true", "yes")
+    single_target_em = (_safe_get_env_or_secret("SINGLE_USER_EMAIL") or ADMIN_EMAIL).strip().lower()
+    if single_mode_on and single_target_em:
+        db_s = load_mem(deepcopy_result=True)
+        if single_target_em not in db_s:
+            ns_s = now_jst().strftime("%Y-%m-%d %H:%M")
+            db_s[single_target_em] = {
+                "name": "オーナー", "email": single_target_em, "status": "approved",
+                "passcode": "", "pin_hash": "", "applied_at": ns_s, "approved_at": ns_s,
+                "last_seen_ts": int(time.time()), "last_seen_str": ns_s, "fp": "-",
+                "bio_enabled": False, "deep_dive_status": "approved", "deep_dive_allowed": True, "tok_ver": 0,
+            }
+            db_set("mem", db_s, sync_supabase=True)
+        st.session_state["authenticated_user"] = single_target_em
+        return True
+
+    qu, qt = st.query_params.get("u", "").strip().lower(), st.query_params.get("t", "").strip()
+    if not qu or not qt:
+        try:
+            ck = getattr(st.context, "cookies", None) or {}
+            if not qu: qu = urllib.parse.unquote(str(ck.get("yamashishi_auth_u") or "")).strip().lower()
+            if not qt: qt = urllib.parse.unquote(str(ck.get("yamashishi_auth_t") or "")).strip()
+        except Exception: pass
+    if "authenticated_user" not in st.session_state: st.session_state["authenticated_user"] = None
+    db, cfp, rhfp = load_mem(deepcopy_result=False), get_client_fp(), get_raw_header_fp()
+    adm_c = ADMIN_EMAIL.strip().lower()
+
+    if not st.session_state["authenticated_user"] and qu and qt:
+        qu_tok_ver = int((db.get(qu) or {}).get("tok_ver", 0))
+        if verify_tok(qu, "session_keep", qt, valid_days=7, tok_ver=qu_tok_ver) and ((db.get(qu) and db[qu].get("status") == "approved") or (adm_c and qu == adm_c)):
+            st.session_state["authenticated_user"] = qu
+            st.session_state["_pending_persist_auth"] = {"u": qu, "t": qt}
+        try: st.query_params.pop("t", None)
+        except Exception: pass
+    if st.session_state["authenticated_user"]:
+        cu = st.session_state["authenticated_user"]; urec = db.get(cu, {})
+        if not adm_c or cu != adm_c:
+            now_chk_t = time.time()
+            if (now_chk_t - float(st.session_state.get("_last_ban_chk_ts", 0.0))) >= 60.0:
+                st.session_state["_last_ban_chk_ts"] = now_chk_t
+                is_b, _ = check_and_log_ban_spoof(cu, urec.get("name", ""), cfp, rhfp, urec.get("pin_hash", ""), "セッション維持")
+                if is_b or urec.get("status") == "banned":
+                    st.session_state["authenticated_user"] = None
+                    for _qk in ("u", "t", "page", "code", "style"): st.query_params.pop(_qk, None)
+                    st.error("💀 このアカウントまたは端末は永久BANされています。"); st.stop()
+            elif urec.get("status") == "banned":
+                st.session_state["authenticated_user"] = None
+                for _qk in ("u", "t", "page", "code", "style"): st.query_params.pop(_qk, None)
+                st.error("💀 このアカウントまたは端末は永久BANされています。"); st.stop()
+            if not urec or urec.get("status") != "approved":
+                st.session_state["authenticated_user"] = None
+                for _qk in ("u", "t", "page", "code", "style"): st.query_params.pop(_qk, None)
+                st.error("🚫 アカウント一時停止中、または削除されています。"); st.stop()
+        cu_tok_ver = int(urec.get("tok_ver", 0)) if isinstance(urec, dict) else 0
+        kt = gen_tok(cu, "session_keep", tok_ver=cu_tok_ver)
+        if st.session_state.get("_last_persisted_auth_tok") != f"{cu}:{kt}":
+            st.session_state["_pending_persist_auth"] = {"u": cu, "t": kt}
+            st.session_state["_last_persisted_auth_tok"] = f"{cu}:{kt}"
+        if "t" in st.query_params:
+            try: st.query_params.pop("t", None)
+            except Exception: pass
+        return True
+    components.html("""<script>(function(){try{const w=window.parent;if(w.sessionStorage.getItem('yamashishi_auth_tried')==='1')return;const au=w.localStorage.getItem('yamashishi_auth_u'),at=w.localStorage.getItem('yamashishi_auth_t');if(au&&at){w.sessionStorage.setItem('yamashishi_auth_tried','1');const sf=(w.location.protocol==='https:')?'; Secure':'';w.document.cookie='yamashishi_auth_u='+encodeURIComponent(au)+'; path=/; max-age=604800; SameSite=Lax'+sf;w.document.cookie='yamashishi_auth_t='+encodeURIComponent(at)+'; path=/; max-age=604800; SameSite=Lax'+sf;w.location.reload();}}catch(e){}})();</script>""", height=0)
+    st.markdown('<style>section[data-testid="stSidebar"]{display:none!important;transform:translateX(-150%)!important;}#yamashishi-floating-sidebar-btn{display:none!important;}</style>', unsafe_allow_html=True)
+    st.markdown('<div class="glass-header" style="text-align:center;padding:18px 12px;"><div class="brand-luxury">YAMASHISHI LAB</div><div class="brand-sub" style="margin-top:4px;">5-MIN 60D × DAILY 2Y × WEEKLY 10Y 3-TIER MTF QUANTITATIVE TERMINAL</div><div style="display:flex;justify-content:center;gap:8px;margin-top:10px;flex-wrap:wrap;"><span class="quantum-badge">⚛️ 3階層MTF融合 (週足10Y×日足2Y×5分足60D)</span><span class="inst-badge">🏛️ 5分足需給×日足トレンド×10年大局</span><span class="pill-badge" style="color:#10b981;border-color:rgba(16,185,129,0.3);">🔑 環境ハッシュ＆HMACトークン認証</span></div></div>', unsafe_allow_html=True)
+    tab_login, tab_apply, tab_vault = st.tabs(["🔑 コードログイン", "📩 新規会員登録申請", "🔐 承認確認・暗号化コード照会"])
+    with tab_login:
+        if not ADMIN_PASS: st.caption("ℹ️ 環境変数/Secrets に `ADMIN_PASS` が未設定のため、管理者ログインは無効化されています。")
+        with st.form("login"):
+            ie, ic = st.text_input("📧 登録メールアドレス", placeholder="your@email.com"), st.text_input("🔑 専用アクセスコード", type="password", placeholder="8桁の専用コード")
+            if st.form_submit_button("🔓 認証してターミナルを起動", use_container_width=True):
+                cm = ie.strip().lower(); rec = db.get(cm)
+                now_lg_t = time.time()
+                with _LOGIN_LOCK:
+                    _, lg_lock_until = _LOGIN_FAIL_MAP.get(cm, (0, 0.0))
+                    is_lg_locked = (lg_lock_until > now_lg_t)
+                    rem_lg_sec = max(0, int(lg_lock_until - now_lg_t))
+                if is_lg_locked: st.error(f"⏳ 連続ログイン失敗のため一時ロック中です（あと {rem_lg_sec} 秒お待ちください）。")
+                elif adm_c and cm == adm_c and not ADMIN_PASS: st.error("🚫 管理者パスワード(ADMIN_PASS)が未設定のため管理者ログインできません。")
+                else:
+                    is_admin_match = bool(adm_c and ADMIN_PASS and cm == adm_c and hmac.compare_digest(ic.strip(), ADMIN_PASS))
+                    is_member_match = bool(rec and rec.get("status") == "approved" and hmac.compare_digest(ic.strip().upper(), gen_code(cm)) and (not adm_c or cm != adm_c))
+                    if is_admin_match or is_member_match:
+                        with _LOGIN_LOCK: _LOGIN_FAIL_MAP.pop(cm, None)
+                        kt = gen_tok(cm, "session_keep", tok_ver=int((rec or {}).get("tok_ver", 0)))
+                        st.session_state["authenticated_user"] = cm
+                        st.session_state["_pending_persist_auth"] = {"u": cm, "t": kt}
+                        st.session_state["_last_persisted_auth_tok"] = f"{cm}:{kt}"
+                        try: st.query_params.pop("t", None)
+                        except Exception: pass
+                        st.rerun()
+                    else:
+                        with _LOGIN_LOCK:
+                            fc_lg = int(_LOGIN_FAIL_MAP.get(cm, (0, 0.0))[0]) + 1
+                            _LOGIN_FAIL_MAP[cm] = (fc_lg, time.time() + 300.0 if fc_lg >= 5 else 0.0)
+                        st.error("🚫 認証に連続5回失敗したため、300秒間ロックアウトしました。") if fc_lg >= 5 else st.warning(f"⚠️ 未承認または専用アクセスコードが異なります（連続失敗 {fc_lg}/5回）。")
+    with tab_apply:
+        with st.form("apply"):
+            st.caption("🔐 セキュリティ保護のため、申請時に「あなただけの4桁の暗証番号(PIN)」を設定してください。")
+            an, am, apin = st.text_input("👤 お名前（ニックネーム可）"), st.text_input("📧 メールアドレス"), st.text_input("🔢 秘密の4桁暗証番号 (PIN・数字4桁)", type="password", max_chars=4, placeholder="例: 7788")
+            if st.form_submit_button("📨 セキュア会員登録を申請する", use_container_width=True):
+                if "@" not in am or len(apin.strip()) < 4 or not apin.strip().isdigit(): st.warning("⚠️ 正しいメールアドレスと数字4桁の暗証番号(PIN)を入力してください。")
+                else:
+                    cm, ns = am.strip().lower(), now_jst().strftime("%Y-%m-%d %H:%M"); nm, ph = an.strip() or "未入力", hash_pin(apin, cm)
+                    if adm_c and cm == adm_c: st.error("🚫 このメールアドレスは申請できません。")
+                    else:
+                        is_b, _ = check_and_log_ban_spoof(cm, nm, cfp, rhfp, ph, "新規登録申請")
+                        existing_st = (db.get(cm) or {}).get("status")
+                        if is_b or existing_st == "banned": st.error("💀 セキュリティ監視システムにより、申請は永久ブロックされました。")
+                        elif existing_st in ("approved", "pending", "suspended"): st.error("🚫 このメールアドレスは既に登録・審査中または利用停止中です。")
+                        else:
+                            db_w = load_mem(deepcopy_result=True)
+                            db_w[cm] = {"name": nm, "email": cm, "status": "pending", "passcode": gen_code(cm), "pin_hash": ph, "applied_at": ns, "approved_at": "-", "last_seen_ts": 0, "last_seen_str": "-", "fp": cfp, "raw_hfp": rhfp, "bio_enabled": False, "deep_dive_status": "none", "deep_dive_allowed": False, "tok_ver": 0}; db_set("mem", db_w, sync_supabase=True)
+                            send_mail(cm, "【YAMASHISHI LAB】会員登録申請の受付完了", f"{nm} 様\n申請を受け付けました。管理者承認後、ログイン画面の『🔐 承認確認・暗号化コード照会』タブにて、暗証番号(PIN)を入力すると専用アクセスコードをご確認いただけます。")
+                            st.success("✅ 申請を受け付けました！承認完了まで今しばらくお待ちください。")
+    with tab_vault:
+        st.caption("🛡️ 第三者による盗み見を防止するため、**申請時のメールアドレス** と **秘密の4桁暗証番号(PIN)** の両方が一致した場合のみ専用アクセスコードを開示します。")
+        with st.form("vault_check"):
+            chk_em, chk_pin = st.text_input("📧 申請したメールアドレス").strip().lower(), st.text_input("🔢 申請時に設定した4桁の暗証番号 (PIN)", type="password", max_chars=4).strip()
+            if st.form_submit_button("🔍 本人確認して承認ステータスを照会", use_container_width=True):
+                if adm_c and chk_em == adm_c: st.error("🚫 管理者アカウントのコード照会はできません。")
+                else:
+                    now_pin_t = time.time()
+                    with _PIN_LOCK:
+                        _, lock_until = _PIN_FAIL_MAP.get(chk_em, (0, 0.0))
+                        is_pin_locked = (lock_until > now_pin_t)
+                        rem_sec = max(0, int(lock_until - now_pin_t))
+                    if is_pin_locked: st.error(f"⏳ 連続PIN不一致のため一時ロック中です（あと {rem_sec} 秒お待ちください）。")
+                    else:
+                        u_info = db.get(chk_em)
+                        is_b, _ = check_and_log_ban_spoof(chk_em, (u_info or {}).get("name", ""), cfp, rhfp, hash_pin(chk_pin, chk_em) if chk_pin else "", "コード照会")
+                        if is_b or (u_info and u_info.get("status") == "banned"): st.error("💀 このアカウントまたは端末は永久BANされています。")
+                        elif not u_info: st.error("❌ 該当する申請データが見つかりません。")
+                        elif not u_info.get("pin_hash"): st.error("🚫 このアカウントはPIN未設定のためコード照会できません。管理者にお問い合わせください。")
+                        elif not verify_pin(u_info.get("pin_hash", ""), chk_pin, chk_em):
+                            with _PIN_LOCK:
+                                fc_cur = int(_PIN_FAIL_MAP.get(chk_em, (0, 0.0))[0]) + 1
+                                _PIN_FAIL_MAP[chk_em] = (fc_cur, time.time() + 300.0 if fc_cur >= 5 else 0.0)
+                            st.error("🚫 暗証番号(PIN)が連続5回一致しなかったため、300秒間ロックアウトしました。") if fc_cur >= 5 else st.error(f"🚫 暗証番号(PIN)が一致しません（連続失敗 {fc_cur}/5回）。")
+                        elif u_info.get("status") == "approved":
+                            with _PIN_LOCK: _PIN_FAIL_MAP.pop(chk_em, None)
+                            if len(u_info.get("pin_hash", "")) < 24:
+                                db_w = load_mem(deepcopy_result=True)
+                                if chk_em in db_w: db_w[chk_em]["pin_hash"] = hash_pin(chk_pin, chk_em); db_set("mem", db_w, sync_supabase=True)
+                            st.success(f"🎉 本人確認完了・承認済みです！専用アクセスコード: **`{u_info.get('passcode', gen_code(chk_em))}`**")
+                        elif u_info.get("status") == "pending":
+                            with _PIN_LOCK: _PIN_FAIL_MAP.pop(chk_em, None)
+                            st.info("⏳ 本人確認完了：現在、管理者の承認審査待ちです。")
+                        else: st.error("🚫 現在このアカウントは一時停止中または利用できません。")
+    st.stop()
+
+check_auth()
 saved_agents = load_quant_auditors()
 cu_active = st.session_state.get("authenticated_user", "")
 user_saved_prefs, user_saved_watchlist = load_user_prefs(cu_active), load_watchlist(cu_active)
@@ -1207,30 +1679,120 @@ if "user_prefs_loaded" not in st.session_state or st.session_state.get("last_loa
     st.session_state["survival_cut_input"] = int(user_saved_prefs.get("survival_cut_pct", 75))
     st.session_state["chk_api_saver_mode"] = bool(user_saved_prefs.get("api_saver_mode", True))
     saved_boosts = set(_normalize_boost_keys(user_saved_prefs.get("active_boosts", ["core_vol", "core_inst", "core_mom"])))
-    for bk in ["core_vol", "core_inst", "core_mom"]:
-        st.session_state[f"chk_{bk}"] = (bk in saved_boosts)
-    st.session_state["watchlist"] = user_saved_watchlist
-    st.session_state["user_prefs_loaded"] = True
-    st.session_state["last_loaded_user"] = cu_active
+    for bk in ["core_vol", "core_inst", "core_mom"]: st.session_state[f"chk_{bk}"] = (bk in saved_boosts)
+    st.session_state["watchlist"] = user_saved_watchlist; st.session_state["user_prefs_loaded"] = True; st.session_state["last_loaded_user"] = cu_active
     st.session_state["_last_saved_prefs_hash"] = hashlib.md5(json.dumps({"user": cu_active, "prefs": user_saved_prefs}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
-defaults = {
-    "active_debates": {}, "council_threads": {}, "council_meta": {}, "debate_round_seed": {},
-    "watchlist": user_saved_watchlist, "navigation_page": "TOP", "selected_news_item": None,
-    "custom_search_code": "", "active_parent_group": "🏆 ランキング", "active_category": "🏆 総合TOP5",
-    "last_cat": "🏆 総合TOP5", "nav_history": [], "scroll_top_trig": 0, "scroll_target_id": "",
-    "focused_stock_item": None, "prev_focused_stock_item": None, "agent_roster": saved_agents,
-    "stock_dialogue_signatures": {}, "news_ai_deep_cache": {}, "last_audit_similarity_penalty": 0,
-    "last_working_gemini_model": "", "last_working_gemini_auth": "", "force_close_sidebar_trig": 0,
-    "last_synced_style": "", "journal_audit_results": {}, "dd_lab_ctx": None,
-    "shared_ticker_intel": db_get("shared_ticker_intel", {})
-}
+defaults = {"active_debates": {}, "council_threads": {}, "council_meta": {}, "debate_round_seed": {}, "watchlist": user_saved_watchlist, "navigation_page": "TOP", "selected_news_item": None, "custom_search_code": "", "active_parent_group": "🏆 ランキング", "active_category": "🏆 総合TOP5", "last_cat": "🏆 総合TOP5", "nav_history": [], "scroll_top_trig": 0, "scroll_target_id": "", "focused_stock_item": None, "prev_focused_stock_item": None, "agent_roster": saved_agents, "stock_dialogue_signatures": {}, "news_ai_deep_cache": {}, "last_audit_similarity_penalty": 0, "last_working_gemini_model": "", "last_working_gemini_auth": "", "force_close_sidebar_trig": 0, "last_synced_style": "", "journal_audit_results": {}, "dd_lab_ctx": None, "shared_ticker_intel": db_get("shared_ticker_intel", {})}
 for k, v in defaults.items():
-    if k not in st.session_state:
-        st.session_state[k] = v
-if not isinstance(st.session_state.get("shared_ticker_intel"), dict):
-    st.session_state["shared_ticker_intel"] = {}
+    if k not in st.session_state: st.session_state[k] = v
+if not isinstance(st.session_state.get("shared_ticker_intel"), dict): st.session_state["shared_ticker_intel"] = {}
 st.session_state["agent_roster"] = dict(DEFAULT_AGENTS)
+
+if not st.session_state.get("_qp_page_restored") and str(st.query_params.get("page") or "").lower() == "dd":
+    st.session_state["navigation_page"] = "DEEP_DIVE"
+    qp_code = str(st.query_params.get("code") or "").strip().upper()
+    if qp_code: st.session_state["dd_target_code"] = qp_code; st.session_state["dd_code_in"] = qp_code
+    qp_style = str(st.query_params.get("style") or "").strip()
+    if qp_style: st.session_state["dd_target_style"] = qp_style; st.session_state["dd_style_in"] = qp_style
+    st.session_state["_qp_page_restored"] = True
+
+def _cb_reset_to_top():
+    st.session_state["navigation_page"] = "TOP"; st.session_state["focused_stock_item"] = None; st.session_state["prev_focused_stock_item"] = None
+    st.session_state["custom_search_code"] = ""; st.session_state["selected_news_item"] = None
+    st.session_state["active_parent_group"] = "🏆 ランキング"; st.session_state["active_category"] = "🏆 総合TOP5"; st.session_state["last_cat"] = "🏆 総合TOP5"
+    if "search_code_input" in st.session_state: st.session_state["search_code_input"] = ""
+    try:
+        st.query_params["page"] = "TOP"; st.query_params.pop("code", None); st.query_params.pop("style", None)
+    except Exception: pass
+    now_ms = int(time.time() * 1000); st.session_state["scroll_top_trig"] = now_ms; st.session_state["force_close_sidebar_trig"] = now_ms
+
+def _cb_open_page(page_name: str):
+    st.session_state["navigation_page"] = page_name
+    if page_name == "TOP":
+        try: st.query_params["page"] = "TOP"; st.query_params.pop("code", None); st.query_params.pop("style", None)
+        except Exception: pass
+    now_ms = int(time.time() * 1000); st.session_state["force_close_sidebar_trig"] = now_ms; st.session_state["scroll_top_trig"] = now_ms
+
+if st.session_state.get("navigation_page") != "DEEP_DIVE":
+    with st.container():
+        st.markdown('<div class="top-nav-marker"></div>', unsafe_allow_html=True)
+        st.button("トップに戻る", key="top_nav_top", use_container_width=True, on_click=_cb_reset_to_top)
+
+scroll_target_js = f"setTimeout(function(){{try{{if(window.parent.document.hidden)return;const el=window.parent.document.getElementById('{st.session_state.get('scroll_target_id')}');if(el){{const win=el.closest('.council-scroll-window');if(win){{win.scrollTo({{top:Math.max(0,el.offsetTop-4),behavior:'smooth'}});}}(el.closest('.ai-council-box')||el).scrollIntoView({{behavior:'smooth',block:'center'}});}}}}catch(e){{}}}},120);" if st.session_state.get("scroll_target_id") else ""
+st.session_state["scroll_target_id"] = ""
+
+is_overlay_page_active = (st.session_state.get("navigation_page") in ("ADMIN", "MANUAL", "DEEP_DIVE"))
+force_close_trig = int(st.session_state.get("force_close_sidebar_trig", 0))
+force_close_js = "window.parent.sessionStorage.setItem('yamashishi_sb_state','closed');closeCustomSidebar();" if is_overlay_page_active else (f"if(window.parent._lastForceCloseTrig!=={force_close_trig}){{window.parent._lastForceCloseTrig={force_close_trig};window.parent.sessionStorage.setItem('yamashishi_sb_state','closed');closeCustomSidebar();}}" if force_close_trig > 0 else "")
+_persist_dtok_js = ""
+if bool(st.session_state.get("_pending_clear_auth")):
+    _persist_dtok_js += "try{window.parent.localStorage.removeItem('yamashishi_auth_u');window.parent.localStorage.removeItem('yamashishi_auth_t');window.parent.sessionStorage.removeItem('yamashishi_auth_tried');const _cf=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_auth_u=; path=/; max-age=0; SameSite=Lax'+_cf;window.parent.document.cookie='yamashishi_auth_t=; path=/; max-age=0; SameSite=Lax'+_cf;}catch(e){}"
+    st.session_state["_pending_clear_auth"] = False
+_pending_auth_sb = st.session_state.get("_pending_persist_auth")
+if isinstance(_pending_auth_sb, dict) and _pending_auth_sb.get("u") and _pending_auth_sb.get("t"):
+    _persist_dtok_js += f"try{{const _au={json.dumps(str(_pending_auth_sb['u']))},_at={json.dumps(str(_pending_auth_sb['t']))};window.parent.localStorage.setItem('yamashishi_auth_u',_au);window.parent.localStorage.setItem('yamashishi_auth_t',_at);const _sf2=(window.parent.location.protocol==='https:')?'; Secure':'';window.parent.document.cookie='yamashishi_auth_u='+encodeURIComponent(_au)+'; path=/; max-age=604800; SameSite=Lax'+_sf2;window.parent.document.cookie='yamashishi_auth_t='+encodeURIComponent(_at)+'; path=/; max-age=604800; SameSite=Lax'+_sf2;window.parent.sessionStorage.removeItem('yamashishi_auth_tried');}}catch(e){{}}"
+    st.session_state["_pending_persist_auth"] = None
+
+components.html(f"""<script>(function(){{const doc=window.parent.document;if(doc.hidden)return;{_persist_dtok_js}function closeCustomSidebar(){{try{{const sb=doc.querySelector('section[data-testid="stSidebar"]'),o=doc.getElementById('yamashishi-sidebar-backdrop');if(sb){{sb.setAttribute('aria-expanded','false');sb.style.setProperty('transform','translateX(-120%)','important');sb.style.setProperty('pointer-events','none','important');}}if(o){{o.style.setProperty('display','none','important');o.style.setProperty('pointer-events','none','important');}}window.parent.sessionStorage.setItem('yamashishi_sb_state','closed');}}catch(e){{}}}}function openCustomSidebar(){{try{{const sb=doc.querySelector('section[data-testid="stSidebar"]'),o=doc.getElementById('yamashishi-sidebar-backdrop');if(sb){{sb.setAttribute('aria-expanded','true');sb.style.setProperty('transform','translateX(0)','important');sb.style.setProperty('pointer-events','auto','important');}}if(o){{o.style.setProperty('display','block','important');o.style.setProperty('pointer-events','auto','important');}}window.parent.sessionStorage.setItem('yamashishi_sb_state','open');}}catch(e){{}}}}window.parent._yamashishiCloseSidebar=closeCustomSidebar;window.parent._yamashishiOpenSidebar=openCustomSidebar;function setupCustomSidebar(){{try{{if(!doc.getElementById('yamashishi-custom-sidebar-styles')){{const s=doc.createElement('style');s.id='yamashishi-custom-sidebar-styles';s.textContent=`#yamashishi-floating-sidebar-btn{{position:fixed!important;top:8px!important;left:10px!important;z-index:2147483647!important;display:flex!important;align-items:center!important;justify-content:center!important;gap:4px!important;height:28px!important;padding:0 10px 0 8px!important;background:rgba(11,15,25,0.92)!important;border:1.5px solid rgba(56,189,248,0.55)!important;border-radius:8px!important;cursor:pointer!important;box-shadow:0 4px 14px rgba(0,0,0,0.65),0 0 10px rgba(56,189,248,0.2)!important;user-select:none!important;transition:all 0.12s ease!important;color:#7dd3fc!important;pointer-events:auto!important;outline:none!important;-webkit-tap-highlight-color:transparent!important;}}#yamashishi-floating-sidebar-btn:hover{{border-color:#38bdf8!important;color:#ffffff!important;}}#yamashishi-floating-sidebar-btn:active{{border-color:#fde047!important;color:#fde047!important;transform:scale(0.96)!important;}}#yamashishi-floating-sidebar-btn svg{{width:15px!important;height:15px!important;}}#yamashishi-floating-sidebar-btn span{{font-family:'JetBrains Mono',monospace!important;font-size:11px!important;font-weight:800!important;letter-spacing:0.6px!important;}}#yamashishi-sidebar-backdrop{{position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;background:rgba(0,0,0,0.45)!important;backdrop-filter:blur(2px)!important;z-index:999990!important;display:none;pointer-events:auto!important;cursor:pointer!important;}}`;doc.head.appendChild(s);}}let o=doc.getElementById('yamashishi-sidebar-backdrop');if(!o){{o=doc.createElement('div');o.id='yamashishi-sidebar-backdrop';doc.body.appendChild(o);}}o.onclick=function(e){{e.preventDefault();e.stopPropagation();window.parent._yamashishiCloseSidebar();}};let b=doc.getElementById('yamashishi-floating-sidebar-btn');if(!b){{b=doc.createElement('div');b.id='yamashishi-floating-sidebar-btn';b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg><span>MENU</span>';doc.body.appendChild(b);}}b.onclick=function(e){{e.preventDefault();e.stopPropagation();const sb=doc.querySelector('section[data-testid="stSidebar"]');const isOpen=sb&&(sb.getAttribute('aria-expanded')==='true'||window.parent.sessionStorage.getItem('yamashishi_sb_state')==='open');if(isOpen){{window.parent._yamashishiCloseSidebar();}}else{{window.parent._yamashishiOpenSidebar();}}}};if(!window.parent._yamashishiSidebarBound){{window.parent._yamashishiSidebarBound=true;doc._yamashishiOutsideHandler=function(e){{const sb=doc.querySelector('section[data-testid="stSidebar"]'),btn=doc.getElementById('yamashishi-floating-sidebar-btn');const isOpen=sb&&(sb.getAttribute('aria-expanded')==='true'||window.parent.sessionStorage.getItem('yamashishi_sb_state')==='open');if(!isOpen)return;const t=e.target;if((sb&&sb.contains(t))||(btn&&btn.contains(t))||(t&&t.closest&&t.closest('[data-baseweb="popover"],[data-baseweb="menu"],[role="listbox"],ul[role="listbox"]')))return;window.parent._yamashishiCloseSidebar();}};doc.addEventListener('pointerdown',doc._yamashishiOutsideHandler,true);doc.addEventListener('click',doc._yamashishiOutsideHandler,true);}}{force_close_js}if(window.parent.sessionStorage.getItem('yamashishi_sb_state')==='open'){{openCustomSidebar();}}else{{closeCustomSidebar();}}}}catch(e){{}}}}function fixTopNav(){{try{{const m=doc.querySelector('.top-nav-marker');if(!m)return;let bx=m.closest('[data-testid="stVerticalBlockBorderWrapper"]')||m.closest('[data-testid="stVerticalBlock"]');if(bx&&bx.querySelector('button'))bx.classList.add('fixed-top-nav-bar');}}catch(e){{}}}}setupCustomSidebar();fixTopNav();function scrollToTopAbsolute(){{try{{if(doc.hidden)return;try{{window.parent.scrollTo({{top:0,left:0,behavior:'instant'}});}}catch(e){{try{{window.parent.scrollTo(0,0);}}catch(e2){{}}}}[doc.documentElement,doc.body,doc.querySelector('section.main'),doc.querySelector('[data-testid="stMain"]'),doc.querySelector('[data-testid="stAppViewContainer"]'),doc.querySelector('.main')].forEach(el=>{{if(el){{try{{el.scrollTop=0;}}catch(e){{}}}}}});const ta=doc.getElementById('page_top_anchor');if(ta&&typeof ta.scrollIntoView==='function')try{{ta.scrollIntoView({{behavior:'instant',block:'start'}});}}catch(e){{}}}}catch(e){{}}}}if({st.session_state['scroll_top_trig']}>0&&window.parent._lastScrollTrig!=={st.session_state['scroll_top_trig']}){{window.parent._lastScrollTrig={st.session_state['scroll_top_trig']};scrollToTopAbsolute();if(window.parent.requestAnimationFrame){{window.parent.requestAnimationFrame(scrollToTopAbsolute);}}setTimeout(scrollToTopAbsolute,60);setTimeout(scrollToTopAbsolute,220);}}{scroll_target_js}}})();</script>""", height=0)
+
+@st.cache_data(ttl=120)
+def _count_sb_ledgers_cached() -> tuple:
+    return (storage_kv.supabase_rest_count_prefix("fwd_ledger::"), storage_kv.supabase_rest_count_prefix("dd_ledger::"))
+
+def _compute_real_audit_metrics() -> dict:
+    err_list_all = get_system_error_logs()
+    err_cnt = len(err_list_all)
+    bg_save_err_cnt = sum(1 for e in err_list_all if isinstance(e, dict) and str(e.get("module", "")).startswith("bg_save_"))
+    sim_pen = int(st.session_state.get("last_audit_similarity_penalty", 0))
+    gem_ok = bool(load_gemini_cfg().get("api_key"))
+    has_sb = bool(_get_supabase_config()[0])
+    sb_st = storage_kv.get_supabase_status()
+    sb_last_ok, sb_last_err = str(sb_st.get("last_ok_at", "")), str(sb_st.get("last_err", ""))
+    sb_ok = bool(has_sb and not sb_last_err)
+    mm_cfg = load_moomoo_cfg()
+    mm_set = bool(mm_cfg.get("app_key") and mm_cfg.get("private_key"))
+    mm_diag_snap = moomoo_client.get_moomoo_diag_snapshot()
+    mm_diag_err = any(not bool(v.get("ok")) for v in mm_diag_snap.values()) if mm_diag_snap else False
+    fwd_cnt = storage_kv.count_kv_keys_prefix("fwd_ledger::")
+    dd_cnt = storage_kv.count_kv_keys_prefix("dd_ledger::")
+    sb_fwd_cnt, sb_dd_cnt = _count_sb_ledgers_cached() if has_sb else (-1, -1)
+    legacy_ledger = db_get("daily_forward_ledger", {})
+    legacy_cnt = len(legacy_ledger) if isinstance(legacy_ledger, dict) else 0
+    health_score = 100 - err_cnt * 2 - sim_pen - (0 if gem_ok else 10) - (10 if not has_sb else (15 if sb_last_err else 0)) - (10 if not mm_set else (10 if mm_diag_err else 0))
+    return {"health_score": int(np.clip(health_score, 0, 100)), "err_cnt": err_cnt, "bg_save_err_cnt": bg_save_err_cnt, "sim_pen": sim_pen, "gem_ok": gem_ok, "sb_ok": sb_ok, "sb_last_ok": sb_last_ok, "sb_last_err": sb_last_err, "mm_set": mm_set, "mm_diag_err": mm_diag_err, "ledger_entries": fwd_cnt, "dd_ledger_entries": dd_cnt, "sb_ledger_entries": sb_fwd_cnt, "sb_dd_ledger_entries": sb_dd_cnt, "legacy_ledger_entries": legacy_cnt}
+
+def render_disclaimer_footer():
+    st.markdown('<div class="disclaimer-banner"><b>⚖️ 重要免責事項・法的表示</b><br>本システム「YAMASHISHI LAB」が提供するすべての指標および売買プランは、過去の5分足・日足・週足四本値および出来高(OHLCV)データと数理アルゴリズムに基づく研究シミュレーション・情報提供を目的としたものであり、特定の有価証券の売買推奨や投資助言を行うものではありません。株式投資（特に信用取引・空売り）には元本割れや元本超過損・市場変動のリスクが伴います。最終的な投資判断および資金配分は、必ず利用者ご自身の自己責任にて行ってください。</div>', unsafe_allow_html=True)
+
+def render_user_manual_page():
+    st.markdown('<div class="glass-header" style="border-left:4px solid #38bdf8;"><div style="font-size:18px;font-weight:800;color:#f8fafc;">📖 YAMASHISHI LAB 公式説明書・用語＆アルゴリズム辞典</div><div style="font-size:11.5px;color:#94a3b8;margin-top:4px;">銘柄カードに表示される独自指標・執行グレード・3階層MTF・チャート記号・リークフリー検証の意味と実戦での使い方をわかりやすく解説します。</div></div>', unsafe_allow_html=True)
+    st.button("⬅️ メイン画面に戻る", key="manual_back_top", use_container_width=True, type="primary", on_click=_cb_open_page, args=("TOP",))
+    q_kw = st.text_input("🔍 分からない用語・記号を検索 (例: Grade, VWAP, SQN, HVN, RVOL, OB, Fusion)", placeholder="キーワードを入力すると該当解説だけをリアルタイム絞り込み表示します...", key="manual_search_input").strip().lower()
+    manual_sections = [
+        {"tab": "🚦 1. 執行品質グレード＆5条件ゲート・DD統合", "items": [
+            ("🔥 LAB × DEEP DIVE 双方向統合（Fusion期待度＆同期判定）", "上位足・日足・5分足60日を評価する『YAMASHISHI LAB』と、当日5分足軌道・CVD・30分3分岐を解析する『DEEP DIVE』を双方向連動させた統合判定です。", "【実戦の目安】DEEP DIVEで解析した銘柄はLABのチャート・OCOチケット・5名監査官へ自動反映されます。"),
+            ("🟢 Grade-A / 🔵 Grade-B / 🟡 Grade-C", "5つの定量条件（MTF・効率性ER・優位差・RVOL・ヒゲ）の達成度で分類。Grade-Aは全5条件クリア、Grade-Bは4条件、Grade-Cは様子見推奨です。", "【実戦の目安】新規エントリーはGrade-A/Bを基本とし、Grade-Cは見送り待機します。")
+        ]},
+        {"tab": "⚛️ 2. 3階層MTF（週足10Y×日足2Y×5分足60D）", "items": [
+            ("第1層 週足10Y / 第2層 日足2Y / 第3層 5分足60D", "長期POC・CAGR・200週MAで大局を、MA25/75/200・MACD・出来高分布(LVN/HVN)で中期トレンドを、5分足VWAP・OR15で執行タイミングを判定します。", "【良い例】週足10年POCの上・日足強気PO・5分足VWAP上。")
+        ]},
+        {"tab": "📊 3. チャート＆クオンツ指標", "items": [
+            ("VWAP ±1σ/2σ・OR15・PDH/PDL・LVN/HVN・OB支持帯", "VWAPは当日平均約定価格、OR15は寄付き15分の高安レンジ、HVNはしこり壁、LVNは上値真空地帯、OB支持帯は大口買い起点です。", "【実戦の見方】買いは『VWAP〜+1σへの押し目反発』が理想。+2σ超えの成行飛びつきは厳禁。"),
+            ("WKB突破率・Kyle-λ・VPIN・CLV・Hurst・SQN", "突破確率・ステルス吸収・毒性フロー・資金フローZ・トレンド持続性・システム品質指数(SQN)を組み合わせて評価します。", "【数値の目安】Hurst 0.55以上・PF 1.5以上・SQN 1.6以上が安定の目安。")
+        ]}
+    ]
+    total_hits = 0
+    for sec in manual_sections:
+        matched_items = [(t, d, tip) for t, d, tip in sec["items"] if not q_kw or (q_kw in t.lower() or q_kw in d.lower() or q_kw in tip.lower())]
+        if not matched_items: continue
+        total_hits += len(matched_items)
+        with st.expander(f"{sec['tab']} （{len(matched_items)}項目）", expanded=True):
+            for t, d, tip in matched_items:
+                st.markdown(f'<div class="manual-card"><div style="font-size:13.5px;font-weight:800;color:#38bdf8;margin-bottom:4px;">{html.escape(t)}</div><div style="font-size:12px;color:#e2e8f0;line-height:1.68;">{html.escape(d)}</div><div style="font-size:11.5px;color:#6ee7b7;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.32);border-radius:6px;padding:5px 9px;margin-top:6px;font-weight:700;">{html.escape(tip)}</div></div>', unsafe_allow_html=True)
+    if total_hits == 0: st.warning(f"「{html.escape(q_kw)}」に一致する用語が見つかりませんでした。")
+    st.button("⬅️ メイン画面に戻る", key="manual_back_bottom", use_container_width=True, type="primary", on_click=_cb_open_page, args=("TOP",))
+    render_disclaimer_footer()
 
 with st.sidebar:
     cu = st.session_state.get("authenticated_user", "")
@@ -1246,30 +1808,23 @@ with st.sidebar:
     with st.expander("🎯 投資スタイル ＆ 3大コア・エンジン選択", expanded=True):
         style_list = ["⚡ デイトレード (前場・後場の波及を狙う)", "🚀 スキャルピング (秒〜分単位のモメンタム)", "📈 スイングトレード (数日〜数週間のトレンド)", "💎 バイ＆ホールド (中長期・IPO分散投資)"]
         cur_style_saved = st.session_state.get("investment_style_choice", style_list[0])
-        if "_prev_style_for_council" not in st.session_state:
-            st.session_state["_prev_style_for_council"] = cur_style_saved
+        if "_prev_style_for_council" not in st.session_state: st.session_state["_prev_style_for_council"] = cur_style_saved
         idx = style_list.index(cur_style_saved) if cur_style_saved in style_list else 0
         investment_style = st.selectbox("トレードスタイル", style_list, index=idx, key="investment_style_choice")
         if investment_style != st.session_state.get("_prev_style_for_council"):
-            st.session_state["council_threads"] = {}
-            st.session_state["council_meta"] = {}
-            st.session_state["_prev_style_for_council"] = investment_style
+            st.session_state["council_threads"] = {}; st.session_state["council_meta"] = {}; st.session_state["_prev_style_for_council"] = investment_style
         st.caption(f"選択中: **{investment_style.split(' ')[1]}**")
         st.markdown("<hr style='margin:8px 0; border-color:rgba(56,189,248,0.2);'><b>3大コア・エンジン（週足10Y×日足2Y×5分足60D連動）</b>", unsafe_allow_html=True)
         BOOST_MAP = {"⚛️ 量子ボラティリティ＆BBスクイーズ突破 (WKB・位相・Exp-Ratio)": "core_vol", "🏛️ 機関ミクロ需給＆ステルス吸収 (Kyle-λ・Hurst・BVC-VPIN・CLV)": "core_inst", "🔥 初動モメンタム＆ヒゲ拒絶スパイク (時間帯RVOL・Vol-Spike・WRV・報道熱量)": "core_mom"}
         ac_b = {k for l, k in BOOST_MAP.items() if st.checkbox(l, value=st.session_state.get(f"chk_{k}", True), key=f"chk_{k}")}
-        if not ac_b:
-            ac_b = {"core_vol", "core_inst", "core_mom"}
+        if not ac_b: ac_b = {"core_vol", "core_inst", "core_mom"}
         st.markdown("<hr style='margin:8px 0; border-color:rgba(56,189,248,0.2);'><b>🔋 無料API枠保護設定</b>", unsafe_allow_html=True)
         api_saver_mode = st.checkbox("節約モード：AI合議はボタン押下時のみ生成する", value=bool(st.session_state.get("chk_api_saver_mode", True)), key="chk_api_saver_mode")
 
     with st.expander("💰 資金管理＆選抜フィルタ", expanded=False):
-        if "total_capital_input" not in st.session_state:
-            st.session_state["total_capital_input"] = int(user_saved_prefs.get("total_capital", 1000000))
-        if "risk_tolerance_input" not in st.session_state:
-            st.session_state["risk_tolerance_input"] = float(user_saved_prefs.get("risk_tolerance_pct", 2.0))
-        if "survival_cut_input" not in st.session_state:
-            st.session_state["survival_cut_input"] = int(user_saved_prefs.get("survival_cut_pct", 75))
+        if "total_capital_input" not in st.session_state: st.session_state["total_capital_input"] = int(user_saved_prefs.get("total_capital", 1000000))
+        if "risk_tolerance_input" not in st.session_state: st.session_state["risk_tolerance_input"] = float(user_saved_prefs.get("risk_tolerance_pct", 2.0))
+        if "survival_cut_input" not in st.session_state: st.session_state["survival_cut_input"] = int(user_saved_prefs.get("survival_cut_pct", 75))
         total_capital = st.number_input("総投資資金 (円)", min_value=10000, max_value=1000000000, step=50000, key="total_capital_input")
         risk_tolerance_pct = st.slider("1トレード許容リスク (%)", 0.5, 5.0, step=0.5, key="risk_tolerance_input")
         survival_cut_pct = st.slider("選抜合格率 (%)", 40, 100, step=5, key="survival_cut_input")
@@ -1278,8 +1833,87 @@ with st.sidebar:
         prefs_payload = {"investment_style": investment_style, "active_boosts": sorted(list(ac_b)), "total_capital": int(total_capital), "risk_tolerance_pct": float(risk_tolerance_pct), "survival_cut_pct": int(survival_cut_pct), "api_saver_mode": bool(api_saver_mode)}
         prefs_hash = hashlib.md5(json.dumps({"user": cu, "prefs": prefs_payload}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         if st.session_state.get("_last_saved_prefs_hash") != prefs_hash:
-            save_user_prefs(cu, prefs_payload)
-            st.session_state["_last_saved_prefs_hash"] = prefs_hash
+            save_user_prefs(cu, prefs_payload); st.session_state["_last_saved_prefs_hash"] = prefs_hash
+
+    st.markdown("<br>", unsafe_allow_html=True)
+    if st.button("🚪 ログアウト", use_container_width=True):
+        cu_l, db_l = st.session_state.get("authenticated_user"), load_mem()
+        if cu_l in db_l:
+            db_l[cu_l]["last_seen_ts"] = 0; db_l[cu_l]["tok_ver"] = int(db_l[cu_l].get("tok_ver", 0)) + 1; db_set("mem", db_l, sync_supabase=True)
+        st.session_state["authenticated_user"] = None; st.session_state["_pending_clear_auth"] = True; st.session_state["_pending_persist_auth"] = None; st.session_state["_last_persisted_auth_tok"] = ""
+        for _qk in ("u", "t", "page", "code", "style", "dtok", "ot_u", "ot_e", "ot_s"): st.query_params.pop(_qk, None)
+        st.rerun()
+
+def _render_factor_ablation_audit_expander():
+    with st.expander("🧪 ファクター寄与・Rank IC・自動重み補正＆TOP5フォワード実績", expanded=False):
+        af_w = load_auto_factor_weights()
+        st.markdown(f'<div style="margin-top:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.3);border-radius:7px;padding:7px 10px;font-size:11px;font-family:\'JetBrains Mono\',monospace;">🧬 QuantG 自動ファクター重み (N={af_w.get("sample_n",0)} / 更新:{html.escape(af_w.get("updated_at","-"))}): Vol=<b>{af_w.get("core_vol",1.0):.2f}</b> / Inst=<b>{af_w.get("core_inst",1.0):.2f}</b> / Mom=<b>{af_w.get("core_mom",1.0):.2f}</b> / 1D=<b>{af_w.get("daily_1d",1.0):.2f}</b> / 10Y=<b>{af_w.get("weekly_10y",1.0):.2f}</b></div>', unsafe_allow_html=True)
+        af_stats = db_get("daily_top5_verify_stats", {})
+        if isinstance(af_stats, dict) and int(af_stats.get("n_days", 0)) > 0:
+            st.markdown(f'<div style="margin-top:6px;background:rgba(15,23,42,0.85);border:1px solid rgba(250,204,21,0.35);border-radius:7px;padding:7px 10px;font-size:11px;font-family:\'JetBrains Mono\',monospace;">📌 ALPHA FORGE 毎朝TOP5答え合わせ (N={int(af_stats.get("n_days",0))}日): 勝率=<b>{float(af_stats.get("win_rate_pct",0.0)):.1f}%</b> / 平均リターン=<b>{float(af_stats.get("avg_ret_pct",0.0)):+.2f}%</b> / 累計=<b>{float(af_stats.get("cum_ret_pct",0.0)):+.2f}%</b></div>', unsafe_allow_html=True)
+        pwf = db_get("last_portfolio_wf_stats", {})
+        if isinstance(pwf, dict) and int(pwf.get("n_trades", 0)) > 0:
+            st.markdown(f'<div style="margin-top:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(16,185,129,0.35);border-radius:7px;padding:8px 10px;font-size:11.5px;font-family:\'JetBrains Mono\',monospace;">ユニバース全体ポートフォリオ検証 (N={int(pwf.get("n_trades",0))}): 勝率=<b>{float(pwf.get("win_rate_pct",0.0)):.1f}%</b> ｜ 期待R=<b>{float(pwf.get("expectancy_r",0.0)):+.2f}R</b> ｜ PF(R)=<b>{float(pwf.get("pf_r",0.0)):.2f}</b> ｜ 累計=<b>{float(pwf.get("total_r",0.0)):+.2f}R</b> ｜ 最大DD=<b>{float(pwf.get("max_dd_r",0.0)):.2f}R</b></div>', unsafe_allow_html=True)
+
+def render_admin_control_center():
+    adm_c_page = ADMIN_EMAIL.strip().lower()
+    st.markdown("### 👑 統合管理コントロールセンター (MASTER TERMINAL)")
+    st.button("⬅️ メイン画面に戻る", use_container_width=True, type="primary", on_click=_cb_open_page, args=("TOP",))
+    db_dd_chk = load_mem()
+    dd_wait_cnt = sum(1 for u in db_dd_chk.values() if u.get("deep_dive_status") == "pending")
+    tab_gemini_sys, tab_users, tab_employment, tab_apply_wait, tab_dd_wait, tab_error_logs = st.tabs([
+        "🔑 Gemini / moomoo API・システム設定", "👥 会員情報管理", "🧠 クオンツエンジン稼働状態＆データ整合性監査",
+        "📩 会員申し込み審査", f"🔥 ディープサーチ申請待ち ({dd_wait_cnt})", "⚠️ システムエラーログ"
+    ])
+    with tab_gemini_sys:
+        st.markdown("#### 🔵 Google Gemini API 暗号化設定")
+        gem_cur = load_gemini_cfg(); cur_m, cur_k = gem_cur.get("model", "gemini-3-flash-preview"), gem_cur.get("api_key", "")
+        in_gem_key = sanitize_api_key(st.text_input("🔑 Google Gemini API Key (AQ.〜 または AIza〜)", value=cur_k, type="password", key="admin_gem_key_input"))
+        in_gem_mod = st.selectbox("🧠 デフォルト Gemini モデル選択", GEMINI_MODELS, index=GEMINI_MODELS.index(cur_m) if cur_m in GEMINI_MODELS else 0, format_func=lambda m: GEMINI_MODEL_DISPLAY_NAMES.get(m, m), key="admin_gem_mod_select")
+        col_g1, col_g2 = st.columns([1, 1])
+        if col_g1.button("💾 Gemini API設定を暗号化保存", type="primary", use_container_width=True): save_llm_encrypted(in_gem_mod, in_gem_key); st.success("✅ Gemini API設定を暗号化保存しました。")
+        if col_g2.button("⚡ Gemini API 接続テスト実行", use_container_width=True):
+            ok, t_msg = test_single_llm_api(in_gem_mod, in_gem_key)
+            st.success(f"✅ {t_msg}") if ok else st.error(f"❌ 接続テスト失敗:\n{t_msg}")
+        st.markdown("<hr style='margin:14px 0; border-color:rgba(56,189,248,0.25);'><h4>🐂 moomoo証券 API 暗号化設定</h4>", unsafe_allow_html=True)
+        mm_cur = load_moomoo_cfg()
+        in_mm_ak = st.text_input("🔑 moomoo AppKey ID", value=mm_cur.get("app_key", ""), type="password", key="admin_mm_ak_input")
+        in_mm_pk = st.text_area("🔐 moomoo Private Key PEM全文", value=mm_cur.get("private_key", ""), height=95, key="admin_mm_pk_input")
+        in_mm_url = st.text_input("🌐 REST Base URL", value=mm_cur.get("base_url", "https://webapi.moomoo.com"), key="admin_mm_url_input")
+        if st.button("💾 moomoo API設定を暗号化保存", use_container_width=True): save_moomoo_encrypted(in_mm_ak, in_mm_pk, True, in_mm_url); st.success("✅ 保存しました。")
+    with tab_users:
+        st.markdown("#### 📋 登録済み会員一覧")
+        db_m = load_mem()
+        rows = "".join([f"<tr><td><b>{html.escape(u.get('name',''))}</b></td><td>{html.escape(em)}</td><td>{html.escape(u.get('status',''))}</td></tr>" for em, u in list(db_m.items())[:200]])
+        st.markdown(f'<div class="admin-table-container"><table class="admin-table"><thead><tr><th>お名前</th><th>メールアドレス</th><th>状態</th></tr></thead><tbody>{rows}</tbody></table></div>', unsafe_allow_html=True)
+    with tab_employment:
+        audit_m = _compute_real_audit_metrics()
+        st.info(f"📊 システム整合性スコア: {audit_m['health_score']}点 ｜ 例外ログ件数: {audit_m['err_cnt']}件")
+        _render_factor_ablation_audit_expander()
+    with tab_apply_wait:
+        db_all = load_mem(); pending = {em: u for em, u in db_all.items() if u.get("status") == "pending"}
+        if pending:
+            for pem, pu in list(pending.items()):
+                cb1, cb2 = st.columns(2)
+                if cb1.button(f"✅ 承認 ({pu.get('name','')})", key=f"appr_{pem}", use_container_width=True): db_all[pem]["status"] = "approved"; db_set("mem", db_all, sync_supabase=True); st.rerun()
+                if cb2.button(f"🚫 却下 ({pu.get('name','')})", key=f"rej_{pem}", use_container_width=True): del db_all[pem]; db_set("mem", db_all, sync_supabase=True); st.rerun()
+        else: st.info("承認待ちの新規申請はありません。")
+    with tab_dd_wait:
+        db_all = load_mem(); dd_pending = {em: u for em, u in db_all.items() if u.get("deep_dive_status") == "pending"}
+        if dd_pending:
+            for pem, pu in list(dd_pending.items()):
+                dc1, dc2 = st.columns(2)
+                if dc1.button(f"✅ 許可 ({pu.get('name','')})", key=f"dd_ok_{pem}", use_container_width=True): db_all[pem]["deep_dive_status"] = "approved"; db_all[pem]["deep_dive_allowed"] = True; db_set("mem", db_all, sync_supabase=True); st.rerun()
+                if dc2.button(f"🚫 却下 ({pu.get('name','')})", key=f"dd_ng_{pem}", use_container_width=True): db_all[pem]["deep_dive_status"] = "none"; db_all[pem]["deep_dive_allowed"] = False; db_set("mem", db_all, sync_supabase=True); st.rerun()
+        else: st.info("現在、ディープサーチ利用権限の申請待ちはありません。")
+    with tab_error_logs:
+        err_list = get_system_error_logs()
+        if err_list:
+            if st.button("🗑️ 全消去", use_container_width=True): clear_system_error_logs(); st.rerun()
+            rows_err = "".join([f"<tr><td>{html.escape(e.get('time','-'))}</td><td>{html.escape(e.get('module','-'))}</td><td>{html.escape(str(e.get('message','-'))[:60])}</td></tr>" for e in err_list[:20]])
+            st.markdown(f'<div class="admin-table-container"><table class="admin-table"><thead><tr><th>日時</th><th>モジュール</th><th>メッセージ</th></tr></thead><tbody>{rows_err}</tbody></table></div>', unsafe_allow_html=True)
+        else: st.success("🎉 エラーはありません。")
+    render_disclaimer_footer()
 # === app.py PART 1/5 END ===
 # === app.py PART 2/5 START ===
 def _parse_news_age_hours(pub_str: str, default_tz=None) -> float:
