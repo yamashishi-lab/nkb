@@ -1,0 +1,30 @@
+name: Deploy Reflex App
+
+on:
+  push:
+    branches:
+      - reflex-v1
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Reflex
+        run: |
+          python -m pip install --upgrade pip
+          pip install reflex
+
+      - name: Deploy to Reflex Cloud
+        env:
+          REFLEX_AUTH_TOKEN: ${{ secrets.REFLEX_AUTH_TOKEN }}
+        run: |
+          reflex deploy --no-interactive
