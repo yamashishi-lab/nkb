@@ -27,4 +27,4 @@ jobs:
         env:
           REFLEX_AUTH_TOKEN: ${{ secrets.REFLEX_AUTH_TOKEN }}
         run: |
-          reflex deploy --no-interactive
+          reflex deploy --no-interactive --token "$REFLEX_AUTH_TOKEN"
