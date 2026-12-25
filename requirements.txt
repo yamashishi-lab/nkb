@@ -3,3 +3,4 @@ yfinance
 pandas
 numpy
 cryptography
+reflex>=0.11.0
