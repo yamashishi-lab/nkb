@@ -1,6 +1,5 @@
-streamlit
-yfinance
+streamlit==1.69.0
+yfinance==1.9.0
 pandas
 numpy
 cryptography
-reflex>=0.11.0
