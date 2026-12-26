@@ -1855,13 +1855,14 @@ def render_admin_control_center():
     st.button("⬅️ メイン画面に戻る", use_container_width=True, type="primary", on_click=_cb_open_page, args=("TOP",))
     db_dd_chk = load_mem()
     dd_wait_cnt = sum(1 for u in db_dd_chk.values() if u.get("deep_dive_status") == "pending")
-    tab_gemini_sys, tab_users, tab_employment, tab_apply_wait, tab_dd_wait, tab_error_logs = st.tabs([
+    tab_gemini_sys, tab_users, tab_employment, tab_apply_wait, tab_dd_wait, tab_error_logs, tab_ai_trader = st.tabs([
         "🔑 Gemini / moomoo API・システム設定",
         "👥 会員情報管理",
         "🧠 クオンツエンジン稼働状態＆データ整合性監査",
         "📩 会員申し込み審査",
         f"🔥 ディープサーチ申請待ち ({dd_wait_cnt})",
         "⚠️ システムエラーログ",
+        "🤖 AI Trader (自分専用)",
     ])
     with tab_gemini_sys:
         has_sec_secret = storage_kv.is_secret_key_persistent()
@@ -2109,6 +2110,10 @@ def render_admin_control_center():
             st.markdown(f'<div class="admin-table-container"><table class="admin-table"><thead><tr><th>日時</th><th>モジュール</th><th>例外</th><th>回数</th><th>メッセージ</th></tr></thead><tbody>{rows_err}</tbody></table></div>', unsafe_allow_html=True)
         else:
             st.success("🎉 エラーはありません。")
+
+    with tab_ai_trader:
+        from ai_trader.ui_panel import render_ai_trader_panel
+        render_ai_trader_panel()
     render_disclaimer_footer()
 # === app.py PART 1/5 END ===
 # === app.py PART 2/5 START ===
