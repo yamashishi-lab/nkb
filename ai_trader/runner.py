@@ -10,6 +10,7 @@ import requests
 from ai_trader.agents_jp import run_jp_agents
 from ai_trader.agents_us import run_us_agents
 from ai_trader.llm_client import LLMClient
+from ai_trader.reviewer import append_decision_log, review_pending_decisions
 from ai_trader.risk_guard import RiskConfig
 
 JST = timezone(timedelta(hours=9))
@@ -27,6 +28,8 @@ TARGET_MARKET = os.getenv("TARGET_MARKET", "auto").strip().lower()
 # Supabase kv_store で使用するキー名
 STATUS_KV_KEY = "ai_trader_last_run"
 ACCOUNT_KV_KEY = "ai_trader_account_state"
+HISTORY_KV_KEY = "ai_trader_history"
+REVIEW_SUMMARY_KV_KEY = "ai_trader_review_summary"
 
 
 def _sanitize_json_obj(obj: Any) -> Any:
@@ -146,6 +149,13 @@ def main():
         account_state = _default_account_state(market)
         print(f"[Info] 初期仮想口座ステートを作成しました: key={account_key}")
 
+    # 市場別の過去判断履歴を読み込み
+    history_key = f"{HISTORY_KV_KEY}_{market}"
+    review_summary_key = f"{REVIEW_SUMMARY_KV_KEY}_{market}"
+    history = load_kv_from_supabase(history_key)
+    if not isinstance(history, list):
+        history = []
+
     if not llm.is_ready:
         result = {
             "market": market,
@@ -163,13 +173,26 @@ def main():
         result = run_us_agents(llm=llm, account_state=account_state, risk_config=risk_config)
         result["executed_at_jst"] = now_jst.strftime("%Y-%m-%d %H:%M:%S")
 
+    # 過去判断の自動振り返り・採点 ＋ 今回の判断を履歴に追記
+    reviewed_history, review_summary = review_pending_decisions(
+        history=history,
+        now_jst=now_jst,
+        min_elapsed_days=3,
+        threshold_pct=1.5,
+    )
+    updated_history = append_decision_log(reviewed_history, result, max_items=200)
+    review_summary["total_logs"] = len(updated_history)
+    result["review_summary"] = review_summary
+
     print("実行結果:")
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
-    # 実行結果と口座ステートを Supabase へ保存
+    # 実行結果・口座ステート・履歴・採点サマリーを Supabase へ保存
     save_kv_to_supabase(STATUS_KV_KEY, result)
     save_kv_to_supabase(f"{STATUS_KV_KEY}_{market}", result)
     save_kv_to_supabase(account_key, account_state)
+    save_kv_to_supabase(history_key, updated_history)
+    save_kv_to_supabase(review_summary_key, review_summary)
 
 
 if __name__ == "__main__":
