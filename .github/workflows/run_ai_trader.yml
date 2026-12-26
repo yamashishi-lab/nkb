@@ -53,7 +53,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_KEY }}
           SUPABASE_KV_TABLE: ${{ secrets.SUPABASE_KV_TABLE }}
           TARGET_MARKET: ${{ github.event.inputs.market || 'auto' }}
         run: |
