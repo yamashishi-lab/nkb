@@ -1,0 +1,60 @@
+name: Run AI Trader (Shadow Mode)
+
+on:
+  # 手動実行ボタン（GitHubアプリ / WebのActionsタブからテスト可能）
+  workflow_dispatch:
+    inputs:
+      market:
+        description: "実行する市場を選択 (auto / jp / us)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - jp
+          - us
+
+  # 定期実行（UTC指定）
+  # 日本時間(JST) = UTC + 9時間
+  schedule:
+    # 1) 日本株用: 平日 15:45 JST（東証引け後）= 06:45 UTC
+    - cron: "45 6 * * 1-5"
+    # 2) 米国株用: 平日 23:00 JST（冬時間寄り付き後 / 夏時間は22:30開始）= 14:00 UTC
+    - cron: "0 14 * * 1-5"
+    # 3) 米国株用: 火〜土 06:30 JST（引け後振り返り）= 月〜金 21:30 UTC
+    - cron: "30 21 * * 1-5"
+
+# 同時実行による二重書き込み・競合を防止
+concurrency:
+  group: ai-trader-runner
+  cancel-in-progress: false
+
+jobs:
+  run-ai-trader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install minimal dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests yfinance pandas numpy google-genai
+
+      - name: Run ai_trader/runner.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_KV_TABLE: ${{ secrets.SUPABASE_KV_TABLE }}
+          TARGET_MARKET: ${{ github.event.inputs.market || 'auto' }}
+        run: |
+          python -m ai_trader.runner
