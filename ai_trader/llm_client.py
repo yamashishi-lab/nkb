@@ -12,7 +12,7 @@ except Exception:
     types = None
     _HAS_GENAI = False
 
-DEFAULT_MODEL = os.getenv("AI_TRADER_GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+DEFAULT_MODEL = os.getenv("AI_TRADER_GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
 
 
 def _extract_json_block(text: str) -> Optional[Dict[str, Any]]:
