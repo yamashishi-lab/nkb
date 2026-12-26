@@ -3,15 +3,19 @@ import math
 import os
 import urllib.parse
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 import requests
 
 from ai_trader.agents_jp import run_jp_agents
 from ai_trader.agents_us import run_us_agents
 from ai_trader.llm_client import LLMClient
-from ai_trader.reviewer import append_decision_log, review_pending_decisions
-from ai_trader.risk_guard import RiskConfig
+from ai_trader.reviewer import (
+    append_decision_log,
+    review_pending_decisions,
+    settle_account_from_reviews,
+)
+from ai_trader.risk_guard import build_stage_risk_config
 
 JST = timezone(timedelta(hours=9))
 
@@ -51,7 +55,9 @@ def _default_account_state(market: str) -> Dict[str, Any]:
         "currency": "JPY" if market == "jp" else "USD",
         "open_positions": [],
         "daily_pnl_pct": 0.0,
+        "last_pnl_date": datetime.now(JST).strftime("%Y-%m-%d"),
         "consecutive_losses": 0,
+        "last_loss_at_jst": "",
     }
 
 
@@ -59,20 +65,15 @@ def detect_market(now_jst: datetime) -> str:
     """現在時刻（JST）から実行対象市場を自動判定する"""
     if TARGET_MARKET in ("jp", "us"):
         return TARGET_MARKET
-
     hour = now_jst.hour
-    # 15:00〜18:59 JST は日本株（引け後バッチ）
     if 15 <= hour <= 18:
         return "jp"
-    # それ以外（夜間〜早朝）は米国株
     return "us"
 
 
 def load_kv_from_supabase(key: str) -> Any:
-    """Supabase REST API (kv_store: key, val) から値を取得する"""
     if not SUPABASE_URL or not SUPABASE_KEY:
         return None
-
     encoded_key = urllib.parse.quote(str(key), safe="")
     endpoint = f"{SUPABASE_URL}/rest/v1/{KV_TABLE}?key=eq.{encoded_key}&select=val&limit=1"
     headers = {
@@ -81,7 +82,6 @@ def load_kv_from_supabase(key: str) -> Any:
         "Accept": "application/json",
         "User-Agent": "YamashishiLab/3.0",
     }
-
     try:
         res = requests.get(endpoint, headers=headers, timeout=10)
         if res.status_code != 200:
@@ -99,11 +99,9 @@ def load_kv_from_supabase(key: str) -> Any:
 
 
 def save_kv_to_supabase(key: str, payload: Any) -> bool:
-    """Supabase REST API (kv_store: key, val, updated_at) へ UPSERT する"""
     if not SUPABASE_URL or not SUPABASE_KEY:
         print(f"[Info] SUPABASE_URL / KEY 未設定のため保存をスキップします: key={key}")
         return False
-
     endpoint = f"{SUPABASE_URL}/rest/v1/{KV_TABLE}?on_conflict=key"
     headers = {
         "apikey": SUPABASE_KEY,
@@ -117,7 +115,6 @@ def save_kv_to_supabase(key: str, payload: Any) -> bool:
         "val": json.dumps(_sanitize_json_obj(payload), ensure_ascii=False, allow_nan=False),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-
     try:
         res = requests.post(endpoint, headers=headers, json=body, timeout=10)
         if res.status_code in (200, 201, 204):
@@ -130,6 +127,51 @@ def save_kv_to_supabase(key: str, payload: Any) -> bool:
         return False
 
 
+def _register_new_open_positions(
+    account_state: Dict[str, Any],
+    result: Dict[str, Any],
+    history_logs: List[Dict[str, Any]],
+) -> None:
+    """今回承認された BUY / SHORT シグナルを仮想保有リストへ登録する"""
+    executed_at = str(result.get("executed_at_jst") or "")
+    market = str(result.get("market") or "us").lower()
+    open_positions = [p for p in (account_state.get("open_positions") or []) if isinstance(p, dict)]
+    held_syms = {str(p.get("symbol") or "").upper() for p in open_positions}
+    price_map = result.get("price_map") if isinstance(result.get("price_map"), dict) else {}
+
+    entry_price_by_id = {
+        str(r.get("id") or ""): float(r.get("entry_price") or 0.0)
+        for r in history_logs
+        if isinstance(r, dict) and r.get("entry_price")
+    }
+
+    for dec in (result.get("decisions") or []):
+        if not isinstance(dec, dict):
+            continue
+        action = str(dec.get("decision") or "WAIT").upper()
+        sym = str(dec.get("symbol") or "").upper()
+        pos_val = float(dec.get("position_value") or 0.0)
+        if action not in ("BUY", "SHORT") or not dec.get("approved") or not sym or pos_val <= 0:
+            continue
+        if sym in held_syms:
+            continue
+        rec_id = f"{market}:{executed_at[:19]}:{sym}:{action}"
+        entry_px = entry_price_by_id.get(rec_id) or float(price_map.get(sym) or 0.0)
+        open_positions.append({
+            "entry_id": rec_id,
+            "symbol": sym,
+            "side": "LONG" if action == "BUY" else "SHORT",
+            "action": action,
+            "entry_price": round(entry_px, 2) if entry_px > 0 else 0.0,
+            "position_value": round(pos_val, 2),
+            "stop_loss_pct": float(dec.get("stop_loss_pct") or 0.0),
+            "opened_at_jst": executed_at,
+        })
+        held_syms.add(sym)
+
+    account_state["open_positions"] = open_positions
+
+
 def main():
     now_jst = datetime.now(JST)
     market = detect_market(now_jst)
@@ -140,56 +182,91 @@ def main():
     print(f"Gemini API Key: {'設定済み' if GEMINI_API_KEY else '未設定'}")
 
     llm = LLMClient(api_key=GEMINI_API_KEY)
-    risk_config = RiskConfig()
 
-    # 市場別の仮想口座ステートを読み込み（未作成なら初期値で生成）
     account_key = f"{ACCOUNT_KV_KEY}_{market}"
+    history_key = f"{HISTORY_KV_KEY}_{market}"
+    review_summary_key = f"{REVIEW_SUMMARY_KV_KEY}_{market}"
+
     account_state = load_kv_from_supabase(account_key)
     if not isinstance(account_state, dict):
         account_state = _default_account_state(market)
         print(f"[Info] 初期仮想口座ステートを作成しました: key={account_key}")
 
-    # 市場別の過去判断履歴を読み込み
-    history_key = f"{HISTORY_KV_KEY}_{market}"
-    review_summary_key = f"{REVIEW_SUMMARY_KV_KEY}_{market}"
     history = load_kv_from_supabase(history_key)
     if not isinstance(history, list):
         history = []
 
-    if not llm.is_ready:
-        result = {
-            "market": market,
-            "mode": "shadow",
-            "decision": "WAIT",
-            "note": "LLMClient 未初期化のため実行をスキップしました",
-            "executed_at_jst": now_jst.strftime("%Y-%m-%d %H:%M:%S"),
-        }
-    elif market == "jp":
-        print("[JP] 日本株マルチエージェント（Long / Short / PM / Risk Guard）を開始...")
-        result = run_jp_agents(llm=llm, account_state=account_state, risk_config=risk_config)
-        result["executed_at_jst"] = now_jst.strftime("%Y-%m-%d %H:%M:%S")
-    else:
-        print("[US] 米国株マルチエージェント（Long / Short / PM / Risk Guard）を開始...")
-        result = run_us_agents(llm=llm, account_state=account_state, risk_config=risk_config)
-        result["executed_at_jst"] = now_jst.strftime("%Y-%m-%d %H:%M:%S")
-
-    # 過去判断の自動振り返り・採点 ＋ 今回の判断を履歴に追記
+    # 1) 先に過去判断の自動採点・仮想口座決済を実行（最新残高と学習フィードバックを反映するため）
     reviewed_history, review_summary = review_pending_decisions(
         history=history,
         now_jst=now_jst,
         min_elapsed_days=3,
         threshold_pct=1.5,
     )
-    updated_history = append_decision_log(reviewed_history, result, max_items=200)
+    account_state = settle_account_from_reviews(reviewed_history, account_state, now_jst=now_jst)
+
+    stage_cfg, _ = build_stage_risk_config(float(account_state.get("equity") or 0.0), market)
+    print(
+        f"資金ステージ: {stage_cfg.stage} / 資産: {account_state.get('equity')} {account_state.get('currency')} "
+        f"/ 保有: {len(account_state.get('open_positions') or [])}銘柄"
+    )
+
+    # 2) エージェント実行（複数銘柄スキャン ＋ 過去採点フィードバック注入）
+    if not llm.is_ready:
+        result = {
+            "market": market,
+            "mode": "shadow",
+            "stage": stage_cfg.stage,
+            "decision": "WAIT",
+            "symbol": "",
+            "position_value": 0.0,
+            "decisions": [],
+            "price_map": {},
+            "note": "LLMClient 未初期化のため実行をスキップしました",
+            "executed_at_jst": now_jst.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+    elif market == "jp":
+        print("[JP] 日本株マルチ銘柄エージェント（Long / Short / PM / Stage Risk Guard）を開始...")
+        result = run_jp_agents(
+            llm=llm,
+            account_state=account_state,
+            risk_config=stage_cfg,
+            review_summary=review_summary,
+            recent_history=reviewed_history,
+        )
+        result["executed_at_jst"] = now_jst.strftime("%Y-%m-%d %H:%M:%S")
+    else:
+        print("[US] 米国株マルチ銘柄エージェント（Long / Short / PM / Stage Risk Guard）を開始...")
+        result = run_us_agents(
+            llm=llm,
+            account_state=account_state,
+            risk_config=stage_cfg,
+            review_summary=review_summary,
+            recent_history=reviewed_history,
+        )
+        result["executed_at_jst"] = now_jst.strftime("%Y-%m-%d %H:%M:%S")
+
+    # 3) 今回の判断を履歴へ追記し、承認された銘柄を仮想保有リストへ登録
+    updated_history = append_decision_log(
+        reviewed_history,
+        result,
+        max_items=200,
+        price_map=result.get("price_map"),
+    )
+    _register_new_open_positions(account_state, result, updated_history)
+
     review_summary["total_logs"] = len(updated_history)
     result["review_summary"] = review_summary
 
-    print("実行結果:")
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    # Supabase 保存サイズ節約のため実行結果から巨大な price_map は除去
+    result_for_save = {k: v for k, v in result.items() if k != "price_map"}
 
-    # 実行結果・口座ステート・履歴・採点サマリーを Supabase へ保存
-    save_kv_to_supabase(STATUS_KV_KEY, result)
-    save_kv_to_supabase(f"{STATUS_KV_KEY}_{market}", result)
+    print("実行結果:")
+    print(json.dumps(result_for_save, ensure_ascii=False, indent=2))
+
+    # 4) 5キー保存
+    save_kv_to_supabase(STATUS_KV_KEY, result_for_save)
+    save_kv_to_supabase(f"{STATUS_KV_KEY}_{market}", result_for_save)
     save_kv_to_supabase(account_key, account_state)
     save_kv_to_supabase(history_key, updated_history)
     save_kv_to_supabase(review_summary_key, review_summary)
