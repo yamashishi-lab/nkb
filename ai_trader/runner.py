@@ -5,12 +5,12 @@ from datetime import datetime, timezone, timedelta
 
 JST = timezone(timedelta(hours=9))
 
-# GitHub Secrets から読み込む環境変数
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
-SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
-KV_TABLE = os.getenv("SUPABASE_KV_TABLE", "kv_store")
-TARGET_MARKET = os.getenv("TARGET_MARKET", "auto").lower()
+# GitHub Secrets から読み込む環境変数（空白・引用符・空文字対策済み）
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().strip('"').strip("'").rstrip("/")
+SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip().strip('"').strip("'")
+KV_TABLE = os.getenv("SUPABASE_KV_TABLE", "").strip() or "kv_store"
+TARGET_MARKET = os.getenv("TARGET_MARKET", "auto").strip().lower()
 
 # 実行ステータス・履歴を保存する Supabase のキー名
 STATUS_KV_KEY = "ai_trader_last_run"
