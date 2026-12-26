@@ -1,5 +1,6 @@
 import os
 import json
+import math
 import requests
 from datetime import datetime, timezone, timedelta
 
@@ -8,12 +9,25 @@ JST = timezone(timedelta(hours=9))
 # GitHub Secrets から読み込む環境変数（空白・引用符・空文字対策済み）
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().strip('"').strip("'").rstrip("/")
-SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip().strip('"').strip("'")
+SUPABASE_KEY = (
+    os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip().strip('"').strip("'")
+    or os.getenv("SUPABASE_KEY", "").strip().strip('"').strip("'")
+)
 KV_TABLE = os.getenv("SUPABASE_KV_TABLE", "").strip() or "kv_store"
 TARGET_MARKET = os.getenv("TARGET_MARKET", "auto").strip().lower()
 
 # 実行ステータス・履歴を保存する Supabase のキー名
 STATUS_KV_KEY = "ai_trader_last_run"
+
+
+def _sanitize_json_obj(obj):
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {str(k): _sanitize_json_obj(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json_obj(v) for v in obj]
+    return obj
 
 
 def detect_market(now_jst: datetime) -> str:
@@ -30,22 +44,23 @@ def detect_market(now_jst: datetime) -> str:
 
 
 def save_status_to_supabase(payload: dict) -> bool:
-    """Supabase REST API (kv_store) へ実行結果を UPSERT する"""
+    """Supabase REST API (kv_store: key, val, updated_at) へ実行結果を UPSERT する"""
     if not SUPABASE_URL or not SUPABASE_KEY:
         print("[Info] SUPABASE_URL / KEY 未設定のため保存をスキップします。")
         return False
 
-    endpoint = f"{SUPABASE_URL}/rest/v1/{KV_TABLE}"
+    endpoint = f"{SUPABASE_URL}/rest/v1/{KV_TABLE}?on_conflict=key"
     headers = {
         "apikey": SUPABASE_KEY,
         "Authorization": f"Bearer {SUPABASE_KEY}",
         "Content-Type": "application/json",
         "Prefer": "resolution=merge-duplicates,return=minimal",
+        "User-Agent": "YamashishiLab/3.0",
     }
     body = {
         "key": STATUS_KV_KEY,
-        "value": payload,
-        "updated_at": datetime.now(JST).isoformat(),
+        "val": json.dumps(_sanitize_json_obj(payload), ensure_ascii=False, allow_nan=False),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
     }
 
     try:
