@@ -2,12 +2,12 @@
   "version": 1,
   "lr": 0.03,
   "updates_count": 0,
-  "last_updated": "2026-11-21 14:03:52",
+  "last_updated": "2026-12-28 14:34:13",
   "learned_keys": [],
   "open_gap": {
-    "macro": 0.45,
+    "macro": 0.3934,
     "fx": 0.35,
-    "news": 0.85,
+    "news": 0.8122,
     "whale": 1.0,
     "lab_bias": 0.35
   },
@@ -15,8 +15,8 @@
     "news": 0.005,
     "dow": 0.35,
     "wick": 0.8,
-    "calib": 0.4,
-    "lab_bias": 0.8
+    "calib": 0.45,
+    "lab_bias": 0.85
   },
   "last_decomp": {
     "date": "-",
