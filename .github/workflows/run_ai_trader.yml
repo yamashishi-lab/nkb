@@ -49,12 +49,23 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests yfinance pandas numpy google-genai
 
+      - name: Determine target market
+        id: mkt
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "target=${{ github.event.inputs.market || 'auto' }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "45 6 * * 1-5" ]; then
+            echo "target=jp" >> "$GITHUB_OUTPUT"
+          else
+            echo "target=us" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run ai_trader/runner.py
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_KEY }}
           SUPABASE_KV_TABLE: ${{ secrets.SUPABASE_KV_TABLE }}
-          TARGET_MARKET: ${{ github.event.inputs.market || 'auto' }}
+          TARGET_MARKET: ${{ steps.mkt.outputs.target }}
         run: |
           python -m ai_trader.runner
